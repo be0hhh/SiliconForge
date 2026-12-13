@@ -1,0 +1,77 @@
+name: Deploy SiliconForge site
+
+on:
+  push:
+    branches: [main]
+    paths: ['site/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: siliconforge-site-production
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: siliconforge-production
+      url: https://siliconforge.tech/
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.22.2'
+          package-manager-cache: false
+
+      - name: Validate static assets
+        run: |
+          for file in index.html ru/index.html robots.txt sitemap.xml 404.html _headers; do
+            test -s "site/$file"
+          done
+          test -z "$(find site -type l -print -quit)"
+          npm install --prefix "$RUNNER_TEMP/cf" --no-audit --no-fund --ignore-scripts cf@1.1.0
+          echo "$RUNNER_TEMP/cf/node_modules/.bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/cf/node_modules/.bin/cf" workers versions create ./site --dry-run
+
+      # Publish only the version. Domains, DNS and other triggers stay in Cloudflare.
+      - name: Upload and activate the site version
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          NO_COLOR: '1'
+        run: |
+          log="$RUNNER_TEMP/upload.log"
+          cf workers versions create ./site --message "SiliconForge $GITHUB_SHA" 2>&1 | tee "$log"
+          version=$(sed -nE 's/.*Worker Version ID:[[:space:]]*([[:xdigit:]-]{36}).*/\1/p' "$log")
+          [[ "$version" =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ ]]
+          cf workers deployments create --worker siliconforge-tech --strategy percentage \
+            --versions "[{\"version_id\":\"$version\",\"percentage\":100}]"
+
+      - name: Verify public HTML and crawler files
+        run: |
+          for file in index.html ru/index.html robots.txt sitemap.xml; do
+            url="https://siliconforge.tech/${file%index.html}"
+            for attempt in {1..10}; do
+              if curl -fsS --max-time 12 "$url" -o "$RUNNER_TEMP/live" &&
+                 cmp -s "site/$file" "$RUNNER_TEMP/live"; then
+                echo "Verified $url"
+                break
+              fi
+              if [[ "$attempt" == 10 ]]; then
+                echo "::error::Production does not match site/$file"
+                exit 1
+              fi
+              sleep 4
+            done
+          done
