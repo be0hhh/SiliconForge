@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-SiliconForge Read-Only Hardware, Topology, Network & Anti-Pattern Reconnaissance CLI (v1.0.1).
+SiliconForge Read-Only Hardware, Topology, Network & Anti-Pattern Reconnaissance CLI (v1.0.3).
 
 Strictly read-only, zero-dependency Python 3 stdlib hardware probe for Windows 10/11.
 Collects CPU architecture & 3D V-Cache 4-pillar state, motherboard/BIOS/split-boot
@@ -9,23 +9,44 @@ SSD free-space/TRIM/SysMain/MMAgent/Samsung RAPID status, zero-DNS-hang TCP IPv4
 retransmissions & VPN HoL-blocking risk, non-elevated NIC/NDIS/WDF low-latency posture,
 Fault Tolerant Heap (FTH) & harmful anti-example damage audit, optional HVCI-safe
 ZenStates-Core.dll / PawnIO telemetry readiness, active workloads (WSL2, Docker,
-Hyper-V, VBS/HVCI), kernel anti-cheats, wireless/8K HID devices, and tuning tools.
+Hyper-V, VBS/HVCI), kernel anti-cheats, wireless/8K HID devices, tuning tools, and
+non-blocking cached SiliconForge skill update status.
 """
 
 from __future__ import annotations
 
+import os
+import sys
+
+# Enforce zero bytecode emission before importing stdlib or sibling modules.
+sys.dont_write_bytecode = True
+os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
+
 import argparse
 import ctypes
 import json
-import os
 import platform
 import re
 import shutil
+import socket
 import subprocess
-import sys
+import tempfile
+import time
 import unittest
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+try:
+    import auto_updater as _auto_updater  # type: ignore[import-not-found]
+except Exception:
+    _auto_updater = None  # type: ignore[assignment]
+
+SCHEMA_VERSION = "1.0.3"
+SKILL_UPDATE_CMD = "python scripts/auto_updater.py ensure-latest"
 
 if sys.platform == "win32":
     import winreg
@@ -1598,10 +1619,47 @@ def _discover_tools() -> Dict[str, Dict[str, Any]]:
     return discovered
 
 
+def query_skill_update_status(
+    timeout_sec: float = 2.0,
+    *,
+    cache_file: Optional[Path] = None,
+    api_url: Optional[str] = None,
+    allow_loopback_test: bool = False,
+    current_skill_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Non-blocking cached SiliconForge skill version check (never fails offline)."""
+    skill_dir = current_skill_dir if current_skill_dir is not None else Path(__file__).resolve().parent.parent
+    try:
+        if _auto_updater is not None:
+            kwargs: Dict[str, Any] = {
+                "timeout_sec": timeout_sec,
+                "cache_file": cache_file,
+                "allow_loopback_test": allow_loopback_test,
+                "current_skill_dir": skill_dir,
+            }
+            if api_url is not None:
+                kwargs["api_url"] = api_url
+            return _auto_updater.check_for_updates_summary(**kwargs)
+    except Exception:
+        pass
+    raw_policy = os.environ.get("SILICONFORGE_AUTO_UPDATE", "").strip().lower()
+    policy = raw_policy if raw_policy in ("auto", "check", "off") else ("auto" if not raw_policy else "check")
+    return {
+        "current_version": SCHEMA_VERSION,
+        "latest_version": None,
+        "update_available": False,
+        "policy": policy,
+        "cached": False,
+        "offline": True,
+        "update_cmd": SKILL_UPDATE_CMD,
+    }
+
+
 def collect_hardware_audit() -> Dict[str, Any]:
     """Run full read-only hardware, topology & workload audit."""
     ps_data = _run_powershell_probe()
     hags_info = query_d3dkmt_hags()
+    skill_update = query_skill_update_status(timeout_sec=2.0)
 
     cpu_raw = ps_data.get("cpu", {}) if isinstance(ps_data, dict) else {}
     ev55 = cpu_raw.get("cppc_event55", {}) if isinstance(cpu_raw, dict) else {}
@@ -1762,8 +1820,9 @@ def collect_hardware_audit() -> Dict[str, Any]:
         suggested_profile = "QuietWorkstation"
 
     report: Dict[str, Any] = {
-        "schema_version": "1.0.1",
+        "schema_version": SCHEMA_VERSION,
         "read_only": True,
+        "skill_update": skill_update,
         "os": os_raw,
         "cpu": cpu_section,
         "board_bios": board_section,
@@ -1793,6 +1852,7 @@ def collect_hardware_audit() -> Dict[str, Any]:
             "anti_pattern_damage_detected": bool(anti_audit.get("damage_detected")),
             "anti_pattern_warning_count": len(anti_warnings),
             "zenstates_pawnio_ready": bool(amd_telemetry.get("hvci_ephemeral_umc_spd_smu_ready")),
+            "skill_update_available": bool(skill_update.get("update_available")),
             "suggested_profile": suggested_profile,
         },
     }
@@ -1815,11 +1875,13 @@ def format_human_summary(report: Dict[str, Any]) -> str:
     amd_t = report.get("amd_telemetry", {})
     anti_a = report.get("anti_pattern_audit", {})
     flags = report.get("summary_flags", {})
+    sk_upd = report.get("skill_update", {})
     tcp4 = net.get("tcp_ipv4", {})
     g_net = net.get("global_stack", {})
 
     lines = [
-        "=== SiliconForge Read-Only Hardware, Network & Anti-Pattern Audit (v1.0.1) ===",
+        f"=== SiliconForge Read-Only Hardware, Network & Anti-Pattern Audit (v{report.get('schema_version', SCHEMA_VERSION)}) ===",
+        f"Skill Ver  : current=v{sk_upd.get('current_version')} | latest={sk_upd.get('latest_version')} | update_available={sk_upd.get('update_available')} | policy={sk_upd.get('policy')}",
         f"CPU        : {cpu.get('name')} [{cpu.get('classification')}] | {cpu.get('cores')}C/{cpu.get('logical_processors')}T | SMT Intact: {cpu.get('smt_intact')} | L3: {cpu.get('l3_cache_kb')} KB",
         f"X3D / CPPC : AMDI0101={cpu.get('amdi0101_present')} ({cpu.get('amdi0101_status')}) | amd3dvcacheSvc={cpu.get('amd3dvcache_service')} | UserAgent={cpu.get('amd3dvcache_user_running')}",
         f"Power Plan : {cpu.get('active_power_scheme_name')} ({cpu.get('active_power_scheme_guid')}) | OverlayBlocking={cpu.get('best_perf_overlay_blocking')}",
@@ -2092,6 +2154,77 @@ class _AuditHardwareSelfTests(unittest.TestCase):
         )
         self.assertFalse(clean_details["damage_detected"])
         self.assertEqual(clean_warnings, [])
+
+    def test_schema_version_and_skill_update_probe(self) -> None:
+        self.assertEqual(SCHEMA_VERSION, "1.0.3")
+        with tempfile.TemporaryDirectory(prefix="sf_audit_upd_test_") as tmp_str:
+            tmp_dir = Path(tmp_str)
+            mock_skill = tmp_dir / "silicon-forge"
+            mock_skill.mkdir(parents=True, exist_ok=True)
+            (mock_skill / "SKILL.md").write_text(
+                "---\n"
+                "name: silicon-forge\n"
+                'description: "SiliconForge test skill"\n'
+                "metadata:\n"
+                '  version: "1.0.3"\n'
+                "---\n",
+                encoding="utf-8",
+            )
+            cache_path = tmp_dir / "update_cache.json"
+
+            # 1. Unreachable offline endpoint must never raise and must report update_available=False
+            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            sock.bind(("127.0.0.1", 0))
+            closed_port = sock.getsockname()[1]
+            sock.close()
+            dead_url = f"http://127.0.0.1:{closed_port}/repos/decoded-brain/SiliconForge/releases/latest"
+
+            saved_pol = os.environ.pop("SILICONFORGE_AUTO_UPDATE", None)
+            try:
+                offline_status = query_skill_update_status(
+                    timeout_sec=0.3,
+                    cache_file=cache_path,
+                    api_url=dead_url,
+                    allow_loopback_test=True,
+                    current_skill_dir=mock_skill,
+                )
+                self.assertEqual(offline_status["current_version"], "1.0.3")
+                self.assertFalse(offline_status["update_available"])
+                self.assertTrue(offline_status["offline"])
+                self.assertEqual(offline_status["policy"], "auto")
+                self.assertEqual(offline_status["update_cmd"], "python scripts/auto_updater.py ensure-latest")
+
+                # 2. Fresh TTL cache hit reporting newer v1.0.4 release
+                cache_path.write_text(
+                    json.dumps(
+                        {
+                            "schema_version": "1.0.3",
+                            "api_url": dead_url,
+                            "checked_at_epoch": time.time(),
+                            "checked_at_utc": "2026-12-13T18:00:00Z",
+                            "tag_name": "v1.0.4",
+                            "latest_version": "1.0.4",
+                            "zipball_url": f"http://127.0.0.1:{closed_port}/zipball/v1.0.4.zip",
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                cached_status = query_skill_update_status(
+                    timeout_sec=0.3,
+                    cache_file=cache_path,
+                    api_url=dead_url,
+                    allow_loopback_test=True,
+                    current_skill_dir=mock_skill,
+                )
+                self.assertEqual(cached_status["current_version"], "1.0.3")
+                self.assertEqual(cached_status["latest_version"], "1.0.4")
+                self.assertTrue(cached_status["update_available"])
+                self.assertTrue(cached_status["cached"])
+                self.assertFalse(cached_status["offline"])
+                self.assertEqual(cached_status["update_cmd"], "python scripts/auto_updater.py ensure-latest")
+            finally:
+                if saved_pol is not None:
+                    os.environ["SILICONFORGE_AUTO_UPDATE"] = saved_pol
 
 
 def run_self_tests() -> int:

@@ -51,7 +51,7 @@ jobs:
           if len(lines) >= 380:
               sys.exit(f"FAIL: SKILL.md has {len(lines)} lines (must be < 380)")
 
-          m = re.match(r"^---\n(.*?)\n---(?:\n|$)", content, re.DOTALL)
+          m = re.match(r"^---\r?\n(.*?)\r?\n---(?:\r?\n|$)", content, re.DOTALL)
           if not m:
               sys.exit("FAIL: SKILL.md missing valid YAML frontmatter block")
 
@@ -63,6 +63,10 @@ jobs:
           unexpected = set(fm.keys()) - allowed_keys
           if unexpected:
               sys.exit(f"FAIL: Unexpected SKILL.md frontmatter keys: {sorted(unexpected)}")
+
+          meta = fm.get("metadata")
+          if not isinstance(meta, dict) or not isinstance(meta.get("version"), str) or not re.match(r"^\d+\.\d+\.\d+$", meta["version"]):
+              sys.exit(f"FAIL: SKILL.md frontmatter metadata.version must be a valid semver string, got {meta!r}")
 
           name = fm.get("name")
           if name != "silicon-forge":
@@ -117,8 +121,8 @@ jobs:
           root = Path(".").resolve()
           scripts_dir = root / "skills" / "silicon-forge" / "scripts"
           py_scripts = sorted(scripts_dir.glob("*.py"))
-          if len(py_scripts) < 6:
-              sys.exit(f"FAIL: Expected >= 6 Python scripts in {scripts_dir}, found {len(py_scripts)}")
+          if len(py_scripts) < 8:
+              sys.exit(f"FAIL: Expected >= 8 Python scripts in {scripts_dir}, found {len(py_scripts)}")
 
           env = os.environ.copy()
           env["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -213,7 +217,7 @@ jobs:
               }
           }
 
-      - name: "Step 4 — Manifests, GFM Links & PII/Token Hygiene Gate"
+      - name: "Step 4 — Manifests, 3-Way Version Parity, GFM Links & PII/Token Hygiene Gate"
         shell: pwsh
         run: |
           @'
@@ -227,13 +231,22 @@ jobs:
 
           root = Path(".").resolve()
 
-          # 1. Manifests validation
+          # 1. Manifests & 3-Way Version Parity validation
           plugin_path = root / "plugin.json"
           claude_plugin_path = root / ".claude-plugin" / "plugin.json"
+          skill_md_path = root / "skills" / "silicon-forge" / "SKILL.md"
           openai_yaml_path = root / "skills" / "silicon-forge" / "agents" / "openai.yaml"
 
           plugin_data = json.loads(plugin_path.read_text(encoding="utf-8"))
           claude_data = json.loads(claude_plugin_path.read_text(encoding="utf-8"))
+
+          skill_md_text = skill_md_path.read_text(encoding="utf-8")
+          m_fm = re.match(r"^---\r?\n(.*?)\r?\n---(?:\r?\n|$)", skill_md_text, re.DOTALL)
+          if not m_fm:
+              sys.exit("FAIL: skills/silicon-forge/SKILL.md missing valid YAML frontmatter block")
+          skill_fm = yaml.safe_load(m_fm.group(1))
+          skill_meta = skill_fm.get("metadata") if isinstance(skill_fm, dict) else None
+          skill_ver = skill_meta.get("version", "") if isinstance(skill_meta, dict) else ""
 
           for label, obj in [("plugin.json", plugin_data), (".claude-plugin/plugin.json", claude_data)]:
               if obj.get("name") != "silicon-forge":
@@ -242,11 +255,21 @@ jobs:
               if not isinstance(ver, str) or not re.match(r"^\d+\.\d+\.\d+$", ver):
                   sys.exit(f"FAIL: {label} has invalid semver version {ver!r}")
 
-          if plugin_data["version"] != claude_data["version"]:
+          if not isinstance(skill_ver, str) or not re.match(r"^\d+\.\d+\.\d+$", skill_ver):
               sys.exit(
-                  f"FAIL: Version mismatch: plugin.json={plugin_data['version']} vs "
-                  f".claude-plugin/plugin.json={claude_data['version']}"
+                  f"FAIL: skills/silicon-forge/SKILL.md frontmatter metadata.version has invalid semver {skill_ver!r}"
               )
+
+          if not (plugin_data["version"] == claude_data["version"] == skill_ver):
+              sys.exit(
+                  "FAIL: 3-way version parity mismatch: "
+                  f"plugin.json={plugin_data['version']!r}, "
+                  f".claude-plugin/plugin.json={claude_data['version']!r}, "
+                  f"SKILL.md metadata.version={skill_ver!r}"
+              )
+
+          if tuple(int(p) for p in skill_ver.split(".")) < (1, 0, 3):
+              sys.exit(f"FAIL: Expected version >= 1.0.3 across manifests and SKILL.md, got {skill_ver!r}")
 
           logo_rel = plugin_data.get("logo")
           if not logo_rel or not (root / logo_rel).is_file():
@@ -267,7 +290,10 @@ jobs:
               if not icon_path.is_file():
                   sys.exit(f"FAIL: openai.yaml {icon_key} file missing: {iface[icon_key]}")
 
-          print(f"[PASS] Manifests valid and version-synced (v{plugin_data['version']})")
+          print(
+              f"[PASS] Manifests valid and 3-way version parity verified "
+              f"(plugin.json == .claude-plugin/plugin.json == SKILL.md == v{skill_ver})"
+          )
 
           # 2. GFM relative links & anchor resolution across tracked/staged Markdown files
           tracked = subprocess.check_output(

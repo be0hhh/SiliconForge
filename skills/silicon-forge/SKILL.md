@@ -5,6 +5,7 @@ license: MIT
 metadata:
   icon: memory
   logo: assets/logo.svg
+  version: "1.0.3"
 ---
 
 # SiliconForge (`silicon-forge`)
@@ -23,6 +24,23 @@ Resolve all relative paths below (`scripts/...`, `references/...`, `assets/...`)
 4. **Dry-Run + Explicit Approval + Transactional Rollback**: Before mutating Windows/NIC settings, GPU clocks, Afterburner profiles, or generating tuned BIOS files, present a structured Dry-Run diff table, obtain explicit user confirmation, and create an atomic backup (`System Restore Point` + post-write verified JSON state manifest + rollback script, `stock_nvapi_backup.json`, `.cfg.bak`, or untouched stock `.CMO`/`.CMOS`).
 5. **Zero Snake-Oil & Active Booster Remediation**: Apply only kernel-, protocol-, microarchitecture-, and physics-verified changes. Actively detect and remediate prior damage from harmful "PC boosters" and reject every item in the Forbidden Anti-Examples section.
 6. **Fail-Closed Overclocking & 11-Gate Firmware Safety**: Never overwrite stock BIOS profiles, block pre-watchdog early-PMU POST-brick overrides, never emit binary UEFI profiles without 100% lossless round-trip + CRC verification, and never mark CPU, RAM, or GPU tuning final-stable without passing heavy stress gates (`OCCT`, `y-cruncher`, `CUDA PTX`, and `WHEA == 0`).
+
+---
+
+## Phase 0 -- Seamless Auto-Update & Version Sync (`auto_updater.py`)
+
+At session start, keep standalone SiliconForge installations synchronized across Antigravity (`~/.gemini/config/skills/silicon-forge`), Codex (`~/.agents/skills/silicon-forge`), and Claude Code (`~/.claude/skills/silicon-forge`) via the fail-closed stdlib updater ([references/self-improvement.md](references/self-improvement.md)):
+
+```powershell
+python scripts/auto_updater.py ensure-latest --json
+```
+
+- **Cached & Non-Blocking**: Checks the latest GitHub Release using a cached 6h (`21600 s`) TTL (`%LOCALAPPDATA%\SiliconForge\update_cache.json`) with non-blocking offline fallback (`"ok": true, "offline": true`). `python scripts/audit_hardware.py --json` also reports `skill_update` status (`current_version`, `latest_version`, `update_available`, `policy`, `update_cmd`).
+- **Policy, Pinning & Git Safety**: Respects `SILICONFORGE_AUTO_UPDATE=auto|check|off` (`--policy`) and `--pin <VERSION>`, avoids mutating `.git` checkouts by default unless `--target` is passed, and skips dirty `.git` checkouts (`"skipped_dirty_git": true`) so local edits are never overwritten.
+- **Supply-Chain Gates & Atomic Rollback**: Enforces an `https://` GitHub domain allowlist, Zip-Slip/symlink extraction guards, staged `SKILL.md` tag-parity validation, and mandatory staged `--self-test` execution across `scripts/*.py` before snapshotting backups and atomically syncing targets. Revert anytime via:
+  ```powershell
+  python scripts/auto_updater.py rollback --json
+  ```
 
 ---
 
