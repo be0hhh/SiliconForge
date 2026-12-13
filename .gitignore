@@ -21,3 +21,6 @@ nvapi_stock_state.json
 *.cfg.bak
 *.etl
 scratch_extract/
+
+# Cloudflare CLI build output and local state
+/.cloudflare/
