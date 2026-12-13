@@ -1,0 +1,70 @@
+name: "Community Hardware / BIOS / OS Finding"
+description: "Submit a sanitized, telemetry-backed fix, UEFI/REA board map, driver quirk, or harmful anti-example"
+title: "[Finding]: "
+labels: ["community-finding"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ### SiliconForge Opt-In Community Finding
+        Thank you for helping improve **SiliconForge**! Every rule in SiliconForge must map to an audited kernel, NDIS, UEFI/DXE, bus, or silicon mechanism backed by quantitative telemetry.
+
+        - **Tip (Automatic PII Scrubbing):** Run `python -B skills/silicon-forge/scripts/contribute_finding.py prepare ...` locally to automatically strip usernames, hostnames, `C:\Users\<name>` paths, MAC/IP addresses, serials, Wi-Fi SSIDs, VPN names, and tokens before submitting.
+        - **Scope Rule:** Please **do not** submit personal silicon-lottery tuning offsets (e.g. your specific chip's `-20` Curve Optimizer or `+350 MHz` GPU core number). Only generalizable script fixes, UEFI/REA schemas, reproducible driver/OS quirks, and proven harmful anti-examples qualify.
+
+  - type: dropdown
+    id: category
+    attributes:
+      label: "Discovery Category"
+      description: |
+        Select the generalizable category (`script-bugfix`: script/OS/locale bugfix; `uefi-rea-map`: verified UEFI DXE/VarStore/HII board schema via REA; `hardware-driver-quirk`: telemetry-proven NIC/GPU/CPU/storage/USB driver behavior; `harmful-antipattern`: third-party tweak proven harmful).
+      options:
+        - script-bugfix
+        - uefi-rea-map
+        - hardware-driver-quirk
+        - harmful-antipattern
+    validations:
+      required: true
+
+  - type: textarea
+    id: hardware
+    attributes:
+      label: "Sanitized Hardware & OS Build"
+      description: "CPU model/topology, motherboard & BIOS version, RAM die/rank/speed, GPU & driver version, NIC model/driver, and Windows build. Include ZERO serial numbers, MAC/IP addresses, hostnames, or usernames."
+      placeholder: "CPU: AMD Ryzen 9 7950X3D | Board: ASUS ROG Crosshair X670E Gene (BIOS 2704) | RAM: 2x32 GiB DDR5-6000 | GPU: RTX 4090 (572.xx) | NIC: Intel I225-V (e2fn 2.1.4.3) | OS: Windows 11 24H2 (Build 26100)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: evidence
+    attributes:
+      label: "Telemetry & Reproduction Evidence (Before vs After)"
+      description: "Provide quantitative before/after metrics (WPR DPC/ISR µs, % TCP retransmissions, NVAPI/OCCT/y-cruncher/WHEA logs, exact exception/error codes, or REA DXE decompilation offsets). If pre-filled via URL and truncated, paste the full clipboard Markdown capsule produced by contribute_finding.py."
+      placeholder: |
+        Before: ...
+        After: ...
+        Reproduction / Telemetry Command: ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: "Proposed Rule, Guardrail, or Script Fix"
+      description: "Describe the fail-closed guardrail, detection rule, UEFI HII/VarStore mapping, or unified diff proposed for SiliconForge (including transactional rollback behavior if mutating host state)."
+      placeholder: "Update skills/silicon-forge/scripts/... or references/... to detect/guard ..."
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: opt_in_verification
+    attributes:
+      label: "Privacy, Scope & Opt-In Verification"
+      description: "Confirm all privacy and engineering guardrails before submitting:"
+      options:
+        - label: "Explicit Opt-In: I consent to publishing this sanitized technical finding under SiliconForge's MIT License."
+          required: true
+        - label: "Zero PII: I verified (via `contribute_finding.py` or manual inspection) that zero usernames, computer names, `C:\\Users\\<name>` paths, MAC/IP addresses, serials/UUIDs, Wi-Fi SSIDs, VPN names, or tokens appear above."
+          required: true
+        - label: "Not Silicon-Lottery Specific: This submission describes a generalizable mechanism, board schema, script fix, or harmful anti-example — not personal per-chip Curve Optimizer / MHz lottery numbers."
+          required: true

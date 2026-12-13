@@ -1,0 +1,426 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  PYTHONDONTWRITEBYTECODE: "1"
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: "utf-8"
+
+jobs:
+  gatekeeper:
+    name: SiliconForge Gatekeeper (Windows)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PyYAML
+        shell: pwsh
+        run: |
+          python -B -m pip install --disable-pip-version-check --quiet pyyaml
+
+      - name: "Step 1 — Skill Structure & Frontmatter Gate"
+        shell: pwsh
+        run: |
+          @'
+          import re
+          import sys
+          from pathlib import Path
+          import yaml
+
+          root = Path(".").resolve()
+          skill_dir = root / "skills" / "silicon-forge"
+          skill_md = skill_dir / "SKILL.md"
+          if not skill_md.is_file():
+              sys.exit("FAIL: skills/silicon-forge/SKILL.md is missing")
+
+          content = skill_md.read_text(encoding="utf-8")
+          lines = content.splitlines()
+          if len(lines) >= 380:
+              sys.exit(f"FAIL: SKILL.md has {len(lines)} lines (must be < 380)")
+
+          m = re.match(r"^---\n(.*?)\n---(?:\n|$)", content, re.DOTALL)
+          if not m:
+              sys.exit("FAIL: SKILL.md missing valid YAML frontmatter block")
+
+          fm = yaml.safe_load(m.group(1))
+          if not isinstance(fm, dict):
+              sys.exit("FAIL: SKILL.md frontmatter is not a YAML mapping")
+
+          allowed_keys = {"name", "description", "license", "allowed-tools", "metadata"}
+          unexpected = set(fm.keys()) - allowed_keys
+          if unexpected:
+              sys.exit(f"FAIL: Unexpected SKILL.md frontmatter keys: {sorted(unexpected)}")
+
+          name = fm.get("name")
+          if name != "silicon-forge":
+              sys.exit(f"FAIL: SKILL.md frontmatter name must be 'silicon-forge', got {name!r}")
+
+          desc = fm.get("description")
+          if not isinstance(desc, str) or not desc.strip():
+              sys.exit("FAIL: SKILL.md frontmatter description must be a non-empty string")
+          desc_clean = desc.strip()
+          if len(desc_clean) > 1024:
+              sys.exit(f"FAIL: SKILL.md description length {len(desc_clean)} exceeds 1024 chars")
+          if "<" in desc_clean or ">" in desc_clean:
+              sys.exit("FAIL: SKILL.md description must contain zero '<' or '>' characters")
+
+          root_mds = sorted(p.name for p in skill_dir.glob("*.md"))
+          if root_mds != ["SKILL.md"]:
+              sys.exit(f"FAIL: Extraneous .md files at skills/silicon-forge/ root: {root_mds}")
+
+          refs_dir = skill_dir / "references"
+          ref_mds = sorted(p.name for p in refs_dir.glob("*.md")) if refs_dir.is_dir() else []
+          if not ref_mds:
+              sys.exit("FAIL: skills/silicon-forge/references/*.md files are required")
+          for ref_name in ref_mds:
+              ref_path = refs_dir / ref_name
+              if not ref_path.read_text(encoding="utf-8").strip():
+                  sys.exit(f"FAIL: Empty reference file: {ref_path}")
+
+          bytecode_hits = []
+          for p in root.rglob("*"):
+              if ".git" in p.parts:
+                  continue
+              if p.name == "__pycache__" or p.suffix.lower() in {".pyc", ".pyo"}:
+                  bytecode_hits.append(str(p.relative_to(root)))
+          if bytecode_hits:
+              sys.exit(f"FAIL: Bytecode/__pycache__ artifacts found: {bytecode_hits}")
+
+          print(
+              f"[PASS] SKILL.md valid ({len(lines)} lines, description={len(desc_clean)} chars, "
+              f"references={len(ref_mds)} files, 0 bytecode artifacts)"
+          )
+          '@ | python -B -
+
+      - name: "Step 2 — Python Engine Self-Tests"
+        shell: pwsh
+        run: |
+          @'
+          import os
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          root = Path(".").resolve()
+          scripts_dir = root / "skills" / "silicon-forge" / "scripts"
+          py_scripts = sorted(scripts_dir.glob("*.py"))
+          if len(py_scripts) < 6:
+              sys.exit(f"FAIL: Expected >= 6 Python scripts in {scripts_dir}, found {len(py_scripts)}")
+
+          env = os.environ.copy()
+          env["PYTHONDONTWRITEBYTECODE"] = "1"
+          env["PYTHONUTF8"] = "1"
+
+          for script in py_scripts:
+              rel = script.relative_to(root)
+              print(f"[RUN] python -B {rel} --self-test", flush=True)
+              proc = subprocess.run(
+                  [sys.executable, "-B", str(script), "--self-test"],
+                  cwd=str(root),
+                  env=env,
+                  text=True,
+                  capture_output=True,
+              )
+              if proc.returncode != 0:
+                  print(proc.stdout)
+                  print(proc.stderr, file=sys.stderr)
+                  sys.exit(f"FAIL: {rel} --self-test exited with code {proc.returncode}")
+              print(f"[PASS] {rel} --self-test")
+
+          leftovers = [
+              str(p.relative_to(root))
+              for p in root.rglob("*")
+              if ".git" not in p.parts and (p.name == "__pycache__" or p.suffix.lower() in {".pyc", ".pyo"})
+          ]
+          if leftovers:
+              sys.exit(f"FAIL: Self-tests emitted bytecode artifacts: {leftovers}")
+
+          print(f"[PASS] All {len(py_scripts)} Python engine self-tests succeeded with 0 bytecode artifacts")
+          '@ | python -B -
+
+      - name: "Step 3 — PowerShell AST & WPR/C# Gate"
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $psFiles = @(Get-ChildItem -Path "skills/silicon-forge/scripts/*.ps1" | Sort-Object Name)
+          if ($psFiles.Count -lt 2) {
+              throw "FAIL: Expected >= 2 PowerShell scripts in skills/silicon-forge/scripts/, found $($psFiles.Count)"
+          }
+          foreach ($file in $psFiles) {
+              $tokens = $null
+              $parseErrors = $null
+              $null = [System.Management.Automation.Language.Parser]::ParseFile(
+                  $file.FullName,
+                  [ref]$tokens,
+                  [ref]$parseErrors
+              )
+              if ($parseErrors.Count -gt 0) {
+                  $details = ($parseErrors | ForEach-Object { $_.ToString() }) -join "`n"
+                  throw "FAIL: PowerShell AST syntax errors in $($file.Name):`n$details"
+              }
+              Write-Host "[PASS] PowerShell AST clean: $($file.Name)"
+          }
+
+          $wprProfile = "skills/silicon-forge/assets/UsbMouseDpc.wprp"
+          if (-not (Test-Path $wprProfile)) {
+              throw "FAIL: Missing WPR profile at $wprProfile"
+          }
+          $wprOut = & wpr.exe -profiles $wprProfile 2>&1
+          if ($LASTEXITCODE -ne 0) {
+              throw "FAIL: wpr.exe -profiles $wprProfile exited with code ${LASTEXITCODE}:`n$($wprOut -join "`n")"
+          }
+          Write-Host "[PASS] WPR profile validated: $wprProfile"
+
+          $csSource = Resolve-Path "skills/silicon-forge/assets/MouseDiagCollector.cs"
+          $cscCmd = Get-Command csc.exe -ErrorAction SilentlyContinue
+          if ($null -ne $cscCmd) {
+              $cscExe = $cscCmd.Source
+          } else {
+              $candidates = @(
+                  (Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"),
+                  (Join-Path $env:WINDIR "Microsoft.NET\Framework\v4.0.30319\csc.exe")
+              )
+              $cscExe = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $cscExe) {
+              throw "FAIL: Could not locate csc.exe in PATH or Microsoft.NET\Framework64"
+          }
+
+          $outExe = Join-Path $env:TEMP ("MouseDiagCollector_ci_" + [guid]::NewGuid().ToString("N") + ".exe")
+          try {
+              $cscOut = & $cscExe /nologo /warnaserror+ /target:exe "/out:$outExe" $csSource.Path 2>&1
+              if ($LASTEXITCODE -ne 0 -or -not (Test-Path $outExe)) {
+                  throw "FAIL: csc.exe /warnaserror+ failed (exit $LASTEXITCODE):`n$($cscOut -join "`n")"
+              }
+              Write-Host "[PASS] C# MouseDiagCollector.cs compiled cleanly with /warnaserror+"
+          } finally {
+              if (Test-Path $outExe) {
+                  Remove-Item -Force $outExe -ErrorAction SilentlyContinue
+              }
+          }
+
+      - name: "Step 4 — Manifests, GFM Links & PII/Token Hygiene Gate"
+        shell: pwsh
+        run: |
+          @'
+          import json
+          import re
+          import subprocess
+          import sys
+          from pathlib import Path
+          from urllib.parse import unquote
+          import yaml
+
+          root = Path(".").resolve()
+
+          # 1. Manifests validation
+          plugin_path = root / "plugin.json"
+          claude_plugin_path = root / ".claude-plugin" / "plugin.json"
+          openai_yaml_path = root / "skills" / "silicon-forge" / "agents" / "openai.yaml"
+
+          plugin_data = json.loads(plugin_path.read_text(encoding="utf-8"))
+          claude_data = json.loads(claude_plugin_path.read_text(encoding="utf-8"))
+
+          for label, obj in [("plugin.json", plugin_data), (".claude-plugin/plugin.json", claude_data)]:
+              if obj.get("name") != "silicon-forge":
+                  sys.exit(f"FAIL: {label} name must be 'silicon-forge', got {obj.get('name')!r}")
+              ver = obj.get("version", "")
+              if not isinstance(ver, str) or not re.match(r"^\d+\.\d+\.\d+$", ver):
+                  sys.exit(f"FAIL: {label} has invalid semver version {ver!r}")
+
+          if plugin_data["version"] != claude_data["version"]:
+              sys.exit(
+                  f"FAIL: Version mismatch: plugin.json={plugin_data['version']} vs "
+                  f".claude-plugin/plugin.json={claude_data['version']}"
+              )
+
+          logo_rel = plugin_data.get("logo")
+          if not logo_rel or not (root / logo_rel).is_file():
+              sys.exit(f"FAIL: plugin.json logo path does not exist: {logo_rel!r}")
+
+          openai_cfg = yaml.safe_load(openai_yaml_path.read_text(encoding="utf-8"))
+          iface = openai_cfg.get("interface") if isinstance(openai_cfg, dict) else None
+          if not isinstance(iface, dict):
+              sys.exit("FAIL: openai.yaml missing 'interface' mapping")
+          for req_key in ("display_name", "short_description", "icon_small", "icon_large", "default_prompt"):
+              if not isinstance(iface.get(req_key), str) or not iface[req_key].strip():
+                  sys.exit(f"FAIL: openai.yaml interface.{req_key} must be a non-empty string")
+          if "$silicon-forge" not in iface["default_prompt"]:
+              sys.exit("FAIL: openai.yaml interface.default_prompt must reference '$silicon-forge'")
+          skill_root = root / "skills" / "silicon-forge"
+          for icon_key in ("icon_small", "icon_large"):
+              icon_path = (skill_root / iface[icon_key]).resolve()
+              if not icon_path.is_file():
+                  sys.exit(f"FAIL: openai.yaml {icon_key} file missing: {iface[icon_key]}")
+
+          print(f"[PASS] Manifests valid and version-synced (v{plugin_data['version']})")
+
+          # 2. GFM relative links & anchor resolution across tracked/staged Markdown files
+          tracked = subprocess.check_output(
+              ["git", "ls-files", "--cached", "--others", "--exclude-standard"],
+              cwd=str(root),
+              text=True,
+          ).splitlines()
+          md_files = [root / f for f in tracked if f.lower().endswith(".md") and (root / f).is_file()]
+
+          def strip_code_regions(md_text: str) -> str:
+              out_lines = []
+              in_fence = False
+              fence_marker = ""
+              for line in md_text.splitlines():
+                  m_fence = re.match(r"^\s*(`{3,}|~{3,})", line)
+                  if m_fence:
+                      tok = m_fence.group(1)
+                      if not in_fence:
+                          in_fence = True
+                          fence_marker = tok[0] * len(tok)
+                          continue
+                      elif tok[0] == fence_marker[0] and len(tok) >= len(fence_marker):
+                          in_fence = False
+                          fence_marker = ""
+                          continue
+                  if not in_fence:
+                      out_lines.append(re.sub(r"`[^`]*`", "", line))
+              return "\n".join(out_lines)
+
+          def gfm_headings(md_text: str) -> set[str]:
+              slugs: set[str] = set()
+              counts: dict[str, int] = {}
+              in_fence = False
+              fence_marker = ""
+              for line in md_text.splitlines():
+                  m_fence = re.match(r"^\s*(`{3,}|~{3,})", line)
+                  if m_fence:
+                      tok = m_fence.group(1)
+                      if not in_fence:
+                          in_fence = True
+                          fence_marker = tok[0] * len(tok)
+                      elif tok[0] == fence_marker[0] and len(tok) >= len(fence_marker):
+                          in_fence = False
+                          fence_marker = ""
+                      continue
+                  if in_fence:
+                      continue
+                  mh = re.match(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$", line)
+                  if not mh:
+                      continue
+                  raw = mh.group(1)
+                  raw = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", raw)
+                  raw = re.sub(r"<[^>]+>", "", raw)
+                  slug_chars = []
+                  for ch in raw.strip().lower():
+                      if ch.isalnum() or ch in ("_", "-"):
+                          slug_chars.append(ch)
+                      elif ch.isspace():
+                          slug_chars.append("-")
+                  base = "".join(slug_chars)
+                  if not base:
+                      continue
+                  idx = counts.get(base, 0)
+                  counts[base] = idx + 1
+                  slugs.add(base if idx == 0 else f"{base}-{idx}")
+              return slugs
+
+          slug_cache = {p.resolve(): gfm_headings(p.read_text(encoding="utf-8")) for p in md_files}
+          link_errors = []
+          md_link_re = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
+          html_link_re = re.compile(r"""(?:href|src)\s*=\s*["']([^"']+)["']""", re.IGNORECASE)
+
+          for md_path in md_files:
+              cleaned = strip_code_regions(md_path.read_text(encoding="utf-8"))
+              targets = [m.group(1) for m in md_link_re.finditer(cleaned)]
+              targets.extend(m.group(1) for m in html_link_re.finditer(cleaned))
+              for raw_target in targets:
+                  target = raw_target.strip()
+                  if not target or re.match(r"^(?:https?:|mailto:|data:|conversation:)", target, re.IGNORECASE):
+                      continue
+                  path_part, _, frag = target.partition("#")
+                  path_part = unquote(path_part.split("?", 1)[0])
+                  frag = unquote(frag).lower()
+                  if not path_part:
+                      target_file = md_path.resolve()
+                  else:
+                      target_file = (md_path.parent / path_part).resolve()
+                      try:
+                          target_file.relative_to(root)
+                      except ValueError:
+                          link_errors.append(f"{md_path.relative_to(root)}: link escapes repo root: {raw_target}")
+                          continue
+                      if not target_file.exists():
+                          link_errors.append(f"{md_path.relative_to(root)}: broken relative link: {raw_target}")
+                          continue
+                  if frag and target_file.is_file() and target_file.suffix.lower() == ".md":
+                      known_slugs = slug_cache.get(target_file)
+                      if known_slugs is None:
+                          known_slugs = gfm_headings(target_file.read_text(encoding="utf-8"))
+                          slug_cache[target_file] = known_slugs
+                      if frag not in known_slugs:
+                          link_errors.append(
+                              f"{md_path.relative_to(root)}: broken heading anchor '#{frag}' in {raw_target}"
+                          )
+
+          if link_errors:
+              sys.exit("FAIL: Broken Markdown links/anchors:\n  " + "\n  ".join(link_errors))
+          print(f"[PASS] Verified GFM relative links and anchors across {len(md_files)} Markdown files")
+
+          # 3. PII & Leaked Token Hygiene Gate across tracked text files
+          binary_exts = {".png", ".jpg", ".jpeg", ".gif", ".ico", ".webp", ".woff", ".woff2", ".pdf"}
+          token_re = re.compile(r"\b(ghp_[A-Za-z0-9]{16,}|gho_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,})\b")
+          win_user_re = re.compile(r"\b[A-Za-z]:\\+Users\\+(<[^>]+>|[^\s\\/'\"`<>|*?]+)", re.IGNORECASE)
+          allowed_user_placeholders = {
+              "public",
+              "default",
+              "all",
+              "alice",
+              "bob",
+              "johndoe",
+              "janedoe",
+              "testuser",
+              "exampleuser",
+              "user",
+              "username",
+              "runneradmin",
+              "containeradministrator",
+          }
+
+          hygiene_errors = []
+          scanned_count = 0
+          for rel_str in tracked:
+              fpath = root / rel_str
+              if not fpath.is_file() or fpath.suffix.lower() in binary_exts:
+                  continue
+              scanned_count += 1
+              text = fpath.read_text(encoding="utf-8", errors="replace")
+
+              for tm in token_re.finditer(text):
+                  tok = tm.group(1)
+                  hygiene_errors.append(f"{rel_str}: leaked GitHub token prefix match '{tok[:12]}...'")
+
+              for um in win_user_re.finditer(text):
+                  raw_seg = um.group(1).rstrip(".,;:)]}")
+                  if not raw_seg:
+                      continue
+                  if raw_seg[0] in ("<", "$", "%", "{"):
+                      continue
+                  if raw_seg.lower() in allowed_user_placeholders:
+                      continue
+                  hygiene_errors.append(f"{rel_str}: non-placeholder Windows user path '{um.group(0)}'")
+
+          if hygiene_errors:
+              sys.exit("FAIL: PII / Token hygiene violations:\n  " + "\n  ".join(hygiene_errors))
+          print(f"[PASS] Scanned {scanned_count} tracked text files: 0 leaked tokens, 0 real C:\\Users paths")
+          '@ | python -B -

@@ -185,6 +185,34 @@ Load only the reference file(s) required for the active workflow.
 
 ---
 
+## Phase 3 -- Post-Task Self-Improvement (Opt-In Upstream Contribution)
+
+Trigger Phase 3 **only after** the user's primary request is resolved, and **only** when the session uncovered one of 4 generalizable, telemetry-backed discoveries:
+
+1. `script-bugfix` -- fixed a bug, OS build quirk, or locale edge case in a SiliconForge script.
+2. `uefi-rea-map` -- verified a new motherboard/vendor UEFI DXE profile schema or HII mapping via REA.
+3. `hardware-driver-quirk` -- proved a new NIC, GPU, CPU, or storage driver behavior with before/after telemetry.
+4. `harmful-antipattern` -- caught and proved a new harmful third-party "booster" tweak on the user's machine.
+
+**Strict Opt-In & Anti-Lottery Guardrails**:
+- **NEVER** propose upstreaming personal silicon-lottery offsets (e.g., a specific chip's `-15 CO` or `+350 MHz` core offset).
+- **NEVER** transmit data silently without user consent.
+
+**Contribution Workflow**:
+1. Read [references/self-improvement.md](references/self-improvement.md).
+2. Package and deterministically PII-scrub the finding locally (pass optional `--diff-file <patch.diff>` when attaching a unified diff for `script-bugfix`, and optional `--os-build "<BUILD>"` to override read-only OS auto-detection):
+   ```powershell
+   python scripts/contribute_finding.py prepare --category <CATEGORY> --title "<TITLE>" --hardware "<SUMMARY>" --evidence "<BEFORE_AFTER>" --proposal "<RULE_OR_FIX>" --out finding_capsule.json
+   ```
+3. Display the **full PII-scrubbed preview** to the user (redacting host/user identifiers, home paths, MAC/IP addresses, serial/MachineGuid UUIDs, emails, Wi-Fi SSIDs, VPN labels, and auth tokens while preserving UEFI Firmware Volume and Windows Power Plan GUIDs) and request explicit opt-in confirmation.
+4. **Only after explicit user confirmation**, submit the verified capsule (`submit` fails closed with exit code `2` if `--confirm-send` is omitted):
+   ```powershell
+   python scripts/contribute_finding.py submit --capsule finding_capsule.json --channel auto --confirm-send
+   ```
+   `--channel auto` cascades from an automated `gh` Fork+PR (when `gh` is authenticated and a diff is attached) to a 1-click pre-filled GitHub Issue Form URL + clipboard bundle (explicit `pr`, `issue-url`, `bundle`, or `relay` channels, `--open-browser`, and `--dry-run` are also supported).
+
+---
+
 ## Forbidden Anti-Examples (DO NOT APPLY -- Tweaks That Only Cause Harm)
 
 Never recommend or apply any item below, and warn immediately when `anti_pattern_warnings` detects them on a host (full proofs in [references/windows-workload-latency.md](references/windows-workload-latency.md) and [references/bios-uefi-rea-pipeline.md](references/bios-uefi-rea-pipeline.md)):

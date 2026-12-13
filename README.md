@@ -6,18 +6,21 @@
   <strong>English</strong> &nbsp;|&nbsp; <a href="./README.ru.md"><strong>Русский (README.ru.md)</strong></a>
 </p>
 
-<p align="center">
-  <img src="https://img.shields.io/badge/Version-v1.0.1-00F0FF?style=flat-square&labelColor=0B0F17" alt="Version v1.0.1" />
-  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-00F0FF?style=flat-square&labelColor=0B0F17" alt="MIT License" /></a>
-  <img src="https://img.shields.io/badge/Agents-Codex%20%7C%20Claude%20Code%20%7C%20Antigravity%20%7C%20Cursor-00F0FF?style=flat-square&labelColor=0B0F17" alt="Cross-Agent Compatible" />
-  <a href="https://www.npmjs.com/package/rea-agents"><img src="https://img.shields.io/badge/UEFI%20DXE%20Analysis-REA--Powered-FFB020?style=flat-square&labelColor=0B0F17" alt="REA Powered" /></a>
-  <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-38BDF8?style=flat-square&labelColor=0B0F17" alt="Windows 10/11 x64" />
-  <img src="https://img.shields.io/badge/Policy-Telemetry--First%20%26%20Fail--Closed-10B981?style=flat-square&labelColor=0B0F17" alt="Telemetry-First & Fail-Closed" />
-</p>
+<div align="center">
+
+[![CI](https://github.com/decoded-brain/SiliconForge/actions/workflows/ci.yml/badge.svg)](https://github.com/decoded-brain/SiliconForge/actions/workflows/ci.yml)
+<img src="https://img.shields.io/badge/Version-v1.0.2-00F0FF?style=flat-square&labelColor=0B0F17" alt="Version v1.0.2" />
+<a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-00F0FF?style=flat-square&labelColor=0B0F17" alt="MIT License" /></a>
+<img src="https://img.shields.io/badge/Agents-Codex%20%7C%20Claude%20Code%20%7C%20Antigravity%20%7C%20Cursor-00F0FF?style=flat-square&labelColor=0B0F17" alt="Cross-Agent Compatible" />
+<a href="https://www.npmjs.com/package/rea-agents"><img src="https://img.shields.io/badge/UEFI%20DXE%20Analysis-REA--Powered-FFB020?style=flat-square&labelColor=0B0F17" alt="REA Powered" /></a>
+<img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-38BDF8?style=flat-square&labelColor=0B0F17" alt="Windows 10/11 x64" />
+<img src="https://img.shields.io/badge/Policy-Telemetry--First%20%26%20Fail--Closed-10B981?style=flat-square&labelColor=0B0F17" alt="Telemetry-First & Fail-Closed" />
+
+</div>
 
 ---
 
-**SiliconForge `v1.0.1`** (`silicon-forge`) is an open-source, cross-agent hardware engineering skill and plugin bundle that turns an AI coding agent (**OpenAI Codex**, **Claude Code**, **Google Antigravity**, **Cursor**) into a **telemetry-driven, fail-closed PC architecture, Low-Latency Trading & Gaming Network, UEFI/BIOS, Windows kernel latency, and silicon-tuning engineer**.
+**SiliconForge `v1.0.2`** (`silicon-forge`) is an open-source, cross-agent hardware engineering skill and plugin bundle that turns an AI coding agent (**OpenAI Codex**, **Claude Code**, **Google Antigravity**, **Cursor**) into a **telemetry-driven, fail-closed PC architecture, Low-Latency Trading & Gaming Network, UEFI/BIOS, Windows kernel latency, and silicon-tuning engineer**.
 
 Instead of applying blind "gaming booster" registry packs or unverified overclock sliders, SiliconForge inspects your exact CPU die topology, PCIe/NVMe boot layout, NIC/NDIS/TCP transport path, USB xHCI hop tree, UEFI HII/IFR firmware tables, prior system damage from harmful tweaks, and active workloads before staging transactional, fully reversible optimizations backed by bit-exact stress-test gates.
 
@@ -27,7 +30,7 @@ Instead of applying blind "gaming booster" registry packs or unverified overcloc
 
 - [Why Generic PC "Boosters" Fail — And How SiliconForge Works](#why-generic-pc-boosters-fail--and-how-siliconforge-works)
 - [1-Command Installation & REA Companion Setup](#1-command-installation--rea-companion-setup)
-- [System Architecture (`v1.0.1`)](#system-architecture-v101)
+- [System Architecture (`v1.0.2`)](#system-architecture-v102)
 - [The 5 Core Engineering Pipelines](#the-5-core-engineering-pipelines)
   - [1. Read-Only Hardware, Topology, Network & Anti-Example Reconnaissance](#1-read-only-hardware-topology-network--anti-example-reconnaissance)
   - [2. Workload-Aware Windows Engine, Mode Switcher & Input-Lag Diagnostics](#2-workload-aware-windows-engine-mode-switcher--input-lag-diagnostics)
@@ -37,6 +40,7 @@ Instead of applying blind "gaming booster" registry packs or unverified overcloc
 - [CPU Topology Adaptation Matrix](#cpu-topology-adaptation-matrix)
 - [GPU VF-Curve & Per-Core CPU/RAM Silicon Physics](#gpu-vf-curve--per-core-cpuram-silicon-physics)
 - [Harmful Anti-Examples — Popular Tweaks That Only Cause Harm](#harmful-anti-examples--popular-tweaks-that-only-cause-harm)
+- [Self-Improvement Flywheel (Opt-In Community Contributions)](#self-improvement-flywheel-opt-in-community-contributions)
 - [Repository Layout](#repository-layout)
 - [Safety Notice & License](#safety-notice--license)
 
@@ -92,7 +96,7 @@ Copy-Item -Recurse -Force "$env:TEMP\SiliconForge\skills\silicon-forge" "$HOME\.
 Remove-Item -Recurse -Force "$env:TEMP\SiliconForge"
 ```
 
-*(SiliconForge also ships `.claude-plugin/plugin.json` (`v1.0.1`) at the repository root for native Claude Code plugin loading.)*
+*(SiliconForge also ships `.claude-plugin/plugin.json` (`v1.0.2`) at the repository root for native Claude Code plugin loading.)*
 
 #### Google Antigravity (`~/.gemini/config/skills/silicon-forge` or Full Plugin)
 
@@ -103,7 +107,7 @@ New-Item -ItemType Directory -Force "$HOME\.gemini\config\skills" | Out-Null
 Copy-Item -Recurse -Force "$env:TEMP\SiliconForge\skills\silicon-forge" "$HOME\.gemini\config\skills\silicon-forge"
 Remove-Item -Recurse -Force "$env:TEMP\SiliconForge"
 
-# Option B: Full Antigravity plugin bundle (includes plugin.json v1.0.1, logo & starter prompts)
+# Option B: Full Antigravity plugin bundle (includes plugin.json v1.0.2, logo & starter prompts)
 git clone https://github.com/decoded-brain/SiliconForge.git "$HOME\.gemini\config\plugins\silicon-forge"
 ```
 
@@ -136,11 +140,11 @@ npx -y rea-agents doctor
 
 ---
 
-## System Architecture (`v1.0.1`)
+## System Architecture (`v1.0.2`)
 
 ```mermaid
 flowchart TD
-    User["User Prompt (EN / RU)"] --> Skill["skills/silicon-forge/SKILL.md (v1.0.1)"]
+    User["User Prompt (EN / RU)"] --> Skill["skills/silicon-forge/SKILL.md (v1.0.2)"]
     Skill --> Recon["scripts/audit_hardware.py --json (Topology, NIC/TCP, FTH & Anti-Pattern Recon)"]
     Recon --> Gate["Topology + Network + Workload + Safety Profile"]
 
@@ -157,6 +161,8 @@ flowchart TD
 
     OcPipe --> GpuOc["scripts/gpu_nvidia_oc.py (NVAPI 127-pt VF + FanCoolers + PTX Watchdog) + afterburner_profile.py"]
     OcPipe --> Stress["scripts/stress_orchestrator.py (OCCT cpu-core-cycle / gpu-3d-adaptive / gpu-vram + y-cruncher + WHEA == 0)"]
+
+    WinOpt & Tier1 & Stress -. "Post-Task Opt-In Only" .-> Flywheel["scripts/contribute_finding.py (Zero-PII Scrubber -> Auto-PR / 1-Click Issue Form)"]
 ```
 
 ---
@@ -200,7 +206,7 @@ powershell -ExecutionPolicy Bypass -File skills/silicon-forge/scripts/windows_op
 powershell -ExecutionPolicy Bypass -File skills/silicon-forge/scripts/windows_optimizer.ps1 -Mode Rollback -BackupPath state_backup_<ts>.json
 ```
 
-Key surgical mechanisms in `v1.0.1`:
+Key surgical mechanisms in `v1.0.2`:
 - **Transactional Rollback Hardening (`try/finally` + Post-Mutation Recording):** `Invoke-ApplyOptimization` wraps all stages in `try { ... } finally { & $SaveManifest }`, executes every mutation inside per-item `try/catch` (`-ErrorAction Stop`), and appends rollback entries to `$manifest` **only after** write verification succeeds — logging kernel-protected keys (such as Windows 11 24H2/26300 `ucpd.sys`-guarded `Policies\Microsoft\Dsh`) in `$manifest.SkippedOrProtected` rather than creating phantom rollback records.
 - **4-Pillar X3D & Hybrid Scheduler Sync:** Enforces `Balanced` (`381b4222-f694-41f0-9685-ff5bb260df2e`), clears Windows 11 `Best Performance` power-overlay blocks (`ActiveOverlayAcPowerScheme`), verifies `CPMINCORES1 = 0%` and `SHORTSCHEDPOLICY = 2`, protects `GameBarPresenceWriter` (`ActivationType != 0`), and **decouples Xbox Game Bar KGL from DVR recording** (`GameDVR_Enabled = 1` + `AutoGameModeEnabled = 1` kept ON for CCD1 parking, while `AppCaptureEnabled = 0` + `HistoricalCaptureEnabled = 0` eliminate background capture overhead).
 - **Fault Tolerant Heap (`FTH`) Disable & 6-Key Windows Update Driver-Overwrite Lock:** Sets `HKLM:\SOFTWARE\Microsoft\FTH\Enabled = 0` (preventing Windows from silently attaching the `AcXtrnal.dll` heap-validation shim to games/apps after OC test crashes) and applies the **6-key WU Driver-Exclusion Pack** (`ExcludeWUDriversInQualityUpdate = 1` in Policy + UX, `DriverSearching\SearchOrderConfig = 0`, `DontSearchWindowsUpdate = 1`, `PreventDeviceMetadataFromNetwork = 1`) so cumulative OS security & Defender updates continue normally without Windows Update silently overwriting curated AMD Chipset (`amd3dvcache.sys`), Intel NIC, or NVIDIA drivers (which otherwise resets `MSISupported=1`, NIC `000X` keys, and USB HID power flags).
@@ -225,7 +231,7 @@ powershell -ExecutionPolicy Bypass -File skills/silicon-forge/scripts/latency_di
 
 ### 3. Low-Latency Trading & Gaming Network Engine (`LowLatencyTrading`)
 
-SiliconForge `v1.0.1` introduces a full-stack **Low-Latency Trading & Competitive Gaming Network Engine** (`-Profile LowLatencyTrading`, with its NIC/NDIS/TCP stack also active in `CompetitiveGaming` and `HybridDevGaming` because **zero protocol or hardware conflict exists between TCP/TLS WebSockets and 64–128 tick UDP shooters**):
+SiliconForge `v1.0.2` includes a full-stack **Low-Latency Trading & Competitive Gaming Network Engine** (`-Profile LowLatencyTrading`, with its NIC/NDIS/TCP stack also active in `CompetitiveGaming` and `HybridDevGaming` because **zero protocol or hardware conflict exists between TCP/TLS WebSockets and 64–128 tick UDP shooters**):
 
 | Layer | Validated Mechanism & Exact Target | Quantitative Latency & Stability Proof |
 | :--- | :--- | :--- |
@@ -327,7 +333,7 @@ SiliconForge codifies five non-obvious hardware physics laws proven through bina
    Under 100% compute torture, power (`SwPowerCap`) and temperature hold a GPU around middle voltage bins (`~1.04 V`). During light 20–50% 3D scenes (Unreal Engine 5 menus, skyboxes, loading transitions), low power draw lets GPU Boost jump to upper factory voltage bins (`1.06+ V`), where a uniform `+375 MHz` slider overshoots the silicon Vmin wall (`VK_ERROR_DEVICE_LOST`). SiliconForge builds a 3-zone curve (`0 MHz` below `770 mV` idle decode, smooth ramp `770..795 mV`, full boost across `800..1000 mV`, and a horizontal `fracture_mhz - 90 MHz` ceiling clamp across `>= 1015 mV`), validated with standalone `OCCT gpu-3d-adaptive`.
 4. **The Paradoxical Per-Core Binning Law + Weakest-`SP` Defect-Bin Outlier Rule:**
    - **Peak-Boost & Minimum-VID Cores:** Factory-fused top preferred cores (`SP 125`, `5.725+ GHz`) and shared-rail minimum-VID cores (`1.048 V` on `CCD0`) already operate right against physical Vmin and tolerate the *smallest* negative Curve Optimizer offsets (`0` to `-7`), whereas mid-frequency higher-VID cores tolerate `-13` to `-15`.
-   - **Weakest-`SP` Defect-Bin Outliers (`v1.0.1`):** A core whose silicon quality score (`SP`) sits **`>= 3` points below its CCD median** (e.g., `SP 118` vs `SP 120–125` on `CCD1`) carries an elevated factory VID (`1.356 V`) to compensate for genuinely weak/leaky transistors rather than excess margin — requiring conservative CO seeds (`-8` to `-10`) instead of aggressive `-15` assumptions!
+   - **Weakest-`SP` Defect-Bin Outliers:** A core whose silicon quality score (`SP`) sits **`>= 3` points below its CCD median** (e.g., `SP 118` vs `SP 120–125` on `CCD1`) carries an elevated factory VID (`1.356 V`) to compensate for genuinely weak/leaky transistors rather than excess margin — requiring conservative CO seeds (`-8` to `-10`) instead of aggressive `-15` assumptions!
 5. **Dual-Rank DDR5 `UCLK 1:1`, Dual-Channel `tPHYRDL` Reality & Thermal `tREFI`:**
    Fixes AGESA's silent `UCLK 1:2` (`1500 MHz`) fallback on `2x32 GiB` Dual-Rank DDR5-6000 by synchronizing `UCLK = MEMCLK (3000 MHz 1:1)` across `OCMR` + `CBS` + `AOD`, enforcing `MCR == Power Down` lockstep, reading **both** UMC channels (`Ch 0` & `Ch 0x100000`) via `ZenStates-Core.dll` without forcing PMU-bricking `ARdPtrInitVal` overrides across naturally asymmetric Dual-Rank PCB trace delays (`tPHYRDL 34 vs 36`), and scaling `tREFI` (`50000` baseline; `65535` only if loaded SPD `<= 50 °C`; `32768` if GPU exhaust pushes DIMM SPD `> 58–60 °C`).
 
@@ -335,7 +341,7 @@ SiliconForge codifies five non-obvious hardware physics laws proven through bina
 
 ## Harmful Anti-Examples — Popular Tweaks That Only Cause Harm
 
-SiliconForge `v1.0.1` actively **blocks these destructive "tweaks" in code** (`windows_optimizer.ps1` / `bios_cmo_tool.py`) and **scans for prior damage from them during read-only reconnaissance** (`audit_hardware.py` `anti_pattern_warnings` & `latency_diag.ps1`):
+SiliconForge `v1.0.2` actively **blocks these destructive "tweaks" in code** (`windows_optimizer.ps1` / `bios_cmo_tool.py`) and **scans for prior damage from them during read-only reconnaissance** (`audit_hardware.py` `anti_pattern_warnings` & `latency_diag.ps1`):
 
 | Harmful Anti-Example (DO NOT APPLY) | Exact Hardware, Kernel, Anti-Cheat, or Protocol Proof of Harm |
 | :--- | :--- |
@@ -354,19 +360,43 @@ SiliconForge `v1.0.1` actively **blocks these destructive "tweaks" in code** (`w
 
 ---
 
+## Self-Improvement Flywheel (Opt-In Community Contributions)
+
+SiliconForge `v1.0.2` ships an **Opt-In, Zero-PII Self-Improvement Engine** ([`skills/silicon-forge/scripts/contribute_finding.py`](./skills/silicon-forge/scripts/contribute_finding.py) + [`references/self-improvement.md`](./skills/silicon-forge/references/self-improvement.md) + [`CONTRIBUTING.md`](./CONTRIBUTING.md)) so real-world field discoveries compound across every user without ever compromising privacy or engineering rigor:
+
+- **4 Qualifying Universal Categories (Zero Silicon-Lottery Noise):** Only generalizable findings qualify — `script-bugfix` (script, OS build, or locale fixes), `uefi-rea-map` (verified motherboard UEFI DXE profile schemas & HII mappings via REA), `hardware-driver-quirk` (telemetry-proven NIC, GPU, CPU, NVMe, or USB xHCI driver quirks), and `harmful-antipattern` (third-party "booster" tweaks proven harmful). Personal silicon-lottery numbers (e.g. a specific chip's `-20` Curve Optimizer or `+350 MHz` GPU core offset) are strictly rejected.
+- **Deterministic Multi-Layer PII Scrubber & Fail-Closed Consent:** `contribute_finding.py` makes **zero** silent network requests. `prepare` redacts live `USERNAME` and `COMPUTERNAME` tokens, Windows/POSIX user home paths (`<USER_HOME>`), MAC addresses (`<REDACTED_MAC>`), non-loopback IPs (`<REDACTED_IP>`), hardware serials/`MachineGuid`, email addresses, Wi-Fi `SSID`s, labeled `VPN`/`WireGuard` profile names, and API/GitHub tokens (while preserving public architectural GUIDs such as Windows `Balanced` `381b4222-f694-41f0-9685-ff5bb260df2e` and UEFI LZMA `ee4e5898-3914-4259-9d6e-dc7bd79403cf`). `submit` re-verifies zero PII and **fails closed (exit code `2`) unless `--confirm-send` is explicitly passed** after human review:
+
+```powershell
+# 1. Scrub PII locally & render the full human-readable capsule preview (zero network activity)
+python -B skills/silicon-forge/scripts/contribute_finding.py prepare --category hardware-driver-quirk --title "Intel I226-V e2fn 2.1.4.x WDF IdleInWorkingState RTD3 wake stall" --hardware "AMD Ryzen 9 7950X3D | X670E | Intel I226-V (e2fn 2.1.4.3) | Windows 11 24H2 (26100)" --evidence "Before: IdleInWorkingState=1 caused 48 ms WebSocket stalls after 5 s idle. After: IdleInWorkingState=0 + *IdleRestriction='1' eliminated wake stalls (0% TCP retransmissions)." --proposal "Lock Device Parameters\WDF\IdleInWorkingState=0 alongside *IdleRestriction='1' on NetAdapterCx Intel NICs." --out finding_capsule.json
+
+# 2. Submit ONLY after explicit human review & approval (auto-cascades: gh Fork+PR -> 1-Click GitHub Issue Form + clipboard bundle)
+python -B skills/silicon-forge/scripts/contribute_finding.py submit --capsule finding_capsule.json --channel auto --confirm-send
+```
+
+---
+
 ## Repository Layout
 
 ```text
 SiliconForge/
+├── .github/
+│   ├── workflows/
+│   │   └── ci.yml                          # Windows 4-gate CI Gatekeeper (SKILL.md, self-tests, PS AST/WPR/C#, PII)
+│   ├── ISSUE_TEMPLATE/
+│   │   └── community-finding.yml           # Pre-fillable GitHub Issue Form matching contribute_finding.py
+│   └── PULL_REQUEST_TEMPLATE.md            # Telemetry-backed Evidence Card PR checklist
 ├── assets/
 │   ├── banner.svg                          # 1280x360 GitHub hero vector banner
 │   ├── logo.svg                            # 512x512 SiliconForge vector emblem
 │   └── logo.png                            # 512x512 4x-supersampled raster emblem
 ├── .claude-plugin/
-│   └── plugin.json                         # Claude Code plugin manifest (v1.0.1)
-├── plugin.json                             # Google Antigravity plugin manifest (v1.0.1)
-├── README.md                               # Flagship English documentation (v1.0.1)
-├── README.ru.md                            # Flagship Russian documentation (v1.0.1)
+│   └── plugin.json                         # Claude Code plugin manifest (v1.0.2)
+├── plugin.json                             # Google Antigravity plugin manifest (v1.0.2)
+├── CONTRIBUTING.md                         # Opt-In Self-Improvement Flywheel & Zero-PII contribution guide
+├── README.md                               # Flagship English documentation (v1.0.2)
+├── README.ru.md                            # Flagship Russian documentation (v1.0.2)
 ├── LICENSE                                 # MIT License + Hardware & Firmware Safety Notice
 └── skills/
     └── silicon-forge/                      # Pure Agent Skill package (quick_validate.py clean)
@@ -383,6 +413,7 @@ SiliconForge/
         │   ├── bios-uefi-rea-pipeline.md   # Tier 1 .CMO/.CMOS, Tier 2 REA DXE & 11 Fail-Closed Gates
         │   ├── overclocking-cpu-ram.md     # PBO/CO Weakest-SP laws, PawnIO dual-UMC, Intel CEP & DDR5
         │   ├── overclocking-gpu.md         # NVAPI VF + FanCoolers, Afterburner sensor strip & AMD/Intel GPUs
+        │   ├── self-improvement.md         # Opt-In Zero-PII Self-Improvement protocol & delivery cascade
         │   └── windows-workload-latency.md # LowLatencyTrading NIC/TCP stack, FTH/WU locks & Anti-Examples
         └── scripts/
             ├── audit_hardware.py           # Zero-dep read-only topology, NIC/TCP, FTH & anti-example recon
@@ -392,7 +423,8 @@ SiliconForge/
             ├── bios_cmo_tool.py            # Offline ASUS .CMO/.CMOS EfiCompress, 11-gate patcher & quarantine-usb
             ├── gpu_nvidia_oc.py            # NVAPI 127-pt VF + FanCoolers controller + inline nvcuda PTX watchdog
             ├── afterburner_profile.py      # Blank-line-free latin1 CRLF serializer + complete zero-DPC sensor strip
-            └── stress_orchestrator.py      # OCCT CPU/GPU-3D-Adaptive/GPU-VRAM configs, crash parser, y-cruncher & WHEA
+            ├── stress_orchestrator.py      # OCCT CPU/GPU-3D-Adaptive/GPU-VRAM configs, crash parser, y-cruncher & WHEA
+            └── contribute_finding.py       # Opt-In multi-layer PII scrubber & Auto-PR / Issue-URL / Bundle publisher
 ```
 
 ---
