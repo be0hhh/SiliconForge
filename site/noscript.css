@@ -1,0 +1,12 @@
+.reading article[hidden]{display:block!important}
+.reading article{grid-area:auto;padding:12px 0}
+.reading article:first-child{display:none}
+.stage{cursor:auto}
+.reading{margin-top:18px;grid-column:1/-1;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:18px}
+.examples{grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:2rem;border:0}
+.examples article{border-top:1px solid;padding-top:20px}
+.feedback{display:none}
+.reading article:nth-child(2){order:4}
+.reading article:nth-child(3){order:3}
+.reading article:nth-child(4){order:2}
+.reading article:nth-child(5){order:1}
