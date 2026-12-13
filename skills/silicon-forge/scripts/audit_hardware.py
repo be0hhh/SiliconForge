@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """
-SiliconForge Read-Only Hardware, Topology & Workload Reconnaissance CLI.
+SiliconForge Read-Only Hardware, Topology, Network & Anti-Pattern Reconnaissance CLI (v1.0.1).
 
 Strictly read-only, zero-dependency Python 3 stdlib hardware probe for Windows 10/11.
 Collects CPU architecture & 3D V-Cache 4-pillar state, motherboard/BIOS/split-boot
 PCIe RefClk lock, RAM/UMA carveout, GPU/PCIe/ReBAR/D3DKMT HAGS/GameBar KGL state,
-SSD free-space/TRIM/SysMain/MMAgent/Samsung RAPID status, active workloads (WSL2,
-Docker, Hyper-V, VBS/HVCI), kernel anti-cheats (Riot Vanguard hvci_locked, EAC,
-BattlEye, FACEIT), wireless/8K HID devices, and installed tuning tools.
+SSD free-space/TRIM/SysMain/MMAgent/Samsung RAPID status, zero-DNS-hang TCP IPv4/IPv6
+retransmissions & VPN HoL-blocking risk, non-elevated NIC/NDIS/WDF low-latency posture,
+Fault Tolerant Heap (FTH) & harmful anti-example damage audit, optional HVCI-safe
+ZenStates-Core.dll / PawnIO telemetry readiness, active workloads (WSL2, Docker,
+Hyper-V, VBS/HVCI), kernel anti-cheats, wireless/8K HID devices, and tuning tools.
 """
 
 from __future__ import annotations
@@ -367,6 +369,315 @@ def evaluate_drive_space(size_bytes: int, free_bytes: int) -> Dict[str, Any]:
     }
 
 
+def evaluate_tcp_retransmissions(
+    segments_sent: int,
+    segments_retransmitted: int,
+    min_sample_segments: int = 500,
+) -> Dict[str, Any]:
+    """Evaluate TCP segment retransmission ratio and WebSocket Head-of-Line (HoL) blocking risk."""
+    sent = max(0, int(segments_sent or 0))
+    resent = max(0, int(segments_retransmitted or 0))
+    pct = round((resent * 100.0) / max(1, sent), 3) if sent > 0 else 0.0
+    sufficient = sent >= min_sample_segments
+    if not sufficient:
+        status = "low_sample"
+    elif pct > 0.5:
+        status = "critical_hol_blocking"
+    elif pct >= 0.1:
+        status = "elevated_jitter"
+    else:
+        status = "healthy"
+    return {
+        "segments_sent": sent,
+        "segments_retransmitted": resent,
+        "retransmit_percent": pct,
+        "sample_sufficient": sufficient,
+        "status": status,
+        "hol_blocking_risk": bool(sufficient and pct > 0.5),
+    }
+
+
+def evaluate_network_posture(network_raw: Dict[str, Any]) -> Dict[str, Any]:
+    """Evaluate TCP HoL-blocking, VPN metric/MTU blackholes, and NIC/NDIS low-latency readiness."""
+    raw = network_raw if isinstance(network_raw, dict) else {}
+    tcp4_raw = raw.get("tcp_ipv4", {}) if isinstance(raw.get("tcp_ipv4"), dict) else {}
+    tcp6_raw = raw.get("tcp_ipv6", {}) if isinstance(raw.get("tcp_ipv6"), dict) else {}
+    tcp4 = evaluate_tcp_retransmissions(
+        int(tcp4_raw.get("segments_sent", 0) or 0),
+        int(tcp4_raw.get("segments_retransmitted", 0) or 0),
+    )
+    tcp6 = evaluate_tcp_retransmissions(
+        int(tcp6_raw.get("segments_sent", 0) or 0),
+        int(tcp6_raw.get("segments_retransmitted", 0) or 0),
+    )
+
+    global_stack = raw.get("global_stack", {}) if isinstance(raw.get("global_stack"), dict) else {}
+    rsc_state = str(global_stack.get("rsc", "") or "")
+    rss_state = str(global_stack.get("rss", "") or "")
+    pcf_state = str(global_stack.get("packet_coalescing_filter", "") or "")
+    autotune = str(global_stack.get("autotuning_level", "") or "")
+
+    phys_nics: List[Dict[str, Any]] = [
+        n for n in (raw.get("physical_ethernet_nics", []) or []) if isinstance(n, dict)
+    ]
+    vpn_tunnels: List[Dict[str, Any]] = [
+        v for v in (raw.get("vpn_tunnels", []) or []) if isinstance(v, dict)
+    ]
+    wifi_nics: List[Dict[str, Any]] = [
+        w for w in (raw.get("wifi_adapters", []) or []) if isinstance(w, dict)
+    ]
+
+    up_eth = [n for n in phys_nics if str(n.get("status", "")).lower() == "up"]
+    primary_eth = up_eth[0] if up_eth else (phys_nics[0] if phys_nics else None)
+    eth_metric: Optional[int] = None
+    if primary_eth and primary_eth.get("ipv4_metric") is not None:
+        eth_metric = int(primary_eth["ipv4_metric"])
+
+    warnings: List[str] = []
+    if tcp4["hol_blocking_risk"]:
+        warnings.append(
+            f"TCP IPv4 Retransmissions at {tcp4['retransmit_percent']}% "
+            f"({tcp4['segments_retransmitted']}/{tcp4['segments_sent']} segments, threshold >0.5%): "
+            "causes +40-300 ms TCP/TLS WebSocket Head-of-Line blocking freezes."
+        )
+    elif tcp4["status"] == "elevated_jitter":
+        warnings.append(
+            f"Elevated TCP IPv4 Retransmissions at {tcp4['retransmit_percent']}% "
+            f"({tcp4['segments_retransmitted']}/{tcp4['segments_sent']} segments, healthy wired <0.1%)."
+        )
+    if tcp6["hol_blocking_risk"]:
+        warnings.append(
+            f"TCP IPv6 Retransmissions at {tcp6['retransmit_percent']}% "
+            f"({tcp6['segments_retransmitted']}/{tcp6['segments_sent']} segments, threshold >0.5%)."
+        )
+
+    active_vpns: List[Dict[str, Any]] = []
+    vpn_metric_hijack = False
+    vpn_packet_error_or_mtu_risk = False
+    for vpn in vpn_tunnels:
+        is_active = str(vpn.get("status", "")).lower() == "up" or bool(vpn.get("ipv4_connected"))
+        if not is_active:
+            continue
+        active_vpns.append(vpn)
+        v_metric = int(vpn["ipv4_metric"]) if vpn.get("ipv4_metric") is not None else None
+        v_mtu = int(vpn["nl_mtu"]) if vpn.get("nl_mtu") is not None else None
+        out_err = int(vpn.get("outbound_packet_errors", 0) or 0)
+        rx_disc = int(vpn.get("received_discarded_packets", 0) or 0)
+        hijacks_eth = bool(v_metric is not None and eth_metric is not None and v_metric < eth_metric)
+        if hijacks_eth:
+            vpn_metric_hijack = True
+            warnings.append(
+                f"Active VPN/tunnel '{vpn.get('name')}' ({vpn.get('description')}) has InterfaceMetric={v_metric} "
+                f"< physical Ethernet metric={eth_metric}, routing default TCP/WebSocket traffic through the tunnel."
+            )
+        if out_err > 0 or rx_disc > 0:
+            vpn_packet_error_or_mtu_risk = True
+            warnings.append(
+                f"Active VPN/tunnel '{vpn.get('name')}' logged OutboundPacketErrors={out_err}, "
+                f"ReceivedDiscardedPackets={rx_disc} (NlMtu={v_mtu}): likely outer UDP/PPPoE MTU fragmentation "
+                "(bypass VPN for non-geoblocked exchanges or lower WireGuard MTU to 1380-1400)."
+            )
+        elif hijacks_eth and v_mtu is not None and 1400 < v_mtu < 1500:
+            vpn_packet_error_or_mtu_risk = True
+            warnings.append(
+                f"Active VPN/tunnel '{vpn.get('name')}' uses NlMtu={v_mtu} while overriding Ethernet metric; "
+                "lower MTU to 1380-1400 if encapsulated WAN/PPPoE hops cause TCP retransmissions."
+            )
+
+    concurrent_wifi = False
+    if up_eth:
+        enabled_wifi = [w for w in wifi_nics if str(w.get("status", "")).lower() not in ("disabled", "not present", "")]
+        if enabled_wifi:
+            concurrent_wifi = True
+            names = ", ".join(str(w.get("name") or w.get("description")) for w in enabled_wifi)
+            warnings.append(
+                f"Unused Wi-Fi adapter(s) [{names}] remain enabled while wired Ethernet is Up -> "
+                "periodic background WLAN channel scans introduce avoidable NDIS DPC spikes."
+            )
+
+    rsc_enabled = rsc_state.lower() == "enabled"
+    pcf_enabled = pcf_state.lower() == "enabled"
+    nic_ready = bool(
+        primary_eth
+        and not rsc_enabled
+        and not pcf_enabled
+        and rss_state.lower() == "enabled"
+        and autotune.lower() in ("normal", "experimental")
+    )
+    if primary_eth:
+        ndis = primary_eth.get("ndis_class", {}) if isinstance(primary_eth.get("ndis_class"), dict) else {}
+        tcp_if = primary_eth.get("tcp_interface", {}) if isinstance(primary_eth.get("tcp_interface"), dict) else {}
+        wdf_idle = primary_eth.get("wdf_idle_in_working_state")
+        if str(ndis.get("*InterruptModeration", "")) not in ("0", "") and str(ndis.get("ITR", "")) not in ("0", "32"):
+            nic_ready = False
+        if tcp_if.get("TcpAckFrequency") != 1 or tcp_if.get("TCPNoDelay") != 1:
+            nic_ready = False
+        if wdf_idle is not None and int(wdf_idle) != 0:
+            nic_ready = False
+
+    return {
+        **raw,
+        "tcp_ipv4": tcp4,
+        "tcp_ipv6": tcp6,
+        "rsc_enabled": rsc_enabled,
+        "active_vpn_count": len(active_vpns),
+        "vpn_metric_hijack": vpn_metric_hijack,
+        "vpn_packet_error_or_mtu_risk": vpn_packet_error_or_mtu_risk,
+        "concurrent_wifi_while_ethernet_up": concurrent_wifi,
+        "nic_low_latency_ready": nic_ready,
+        "transport_warnings": warnings,
+    }
+
+
+def evaluate_anti_pattern_damage(
+    os_raw: Dict[str, Any],
+    storage_raw: Dict[str, Any],
+    gamebar_raw: Dict[str, Any],
+    anti_raw: Dict[str, Any],
+    network_section: Dict[str, Any],
+    cpu_class: str,
+) -> Tuple[Dict[str, Any], List[str]]:
+    """Detect prior harmful 'booster/debloat' tweaks and Fault Tolerant Heap (FTH) damage."""
+    os_d = os_raw if isinstance(os_raw, dict) else {}
+    sto_d = storage_raw if isinstance(storage_raw, dict) else {}
+    gb_d = gamebar_raw if isinstance(gamebar_raw, dict) else {}
+    ap_d = anti_raw if isinstance(anti_raw, dict) else {}
+    net_d = network_section if isinstance(network_section, dict) else {}
+    g_stack = net_d.get("global_stack", {}) if isinstance(net_d.get("global_stack"), dict) else {}
+
+    warnings: List[str] = []
+
+    vuln_blocklist = os_d.get("vulnerable_driver_blocklist_enable")
+    vuln_blocklist_disabled = (vuln_blocklist is not None and int(vuln_blocklist) == 0)
+    if vuln_blocklist_disabled:
+        warnings.append(
+            "BYOVD / ANTI-CHEAT DAMAGE: HKLM\\SYSTEM\\CurrentControlSet\\Control\\CI\\Config\\VulnerableDriverBlocklistEnable == 0 "
+            "(exposes kernel to vulnerable-driver exploits and triggers Riot Vanguard / FACEIT / EAC launch blocks)."
+        )
+
+    rwdrv_present = bool(ap_d.get("rwdrv_present"))
+    if rwdrv_present:
+        warnings.append(
+            "BYOVD DRIVER DETECTED: RW-Everything driver (RwDrv.sys / XHCI-IMOD) is installed or loaded; "
+            "opens arbitrary physical-memory/MMIO R/W surface, triggers anti-cheat bans, and is obsolete vs Win11 50 us default xHCI IMOD."
+        )
+
+    pw_act = gb_d.get("presence_writer_activation_type")
+    renamed_bins = [str(x) for x in (ap_d.get("renamed_system_binaries") or []) if x]
+    pw_renamed = any("gamebarpresencewriter" in b.lower() for b in renamed_bins)
+    presence_writer_broken = (pw_act is not None and int(pw_act) == 0) or pw_renamed
+    if presence_writer_broken and cpu_class == "dual_ccd_x3d":
+        warnings.append(
+            "X3D CORE-PARKING DAMAGE: GameBarPresenceWriter is disabled (ActivationType == 0 or renamed .exee) on Dual-CCD X3D, "
+            "breaking foreground game presence notifications and preventing amd3dvcacheSvc from parking CCD1."
+        )
+
+    maint_dis = sto_d.get("maintenance_disabled")
+    maintenance_killed = (maint_dis is not None and int(maint_dis) == 1)
+    if maintenance_killed:
+        warnings.append(
+            "SSD TRIM DAMAGE: HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Schedule\\Maintenance\\MaintenanceDisabled == 1 "
+            "(silently prevents ScheduledDefrag periodic NVMe/SATA SSD TRIM from executing)."
+        )
+
+    rss_val = str(g_stack.get("rss", "") or "").strip().lower()
+    rss_disabled = rss_val in ("disabled", "false", "0")
+    if rss_disabled:
+        warnings.append(
+            "NETWORK DPC DAMAGE: Receive-Side Scaling (RSS) is Disabled, funneling 100% of network interrupts onto Logical Processor 0."
+        )
+
+    autotune_val = str(g_stack.get("autotuning_level", "") or "").strip().lower()
+    autotune_disabled = autotune_val in ("disabled", "highlyrestricted", "restricted")
+    if autotune_disabled:
+        warnings.append(
+            f"TCP RWIN DAMAGE: TCP AutoTuningLevel is '{g_stack.get('autotuning_level')}', clamping Receive Window and throttling high-BDP WebSocket/CDN streams (restore 'normal')."
+        )
+
+    phys_nics = [n for n in (net_d.get("physical_ethernet_nics") or []) if isinstance(n, dict)]
+    up_nics = [n for n in phys_nics if str(n.get("status", "")).lower() == "up"] or phys_nics
+    ms_pacer_unbound = False
+    intel_idle_zero = False
+    rx_buffers_shrunk = False
+    for nic in up_nics:
+        binds = nic.get("bindings", {}) if isinstance(nic.get("bindings"), dict) else {}
+        if binds.get("ms_pacer") is False:
+            ms_pacer_unbound = True
+            warnings.append(
+                f"QOS SCHEDULER DAMAGE: ms_pacer (QoS Packet Scheduler) is unbound on '{nic.get('name')}' "
+                "(debunked 20% bandwidth myth; breaks DSCP packet prioritization)."
+            )
+        ndis = nic.get("ndis_class", {}) if isinstance(nic.get("ndis_class"), dict) else {}
+        desc = str(nic.get("description", "") or "")
+        idle_rest = ndis.get("*IdleRestriction")
+        if idle_rest is not None and str(idle_rest).strip() == "0" and ("intel" in desc.lower() or "killer" in desc.lower()):
+            intel_idle_zero = True
+            warnings.append(
+                f"INVERTED NIC SLEEP TRAP: '{nic.get('name')}' has Intel *IdleRestriction='0', which removes the idle restriction and lets the NIC enter RTD3 sleep every 5s (must be '1')."
+            )
+        rx_raw = ndis.get("*ReceiveBuffers")
+        if rx_raw is not None and str(rx_raw).strip().isdigit():
+            rx_num = int(str(rx_raw).strip())
+            if 0 < rx_num < 512:
+                rx_buffers_shrunk = True
+                warnings.append(
+                    f"NIC RX RING STARVATION: '{nic.get('name')}' has *ReceiveBuffers={rx_num} (<512), risking burst packet drops and +40-300 ms TCP Head-of-Line stalls (use 2048)."
+                )
+
+    bcd_clock = bool(os_d.get("bcd_useplatformclock"))
+    if bcd_clock:
+        warnings.append(
+            "TIMER DAMAGE: bcdedit useplatformclock is enabled, forcing ~1000+ cycle MMIO HPET queries instead of ~20-cycle invariant CPU TSC."
+        )
+
+    gpu_p0_forced = bool(ap_d.get("gpu_disable_dynamic_pstate"))
+    if gpu_p0_forced:
+        warnings.append(
+            "GPU P0 LOCK DAMAGE: DisableDynamicPstate == 1 forces 24/7 desktop P0 idle power/heat instead of per-game Prefer Maximum Performance."
+        )
+
+    msisadrv_start = ap_d.get("msisadrv_start")
+    msisadrv_disabled = (msisadrv_start is not None and int(msisadrv_start) == 4)
+    if msisadrv_disabled:
+        warnings.append(
+            "BOOT/ISA BRIDGE DAMAGE: msisadrv service is disabled (Start == 4), risking boot/EC instability for zero MSI/MSI-X gain."
+        )
+
+    if renamed_bins:
+        warnings.append(
+            f"SYSTEM BINARY CORRUPTION: Renamed System32 binaries (.exee/.dlll from NSudo/service-list-builder) detected: {', '.join(renamed_bins[:8])}."
+        )
+
+    fth_enabled_val = os_d.get("fth_enabled")
+    fth_enabled = (fth_enabled_val is None) or (int(fth_enabled_val) != 0)
+    fth_apps = [str(a) for a in (os_d.get("fth_shimmed_apps") or []) if a]
+    if fth_enabled and fth_apps:
+        warnings.append(
+            f"FAULT TOLERANT HEAP (FTH) ACTIVE SHIM: AcXtrnal.dll heap serialization shim is attached to {len(fth_apps)} executable(s) "
+            f"[{', '.join(fth_apps[:6])}], degrading frame pacing until FTH\\Enabled=0 and FTH\\State is cleared."
+        )
+
+    details = {
+        "fth_enabled": fth_enabled,
+        "fth_shimmed_apps": fth_apps,
+        "vulnerable_driver_blocklist_disabled": vuln_blocklist_disabled,
+        "rwdrv_present": rwdrv_present,
+        "gamebar_presence_writer_disabled": presence_writer_broken,
+        "maintenance_disabled_killing_trim": maintenance_killed,
+        "rss_disabled": rss_disabled,
+        "autotuning_disabled": autotune_disabled,
+        "ms_pacer_unbound": ms_pacer_unbound,
+        "bcd_useplatformclock": bcd_clock,
+        "intel_idle_restriction_inverted_zero": intel_idle_zero,
+        "nic_rx_buffers_shrunk": rx_buffers_shrunk,
+        "gpu_disable_dynamic_pstate": gpu_p0_forced,
+        "msisadrv_disabled": msisadrv_disabled,
+        "renamed_system_binaries": renamed_bins,
+        "damage_detected": len(warnings) > 0,
+    }
+    return details, warnings
+
+
 _POWERSHELL_BATCH_PROBE = r"""
 $ErrorActionPreference = 'SilentlyContinue'
 $ProgressPreference = 'SilentlyContinue'
@@ -384,15 +695,52 @@ try {
 
 $os = Get-CimInstance Win32_OperatingSystem
 $cs = Get-CimInstance Win32_ComputerSystem
+$hiberbootVal = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power' -Name 'HiberbootEnabled' -ErrorAction SilentlyContinue).HiberbootEnabled
+$fthVal = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\FTH' -Name 'Enabled' -ErrorAction SilentlyContinue).Enabled
+$fthApps = @()
+try {
+    if (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\FTH\State') {
+        $fthKey = Get-Item -LiteralPath 'HKLM:\SOFTWARE\Microsoft\FTH\State' -ErrorAction SilentlyContinue
+        if ($fthKey) {
+            $fthApps = @($fthKey.GetValueNames() | Where-Object { $_ -and $_ -ne '(Default)' } | Select-Object -First 30)
+        }
+    }
+} catch {}
+$vulnBlk = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Config' -Name 'VulnerableDriverBlocklistEnable' -ErrorAction SilentlyContinue).VulnerableDriverBlocklistEnable
+$wuExPol = (Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate' -Name 'ExcludeWUDriversInQualityUpdate' -ErrorAction SilentlyContinue).ExcludeWUDriversInQualityUpdate
+$wuExUx  = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings' -Name 'ExcludeWUDriversInQualityUpdate' -ErrorAction SilentlyContinue).ExcludeWUDriversInQualityUpdate
+$bcdUsePlatClock = $false
+try {
+    if ($isAdmin) {
+        $bcdOut = (& bcdedit.exe /enum '{current}' 2>$null) -join "`n"
+        if ($bcdOut -match '(?im)^\s*useplatformclock\s+(Yes|True|1)\b') { $bcdUsePlatClock = $true }
+    } elseif (Test-Path -LiteralPath 'HKLM:\BCD00000000\Objects') {
+        foreach ($obj in @(Get-ChildItem -LiteralPath 'HKLM:\BCD00000000\Objects' -ErrorAction SilentlyContinue)) {
+            $el = Join-Path $obj.PSPath 'Elements\26000072'
+            if (Test-Path -LiteralPath $el) {
+                $ev = (Get-ItemProperty -LiteralPath $el -Name 'Element' -ErrorAction SilentlyContinue).Element
+                if ($ev -and $ev.Length -gt 0 -and $ev[0] -ne 0) { $bcdUsePlatClock = $true; break }
+            }
+        }
+    }
+} catch {}
+
 $out.os = [ordered]@{
-    caption            = if ($os) { "$($os.Caption)".Trim() } else { '' }
-    version            = if ($os) { "$($os.Version)" } else { '' }
-    build              = if ($os) { "$($os.BuildNumber)" } else { '' }
-    last_boot          = if ($os -and $os.LastBootUpTime) { $os.LastBootUpTime.ToString('o') } else { '' }
-    visible_ram_kb     = if ($os) { [int64]$os.TotalVisibleMemorySize } else { 0 }
-    free_ram_kb        = if ($os) { [int64]$os.FreePhysicalMemory } else { 0 }
-    hypervisor_present = if ($cs) { [bool]$cs.HypervisorPresent } else { $false }
-    is_elevated        = $isAdmin
+    caption                            = if ($os) { "$($os.Caption)".Trim() } else { '' }
+    version                            = if ($os) { "$($os.Version)" } else { '' }
+    build                              = if ($os) { "$($os.BuildNumber)" } else { '' }
+    last_boot                          = if ($os -and $os.LastBootUpTime) { $os.LastBootUpTime.ToString('o') } else { '' }
+    visible_ram_kb                     = if ($os) { [int64]$os.TotalVisibleMemorySize } else { 0 }
+    free_ram_kb                        = if ($os) { [int64]$os.FreePhysicalMemory } else { 0 }
+    hypervisor_present                 = if ($cs) { [bool]$cs.HypervisorPresent } else { $false }
+    is_elevated                        = $isAdmin
+    hiberboot_enabled                  = $hiberbootVal
+    fth_enabled                        = $fthVal
+    fth_shimmed_apps                   = $fthApps
+    vulnerable_driver_blocklist_enable = $vulnBlk
+    wu_exclude_drivers_policy          = $wuExPol
+    wu_exclude_drivers_ux              = $wuExUx
+    bcd_useplatformclock               = $bcdUsePlatClock
 }
 
 # 2. CPU, AMDI0101, Event 55 CPPC/LPI, amd3dvcache, PPKG Event 10/11/20, Power Plan
@@ -610,12 +958,14 @@ foreach ($vc in @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyCon
 }
 $out.gpus = $gpus
 
+$pwPath = 'HKLM:\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Gaming.GameBar.PresenceServer.Internal.PresenceWriter'
 $out.gamebar_dvr = [ordered]@{
-    game_dvr_enabled           = (Get-ItemProperty 'HKCU:\System\GameConfigStore' -Name 'GameDVR_Enabled' -ErrorAction SilentlyContinue).GameDVR_Enabled
-    allow_game_dvr_policy      = (Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\GameDVR' -Name 'AllowGameDVR' -ErrorAction SilentlyContinue).AllowGameDVR
-    auto_game_mode_enabled     = (Get-ItemProperty 'HKCU:\Software\Microsoft\GameBar' -Name 'AutoGameModeEnabled' -ErrorAction SilentlyContinue).AutoGameModeEnabled
-    app_capture_enabled        = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR' -Name 'AppCaptureEnabled' -ErrorAction SilentlyContinue).AppCaptureEnabled
-    historical_capture_enabled = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR' -Name 'HistoricalCaptureEnabled' -ErrorAction SilentlyContinue).HistoricalCaptureEnabled
+    game_dvr_enabled                = (Get-ItemProperty 'HKCU:\System\GameConfigStore' -Name 'GameDVR_Enabled' -ErrorAction SilentlyContinue).GameDVR_Enabled
+    allow_game_dvr_policy           = (Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\GameDVR' -Name 'AllowGameDVR' -ErrorAction SilentlyContinue).AllowGameDVR
+    auto_game_mode_enabled          = (Get-ItemProperty 'HKCU:\Software\Microsoft\GameBar' -Name 'AutoGameModeEnabled' -ErrorAction SilentlyContinue).AutoGameModeEnabled
+    app_capture_enabled             = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR' -Name 'AppCaptureEnabled' -ErrorAction SilentlyContinue).AppCaptureEnabled
+    historical_capture_enabled      = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR' -Name 'HistoricalCaptureEnabled' -ErrorAction SilentlyContinue).HistoricalCaptureEnabled
+    presence_writer_activation_type = (Get-ItemProperty -LiteralPath $pwPath -Name 'ActivationType' -ErrorAction SilentlyContinue).ActivationType
 }
 
 # 6. Storage, TRIM, SysMain/MMAgent, Samsung RAPID
@@ -670,12 +1020,15 @@ if ($volClass -and $volClass.UpperFilters)  { $diskFilters += @($volClass.UpperF
 if ($volClass -and $volClass.LowerFilters)  { $diskFilters += @($volClass.LowerFilters) }
 $rapidInFilters = @($diskFilters | Where-Object { $_ -match 'SamsungRapid' }).Count -gt 0
 
+$maintDisabled = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\Maintenance' -Name 'MaintenanceDisabled' -ErrorAction SilentlyContinue).MaintenanceDisabled
 $out.storage = [ordered]@{
     volumes                       = $vols
     physical_disks                = $physDisks
     trim_disable_delete_notify    = if ($fsKey -and $null -ne $fsKey.DisableDeleteNotify) { [int]$fsKey.DisableDeleteNotify } else { 0 }
     refs_disable_delete_notify    = if ($fsKey -and $null -ne $fsKey.RefsDisableDeleteNotify) { [int]$fsKey.RefsDisableDeleteNotify } else { 0 }
     ntfs_disable_last_access      = if ($fsKey -and $null -ne $fsKey.NtfsDisableLastAccessUpdate) { [int64]$fsKey.NtfsDisableLastAccessUpdate } else { $null }
+    ntfs_disable_8dot3            = if ($fsKey -and $null -ne $fsKey.NtfsDisable8dot3NameCreation) { [int]$fsKey.NtfsDisable8dot3NameCreation } else { $null }
+    maintenance_disabled          = $maintDisabled
     sysmain_status                = if ($sysMainSvc) { "$($sysMainSvc.Status)" } else { 'NotFound' }
     sysmain_start_type            = if ($sysMainSvc) { "$($sysMainSvc.StartType)" } else { 'NotFound' }
     memory_compression_proc_alive = ($null -ne $memCompProc)
@@ -735,7 +1088,271 @@ $out.workloads = [ordered]@{
     notable_hid_audio_usb = $pnpUsb
 }
 
-$out | ConvertTo-Json -Depth 8 -Compress
+# 8. Transport, VPN HoL-Blocking & Non-Elevated NIC/NDIS/WDF Low-Latency Recon
+$tcpV4Sent = 0; $tcpV4Resent = 0
+$tcpV6Sent = 0; $tcpV6Resent = 0
+try {
+    if (Get-Command Get-NetTCPStatistics -ErrorAction SilentlyContinue) {
+        $st4 = Get-NetTCPStatistics -AddressFamily IPv4 -ErrorAction SilentlyContinue
+        $st6 = Get-NetTCPStatistics -AddressFamily IPv6 -ErrorAction SilentlyContinue
+        if ($st4) {
+            $tcpV4Sent = [int64]$st4.SegmentsSent
+            $tcpV4Resent = if ($null -ne $st4.SegmentsRetransmitted) { [int64]$st4.SegmentsRetransmitted } else { [int64]$st4.SegmentsResent }
+        }
+        if ($st6) {
+            $tcpV6Sent = [int64]$st6.SegmentsSent
+            $tcpV6Resent = if ($null -ne $st6.SegmentsRetransmitted) { [int64]$st6.SegmentsRetransmitted } else { [int64]$st6.SegmentsResent }
+        }
+    } else {
+        $ipGlob = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
+        $st4 = $ipGlob.GetTcpIPv4Statistics()
+        $st6 = $ipGlob.GetTcpIPv6Statistics()
+        if ($st4) { $tcpV4Sent = [int64]$st4.SegmentsSent; $tcpV4Resent = [int64]$st4.SegmentsResent }
+        if ($st6) { $tcpV6Sent = [int64]$st6.SegmentsSent; $tcpV6Resent = [int64]$st6.SegmentsResent }
+    }
+} catch {}
+
+$offloadGlob = Get-NetOffloadGlobalSetting -ErrorAction SilentlyContinue
+$tcpInet = Get-NetTCPSetting -SettingName Internet -ErrorAction SilentlyContinue
+$autoTuneStr = if ($tcpInet -and $null -ne $tcpInet.AutoTuningLevelLocal) { "$($tcpInet.AutoTuningLevelLocal)" } else { '' }
+$ecnStr = if ($tcpInet -and $null -ne $tcpInet.EcnCapability) { "$($tcpInet.EcnCapability)" } else { '' }
+$tsStr  = if ($tcpInet -and $null -ne $tcpInet.Timestamps) { "$($tcpInet.Timestamps)" } else { '' }
+if (-not $autoTuneStr) {
+    $netshTcp = (& netsh.exe int tcp show global 2>$null) -join "`n"
+    if ($netshTcp -match '(?im)Auto-Tuning Level\s*:\s*(\S+)') { $autoTuneStr = $Matches[1].Trim() }
+}
+
+$ndisClassRoot = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}'
+$ndisByGuid = @{}
+if (Test-Path -LiteralPath $ndisClassRoot) {
+    foreach ($sub in @(Get-ChildItem -LiteralPath $ndisClassRoot -ErrorAction SilentlyContinue)) {
+        if ($sub.PSChildName -notmatch '^\d{4}$') { continue }
+        $p = Get-ItemProperty -LiteralPath $sub.PSPath -ErrorAction SilentlyContinue
+        if ($p -and $p.PSObject.Properties['NetCfgInstanceId'] -and $p.NetCfgInstanceId) {
+            $ndisByGuid["$($p.NetCfgInstanceId)".ToUpperInvariant()] = [ordered]@{
+                subkey = $sub.PSChildName
+                pspath = $sub.PSPath
+                props  = $p
+            }
+        }
+    }
+}
+
+$ipIfByIndex = @{}
+foreach ($ipf in @(Get-NetIPInterface -AddressFamily IPv4 -ErrorAction SilentlyContinue)) {
+    $ipIfByIndex[[int]$ipf.InterfaceIndex] = $ipf
+}
+$statByName = @{}
+foreach ($ns in @(Get-NetAdapterStatistics -ErrorAction SilentlyContinue)) {
+    $statByName["$($ns.Name)"] = $ns
+}
+
+$physEthList = @()
+$vpnList     = @()
+$wifiList    = @()
+$ndisPropNames = @(
+    '*IdleRestriction', 'PnPCapabilities', '*InterruptModeration', 'ITR', 'TxIntDelay',
+    '*ReceiveBuffers', '*TransmitBuffers', '*NumRssQueues', '*EEE', '*FlowControl',
+    '*LsoV2IPv4', '*LsoV2IPv6', '*SpeedDuplex', 'DMACoalescing', 'EnableModernStandby',
+    '*ModernStandbyWoLMagicPacket', 'EnablePME', '*WakeOnMagicPacket', '*WakeOnPattern',
+    '*PMARPOffload', '*PMNSOffload', '*SelectiveSuspend', '*DeviceSleepOnDisconnect'
+)
+
+foreach ($nic in @(Get-NetAdapter -IncludeHidden:$false -ErrorAction SilentlyContinue)) {
+    $nName = "$($nic.Name)"
+    $nDesc = "$($nic.InterfaceDescription)"
+    $nGuid = "$($nic.InterfaceGuid)".ToUpperInvariant()
+    $nPnp  = "$($nic.PnPDeviceID)"
+    $nMed  = "$($nic.PhysicalMediaType)"
+    $nVirt = [bool]$nic.Virtual
+    $ifIdx = [int]$nic.ifIndex
+
+    $ipf = if ($ipIfByIndex.ContainsKey($ifIdx)) { $ipIfByIndex[$ifIdx] } else { $null }
+    $st  = if ($statByName.ContainsKey($nName)) { $statByName[$nName] } else { $null }
+    $metric = if ($ipf -and $null -ne $ipf.InterfaceMetric) { [int]$ipf.InterfaceMetric } else { $null }
+    $mtu    = if ($ipf -and $null -ne $ipf.NlMtu) { [int64]$ipf.NlMtu } else { $null }
+    $conn   = if ($ipf) { ("$($ipf.ConnectionState)" -eq 'Connected' -or [int]$ipf.ConnectionState -eq 1) } else { $false }
+
+    $tcpIfPath = "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\$nGuid"
+    $tcpIfProp = Get-ItemProperty -LiteralPath $tcpIfPath -ErrorAction SilentlyContinue
+    $netbtPath = "HKLM:\SYSTEM\CurrentControlSet\Services\NetBT\Parameters\Interfaces\Tcpip_$nGuid"
+    $netbtProp = Get-ItemProperty -LiteralPath $netbtPath -ErrorAction SilentlyContinue
+
+    $isVpn = ($nDesc -match 'WireGuard|Wintun|TAP-Windows|OpenVPN|Tun|ZeroTier|Tailscale|NordLynx') -or ($nPnp -match 'WireGuard|WINTUN|tap0901')
+    $isWifi = (-not $isVpn) -and (($nMed -match '802\.11|Wireless|Native 802\.11') -or ($nDesc -match 'Wi-Fi|Wireless LAN|802\.11'))
+    $isPhysEth = (-not $isVpn) -and (-not $isWifi) -and (-not $nVirt) -and (
+        ($nMed -eq '802.3') -or ($nPnp -match '^PCI\\' -and $nDesc -notmatch 'Xbox Wireless|Bluetooth')
+    )
+
+    if ($isVpn) {
+        $vpnList += [ordered]@{
+            name                       = $nName
+            description                = $nDesc
+            status                     = "$($nic.Status)"
+            interface_guid             = $nGuid
+            ipv4_connected             = $conn
+            ipv4_metric                = $metric
+            nl_mtu                     = $mtu
+            outbound_packet_errors     = if ($st) { [int64]$st.OutboundPacketErrors } else { 0 }
+            received_discarded_packets = if ($st) { [int64]$st.ReceivedDiscardedPackets } else { 0 }
+            tcp_ack_frequency          = if ($tcpIfProp) { $tcpIfProp.TcpAckFrequency } else { $null }
+            tcp_no_delay               = if ($tcpIfProp) { $tcpIfProp.TCPNoDelay } else { $null }
+        }
+    } elseif ($isWifi) {
+        $wifiPinned = $false
+        if ($nPnp) {
+            $affK = "HKLM:\SYSTEM\CurrentControlSet\Enum\$nPnp\Device Parameters\Interrupt Management\Affinity Policy"
+            if (Test-Path -LiteralPath $affK) {
+                $itA = Get-Item -LiteralPath $affK -ErrorAction SilentlyContinue
+                if ($itA -and ($itA.GetValueNames() -contains 'AssignmentSetOverride')) { $wifiPinned = $true }
+            }
+        }
+        $wifiList += [ordered]@{
+            name              = $nName
+            description       = $nDesc
+            status            = "$($nic.Status)"
+            pnp_device_id     = $nPnp
+            ipv4_metric       = $metric
+            manual_irq_pinned = $wifiPinned
+        }
+    } elseif ($isPhysEth) {
+        $ndisMap = [ordered]@{}
+        $classSub = $null
+        $drvVer = ''
+        $infName = ''
+        if ($ndisByGuid.ContainsKey($nGuid)) {
+            $entry = $ndisByGuid[$nGuid]
+            $classSub = $entry.subkey
+            $prObj = $entry.props
+            if ($prObj.PSObject.Properties['DriverVersion']) { $drvVer = "$($prObj.DriverVersion)" }
+            if ($prObj.PSObject.Properties['InfPath']) { $infName = "$($prObj.InfPath)" }
+            foreach ($kn in $ndisPropNames) {
+                if ($prObj.PSObject.Properties[$kn]) {
+                    $ndisMap[$kn] = $prObj.$kn
+                }
+            }
+        }
+
+        $wdfIdle = $null
+        $msiSup  = $null
+        $msiLim  = $null
+        $irqPin  = $false
+        if ($nPnp) {
+            $dpBase = "HKLM:\SYSTEM\CurrentControlSet\Enum\$nPnp\Device Parameters"
+            $wdfKey = Join-Path $dpBase 'WDF'
+            if (Test-Path -LiteralPath $wdfKey) {
+                $wdfIdle = (Get-ItemProperty -LiteralPath $wdfKey -Name 'IdleInWorkingState' -ErrorAction SilentlyContinue).IdleInWorkingState
+            }
+            $msiKey = Join-Path $dpBase 'Interrupt Management\MessageSignaledInterruptProperties'
+            if (Test-Path -LiteralPath $msiKey) {
+                $mp = Get-ItemProperty -LiteralPath $msiKey -ErrorAction SilentlyContinue
+                if ($mp) {
+                    $msiSup = $mp.MSISupported
+                    $msiLim = $mp.MessageNumberLimit
+                }
+            }
+            $affKey = Join-Path $dpBase 'Interrupt Management\Affinity Policy'
+            if (Test-Path -LiteralPath $affKey) {
+                $itA = Get-Item -LiteralPath $affKey -ErrorAction SilentlyContinue
+                if ($itA -and ($itA.GetValueNames() -contains 'AssignmentSetOverride')) { $irqPin = $true }
+            }
+        }
+
+        $bindMap = [ordered]@{}
+        foreach ($b in @(Get-NetAdapterBinding -Name $nName -ErrorAction SilentlyContinue)) {
+            if ($b.ComponentID -in @('ms_lldp', 'ms_lltdio', 'ms_rspndr', 'ms_pacer', 'ms_tcpip', 'ms_tcpip6')) {
+                $bindMap["$($b.ComponentID)"] = [bool]$b.Enabled
+            }
+        }
+
+        $physEthList += [ordered]@{
+            name                       = $nName
+            description                = $nDesc
+            status                     = "$($nic.Status)"
+            link_speed                 = "$($nic.LinkSpeed)"
+            interface_guid             = $nGuid
+            pnp_device_id              = $nPnp
+            class_subkey               = $classSub
+            driver_version             = $drvVer
+            inf_path                   = $infName
+            ipv4_metric                = $metric
+            nl_mtu                     = $mtu
+            received_packet_errors     = if ($st) { [int64]$st.ReceivedPacketErrors } else { 0 }
+            received_discarded_packets = if ($st) { [int64]$st.ReceivedDiscardedPackets } else { 0 }
+            outbound_packet_errors     = if ($st) { [int64]$st.OutboundPacketErrors } else { 0 }
+            wdf_idle_in_working_state  = $wdfIdle
+            msi_supported              = $msiSup
+            msi_message_limit          = $msiLim
+            manual_irq_pinned          = $irqPin
+            ndis_class                 = $ndisMap
+            tcp_interface              = [ordered]@{
+                TcpAckFrequency = if ($tcpIfProp) { $tcpIfProp.TcpAckFrequency } else { $null }
+                TCPNoDelay      = if ($tcpIfProp) { $tcpIfProp.TCPNoDelay } else { $null }
+                TcpDelAckTicks  = if ($tcpIfProp) { $tcpIfProp.TcpDelAckTicks } else { $null }
+                NetbiosOptions  = if ($netbtProp) { $netbtProp.NetbiosOptions } else { $null }
+            }
+            bindings                   = $bindMap
+        }
+    }
+}
+
+$out.network = [ordered]@{
+    tcp_ipv4 = [ordered]@{
+        segments_sent          = $tcpV4Sent
+        segments_retransmitted = $tcpV4Resent
+    }
+    tcp_ipv6 = [ordered]@{
+        segments_sent          = $tcpV6Sent
+        segments_retransmitted = $tcpV6Resent
+    }
+    global_stack = [ordered]@{
+        rsc                      = if ($offloadGlob) { "$($offloadGlob.ReceiveSegmentCoalescing)" } else { '' }
+        rss                      = if ($offloadGlob) { "$($offloadGlob.ReceiveSideScaling)" } else { '' }
+        packet_coalescing_filter = if ($offloadGlob) { "$($offloadGlob.PacketCoalescingFilter)" } else { '' }
+        autotuning_level         = $autoTuneStr
+        ecn_capability           = $ecnStr
+        timestamps               = $tsStr
+    }
+    physical_ethernet_nics = $physEthList
+    vpn_tunnels            = $vpnList
+    wifi_adapters          = $wifiList
+}
+
+# 9. Harmful Anti-Example Damage & PawnIO Ephemeral Telemetry Probe
+$rwDrv = $allDrv | Where-Object { $_.Name -match '^RwDrv$' } | Select-Object -First 1
+$rwPresent = ($null -ne $rwDrv) -or (Test-Path -LiteralPath "$env:SystemRoot\System32\drivers\RwDrv.sys") -or (Test-Path -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\RwDrv')
+$msisaStart = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\msisadrv' -Name 'Start' -ErrorAction SilentlyContinue).Start
+
+$gpuDynPstate = $false
+$dispClassRoot = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}'
+if (Test-Path -LiteralPath $dispClassRoot) {
+    foreach ($dSub in @('0000', '0001', '0002')) {
+        $dpPath = Join-Path $dispClassRoot $dSub
+        if (Test-Path -LiteralPath $dpPath) {
+            $ddp = (Get-ItemProperty -LiteralPath $dpPath -Name 'DisableDynamicPstate' -ErrorAction SilentlyContinue).DisableDynamicPstate
+            if ($null -ne $ddp -and [int]$ddp -eq 1) { $gpuDynPstate = $true; break }
+        }
+    }
+}
+
+$renamedBins = @(Get-ChildItem -Path "$env:SystemRoot\System32\*.exee", "$env:SystemRoot\System32\*.dlll" -ErrorAction SilentlyContinue | Select-Object -First 20 | ForEach-Object { $_.Name })
+
+$pawnDrv = $allDrv | Where-Object { $_.Name -match '^PawnIO$' } | Select-Object -First 1
+$pawnPresent = ($null -ne $pawnDrv) -or (Test-Path -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\PawnIO') -or (Test-Path -LiteralPath "$env:ProgramFiles\PawnIO")
+
+$out.anti_patterns = [ordered]@{
+    rwdrv_present              = $rwPresent
+    rwdrv_state                = if ($rwDrv) { "$($rwDrv.State)" } elseif ($rwPresent) { 'PresentOnDiskOrRegistry' } else { 'NotPresent' }
+    msisadrv_start             = $msisaStart
+    gpu_disable_dynamic_pstate = $gpuDynPstate
+    renamed_system_binaries    = $renamedBins
+}
+$out.pawnio = [ordered]@{
+    installed = $pawnPresent
+    state     = if ($pawnDrv) { "$($pawnDrv.State) ($($pawnDrv.StartMode))" } elseif ($pawnPresent) { 'Installed' } else { 'NotDetected' }
+}
+
+$out | ConvertTo-Json -Depth 9 -Compress
 """
 
 
@@ -746,7 +1363,8 @@ def _run_powershell_probe(timeout_sec: int = 25) -> Dict[str, Any]:
     pwsh = shutil.which("powershell.exe") or shutil.which("pwsh.exe") or "powershell.exe"
     try:
         proc = subprocess.run(
-            [pwsh, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", _POWERSHELL_BATCH_PROBE],
+            [pwsh, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", "-"],
+            input=_POWERSHELL_BATCH_PROBE,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -858,6 +1476,7 @@ def _read_wslconfig_summary() -> Dict[str, Any]:
             "processors": kv.get("processors"),
             "auto_memory_reclaim": kv.get("automemoryreclaim"),
             "sparse_vhd": kv.get("sparsevhd"),
+            "networking_mode": kv.get("networkingmode"),
         }
     except Exception as exc:
         return {"exists": True, "error": str(exc)}
@@ -870,6 +1489,8 @@ def _discover_tools() -> Dict[str, Dict[str, Any]]:
         "y_cruncher": ["y-cruncher.exe"],
         "msi_afterburner": ["MSIAfterburner.exe"],
         "zentimings": ["ZenTimings.exe"],
+        "smudebugtool": ["SMUDebugTool.exe", "ZenStatesDebugTool.exe"],
+        "zenstates_core": ["ZenStates-Core.dll"],
     }
 
     roots: List[Path] = []
@@ -961,6 +1582,19 @@ def _discover_tools() -> Dict[str, Dict[str, Any]]:
             "installed": found_path is not None,
             "path": found_path,
         }
+
+    # Fallback: resolve ZenStates-Core.dll directly beside discovered ZenTimings or SMUDebugTool
+    if not discovered.get("zenstates_core", {}).get("installed"):
+        for sibling_key in ("zentimings", "smudebugtool"):
+            sib_path = discovered.get(sibling_key, {}).get("path")
+            if sib_path:
+                cand_dll = Path(sib_path).parent / "ZenStates-Core.dll"
+                if cand_dll.is_file():
+                    discovered["zenstates_core"] = {
+                        "installed": True,
+                        "path": str(cand_dll.resolve()),
+                    }
+                    break
     return discovered
 
 
@@ -1054,7 +1688,10 @@ def collect_hardware_audit() -> Dict[str, Any]:
         **storage_raw,
         "volumes": enriched_vols,
         "any_low_space_drive": any(v.get("low_space_warning") for v in enriched_vols),
-        "trim_enabled": int(storage_raw.get("trim_disable_delete_notify", 0) or 0) == 0,
+        "trim_enabled": (
+            int(storage_raw.get("trim_disable_delete_notify", 0) or 0) == 0
+            and int(storage_raw.get("maintenance_disabled", 0) or 0) != 1
+        ),
     }
 
     workloads_raw = ps_data.get("workloads", {}) if isinstance(ps_data, dict) else {}
@@ -1066,16 +1703,43 @@ def collect_hardware_audit() -> Dict[str, Any]:
         "wslconfig": _read_wslconfig_summary(),
     }
 
+    gamebar_raw = ps_data.get("gamebar_dvr", {}) if isinstance(ps_data, dict) else {}
     gpu_section = {
         "adapters": gpus_raw,
         "has_discrete_gpu": has_dgpu,
         "has_igpu_enabled": has_igpu,
         "nvidia_smi": nvidia_smi,
         "hags": hags_info,
-        "gamebar_dvr": ps_data.get("gamebar_dvr", {}),
+        "gamebar_dvr": gamebar_raw,
     }
 
+    network_raw = ps_data.get("network", {}) if isinstance(ps_data, dict) else {}
+    network_section = evaluate_network_posture(network_raw)
+
+    anti_raw = ps_data.get("anti_patterns", {}) if isinstance(ps_data, dict) else {}
+    anti_audit, anti_warnings = evaluate_anti_pattern_damage(
+        os_raw=os_raw,
+        storage_raw=storage_raw,
+        gamebar_raw=gamebar_raw,
+        anti_raw=anti_raw,
+        network_section=network_section,
+        cpu_class=str(cpu_section.get("classification", "unknown")),
+    )
+
     tools_section = _discover_tools()
+    pawnio_raw = ps_data.get("pawnio", {}) if isinstance(ps_data, dict) else {}
+    pawnio_installed = bool(pawnio_raw.get("installed"))
+    zs_dll = tools_section.get("zenstates_core", {}).get("path")
+    amd_telemetry = {
+        "is_amd_cpu": bool(cpu_section.get("is_amd")),
+        "zenstates_core_dll_found": bool(zs_dll),
+        "zenstates_core_dll_path": zs_dll,
+        "pawnio_installed": pawnio_installed,
+        "pawnio_state": str(pawnio_raw.get("state", "NotDetected")),
+        "hvci_ephemeral_umc_spd_smu_ready": bool(
+            cpu_section.get("is_amd") and zs_dll and (pawnio_installed or tools_section.get("zentimings", {}).get("installed"))
+        ),
+    }
 
     # Recommend default profile heuristically for Phase 1 interview
     anti_cheat = workloads_section.get("anti_cheat", {})
@@ -1098,7 +1762,7 @@ def collect_hardware_audit() -> Dict[str, Any]:
         suggested_profile = "QuietWorkstation"
 
     report: Dict[str, Any] = {
-        "schema_version": "1.0.0",
+        "schema_version": "1.0.1",
         "read_only": True,
         "os": os_raw,
         "cpu": cpu_section,
@@ -1106,8 +1770,12 @@ def collect_hardware_audit() -> Dict[str, Any]:
         "memory": memory_section,
         "gpu": gpu_section,
         "storage": storage_section,
+        "network": network_section,
         "workloads": workloads_section,
         "tools": tools_section,
+        "amd_telemetry": amd_telemetry,
+        "anti_pattern_audit": anti_audit,
+        "anti_pattern_warnings": anti_warnings,
         "summary_flags": {
             "cpu_class": cpu_section.get("classification"),
             "smt_intact": cpu_section.get("smt_intact"),
@@ -1115,6 +1783,16 @@ def collect_hardware_audit() -> Dict[str, Any]:
             "hvci_locked": bool(anti_cheat.get("hvci_locked")),
             "hags_active": bool(hags_info.get("hw_sch_enabled")),
             "any_ssd_low_space": storage_section.get("any_low_space_drive"),
+            "rsc_enabled": bool(network_section.get("rsc_enabled")),
+            "vpn_tunnel_active": int(network_section.get("active_vpn_count", 0) or 0) > 0,
+            "tcp_hol_blocking_risk": bool(
+                network_section.get("tcp_ipv4", {}).get("hol_blocking_risk")
+                or network_section.get("tcp_ipv6", {}).get("hol_blocking_risk")
+            ),
+            "nic_low_latency_ready": bool(network_section.get("nic_low_latency_ready")),
+            "anti_pattern_damage_detected": bool(anti_audit.get("damage_detected")),
+            "anti_pattern_warning_count": len(anti_warnings),
+            "zenstates_pawnio_ready": bool(amd_telemetry.get("hvci_ephemeral_umc_spd_smu_ready")),
             "suggested_profile": suggested_profile,
         },
     }
@@ -1130,13 +1808,18 @@ def format_human_summary(report: Dict[str, Any]) -> str:
     mem = report.get("memory", {})
     gpu = report.get("gpu", {})
     sto = report.get("storage", {})
+    net = report.get("network", {})
     wl = report.get("workloads", {})
     ac = wl.get("anti_cheat", {})
     tools = report.get("tools", {})
+    amd_t = report.get("amd_telemetry", {})
+    anti_a = report.get("anti_pattern_audit", {})
     flags = report.get("summary_flags", {})
+    tcp4 = net.get("tcp_ipv4", {})
+    g_net = net.get("global_stack", {})
 
     lines = [
-        "=== SiliconForge Read-Only Hardware & Workload Audit ===",
+        "=== SiliconForge Read-Only Hardware, Network & Anti-Pattern Audit (v1.0.1) ===",
         f"CPU        : {cpu.get('name')} [{cpu.get('classification')}] | {cpu.get('cores')}C/{cpu.get('logical_processors')}T | SMT Intact: {cpu.get('smt_intact')} | L3: {cpu.get('l3_cache_kb')} KB",
         f"X3D / CPPC : AMDI0101={cpu.get('amdi0101_present')} ({cpu.get('amdi0101_status')}) | amd3dvcacheSvc={cpu.get('amd3dvcache_service')} | UserAgent={cpu.get('amd3dvcache_user_running')}",
         f"Power Plan : {cpu.get('active_power_scheme_name')} ({cpu.get('active_power_scheme_guid')}) | OverlayBlocking={cpu.get('best_perf_overlay_blocking')}",
@@ -1144,21 +1827,28 @@ def format_human_summary(report: Dict[str, Any]) -> str:
         f"Boot Lock  : pcie_refclk_locked={bb.get('pcie_refclk_locked')} ({bb.get('reason')})",
         f"Memory     : {mem.get('installed_gb')} GB installed ({mem.get('visible_gb')} GB visible, {mem.get('dimm_count')} DIMMs @ {mem.get('configured_speed_mhz')} MT/s) | UMA Carveout Suspected={mem.get('igpu_uma_carveout_suspected')}",
         f"GPU / HAGS : {[a.get('name') for a in gpu.get('adapters', [])]} | D3DKMT HAGS={gpu.get('hags', {}).get('hw_sch_enabled')} (Reg={gpu.get('hags', {}).get('hw_sch_mode_registry')}) | ReBAR={gpu.get('nvidia_smi', {}).get('rebar_enabled')}",
-        f"Storage    : TRIM={sto.get('trim_enabled')} | SysMain={sto.get('sysmain_status')} ({sto.get('sysmain_start_type')}) | MemCompression={sto.get('mmagent', {}).get('memory_compression')} | RAPID={sto.get('samsung_rapid', {}).get('active')}",
+        f"Storage    : TRIM={sto.get('trim_enabled')} (MaintDis={sto.get('maintenance_disabled')}) | 8dot3={sto.get('ntfs_disable_8dot3')} | SysMain={sto.get('sysmain_status')} | MemComp={sto.get('mmagent', {}).get('memory_compression')} | RAPID={sto.get('samsung_rapid', {}).get('active')}",
     ]
     for v in sto.get("volumes", []):
         warn = " [LOW SPACE <20%!]" if v.get("low_space_warning") else ""
         lines.append(f"  Drive {v.get('drive')} : {v.get('free_gb')} / {v.get('size_gb')} GB free ({v.get('free_percent')}%){warn}")
     lines.extend(
         [
-            f"Workloads  : WSL2={wl.get('wsl2_service')} (vmmem={wl.get('wsl2_vmmem_running')}) | Docker={wl.get('docker_installed')} | VBS={wl.get('vbs_running')} | HVCI={wl.get('hvci_running')}",
+            f"Network    : TCPv4 Retrans={tcp4.get('retransmit_percent')}% ({tcp4.get('status')}) | RSC={g_net.get('rsc')} | RSS={g_net.get('rss')} | PCF={g_net.get('packet_coalescing_filter')} | AutoTune={g_net.get('autotuning_level')} | NICReady={net.get('nic_low_latency_ready')} | ActiveVPNs={net.get('active_vpn_count')}",
+            f"OS Hygiene : FTH_Enabled={anti_a.get('fth_enabled')} (ShimmedApps={len(anti_a.get('fth_shimmed_apps', []))}) | Hiberboot={report.get('os', {}).get('hiberboot_enabled')} | WU_ExcludeDrivers={report.get('os', {}).get('wu_exclude_drivers_policy')}",
+            f"Workloads  : WSL2={wl.get('wsl2_service')} (vmmem={wl.get('wsl2_vmmem_running')}, net={wl.get('wslconfig', {}).get('networking_mode')}) | Docker={wl.get('docker_installed')} | VBS={wl.get('vbs_running')} | HVCI={wl.get('hvci_running')}",
             f"Anti-Cheat : Vanguard={ac.get('riot_vanguard_present')} (hvci_locked={ac.get('hvci_locked')}) | EAC={ac.get('easy_anti_cheat')} | BattlEye={ac.get('battleye')}",
+            f"AMD Probe  : ZenStates-Core={amd_t.get('zenstates_core_dll_found')} | PawnIO={amd_t.get('pawnio_installed')} ({amd_t.get('pawnio_state')}) | HVCI-Safe Telemetry Ready={amd_t.get('hvci_ephemeral_umc_spd_smu_ready')}",
             f"Tools      : " + ", ".join(f"{k}={'OK' if v.get('installed') else 'Missing'}" for k, v in tools.items()),
             f"Suggested  : Profile={flags.get('suggested_profile')}",
         ]
     )
     for w in cpu.get("topology_warnings", []):
         lines.append(f"WARNING    : {w}")
+    for nw in net.get("transport_warnings", []):
+        lines.append(f"NET WARN   : {nw}")
+    for aw in report.get("anti_pattern_warnings", []):
+        lines.append(f"ANTI-EX    : {aw}")
     return "\n".join(lines)
 
 
@@ -1282,6 +1972,126 @@ class _AuditHardwareSelfTests(unittest.TestCase):
         low_ssd = evaluate_drive_space(1000 * 1024 ** 3, 55 * 1024 ** 3)
         self.assertTrue(low_ssd["low_space_warning"])
         self.assertTrue(low_ssd["critical_space_warning"])
+
+    def test_tcp_retransmissions_and_vpn_hol_blocking(self) -> None:
+        crit = evaluate_tcp_retransmissions(1_212_931, 22_477)
+        self.assertTrue(crit["hol_blocking_risk"])
+        self.assertEqual(crit["status"], "critical_hol_blocking")
+        self.assertGreater(crit["retransmit_percent"], 1.8)
+
+        tiny = evaluate_tcp_retransmissions(52, 4)
+        self.assertFalse(tiny["hol_blocking_risk"])
+        self.assertEqual(tiny["status"], "low_sample")
+
+        net_eval = evaluate_network_posture(
+            {
+                "tcp_ipv4": {"segments_sent": 100_000, "segments_retransmitted": 1_850},
+                "tcp_ipv6": {"segments_sent": 40, "segments_retransmitted": 2},
+                "global_stack": {
+                    "rsc": "Disabled",
+                    "rss": "Enabled",
+                    "packet_coalescing_filter": "Disabled",
+                    "autotuning_level": "Normal",
+                },
+                "physical_ethernet_nics": [
+                    {
+                        "name": "Ethernet",
+                        "description": "Intel(R) Ethernet Controller (3) I225-V",
+                        "status": "Up",
+                        "ipv4_metric": 25,
+                        "wdf_idle_in_working_state": 0,
+                        "ndis_class": {"*InterruptModeration": "0", "ITR": "0", "*IdleRestriction": "1", "*ReceiveBuffers": "2048"},
+                        "tcp_interface": {"TcpAckFrequency": 1, "TCPNoDelay": 1, "TcpDelAckTicks": 0},
+                        "bindings": {"ms_pacer": True, "ms_lldp": False},
+                    }
+                ],
+                "vpn_tunnels": [
+                    {
+                        "name": "LUCKY_VPN",
+                        "description": "WireGuard Tunnel",
+                        "status": "Up",
+                        "ipv4_connected": True,
+                        "ipv4_metric": 5,
+                        "nl_mtu": 1420,
+                        "outbound_packet_errors": 583,
+                        "received_discarded_packets": 0,
+                    }
+                ],
+                "wifi_adapters": [{"name": "Wi-Fi", "description": "Intel Wi-Fi 6E AX210", "status": "Disconnected"}],
+            }
+        )
+        self.assertTrue(net_eval["nic_low_latency_ready"])
+        self.assertTrue(net_eval["vpn_metric_hijack"])
+        self.assertTrue(net_eval["vpn_packet_error_or_mtu_risk"])
+        self.assertTrue(net_eval["concurrent_wifi_while_ethernet_up"])
+        self.assertGreaterEqual(len(net_eval["transport_warnings"]), 3)
+
+    def test_anti_pattern_damage_detection(self) -> None:
+        damaged_net = {
+            "global_stack": {"rss": "Disabled", "autotuning_level": "Disabled"},
+            "physical_ethernet_nics": [
+                {
+                    "name": "Ethernet",
+                    "description": "Intel(R) Ethernet Controller I226-V",
+                    "status": "Up",
+                    "ndis_class": {"*IdleRestriction": "0", "*ReceiveBuffers": "128"},
+                    "bindings": {"ms_pacer": False},
+                }
+            ],
+        }
+        details, warnings = evaluate_anti_pattern_damage(
+            os_raw={
+                "vulnerable_driver_blocklist_enable": 0,
+                "bcd_useplatformclock": True,
+                "fth_enabled": 1,
+                "fth_shimmed_apps": ["cs2.exe", "valorant.exe"],
+            },
+            storage_raw={"maintenance_disabled": 1},
+            gamebar_raw={"presence_writer_activation_type": 0},
+            anti_raw={
+                "rwdrv_present": True,
+                "gpu_disable_dynamic_pstate": True,
+                "msisadrv_start": 4,
+                "renamed_system_binaries": ["mcupdate_AuthenticAMD.dlll"],
+            },
+            network_section=damaged_net,
+            cpu_class="dual_ccd_x3d",
+        )
+        self.assertTrue(details["damage_detected"])
+        self.assertTrue(details["vulnerable_driver_blocklist_disabled"])
+        self.assertTrue(details["rwdrv_present"])
+        self.assertTrue(details["gamebar_presence_writer_disabled"])
+        self.assertTrue(details["maintenance_disabled_killing_trim"])
+        self.assertTrue(details["rss_disabled"])
+        self.assertTrue(details["autotuning_disabled"])
+        self.assertTrue(details["ms_pacer_unbound"])
+        self.assertTrue(details["bcd_useplatformclock"])
+        self.assertTrue(details["intel_idle_restriction_inverted_zero"])
+        self.assertTrue(details["nic_rx_buffers_shrunk"])
+        self.assertGreaterEqual(len(warnings), 12)
+
+        # Clean baseline produces zero anti-pattern warnings
+        clean_details, clean_warnings = evaluate_anti_pattern_damage(
+            os_raw={"vulnerable_driver_blocklist_enable": 1, "bcd_useplatformclock": False, "fth_enabled": 0, "fth_shimmed_apps": []},
+            storage_raw={"maintenance_disabled": 0},
+            gamebar_raw={"presence_writer_activation_type": 1},
+            anti_raw={"rwdrv_present": False, "gpu_disable_dynamic_pstate": False, "msisadrv_start": 0, "renamed_system_binaries": []},
+            network_section={
+                "global_stack": {"rss": "Enabled", "autotuning_level": "Normal"},
+                "physical_ethernet_nics": [
+                    {
+                        "name": "Ethernet",
+                        "description": "Intel(R) Ethernet Controller I225-V",
+                        "status": "Up",
+                        "ndis_class": {"*IdleRestriction": "1", "*ReceiveBuffers": "2048"},
+                        "bindings": {"ms_pacer": True},
+                    }
+                ],
+            },
+            cpu_class="dual_ccd_x3d",
+        )
+        self.assertFalse(clean_details["damage_detected"])
+        self.assertEqual(clean_warnings, [])
 
 
 def run_self_tests() -> int:

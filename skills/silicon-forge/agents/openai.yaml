@@ -1,7 +1,7 @@
 interface:
   display_name: "SiliconForge"
-  short_description: "Hardware-aware Windows, UEFI BIOS, and CPU/RAM/GPU tuning"
+  short_description: "Hardware-aware Windows, network, UEFI BIOS & CPU/RAM/GPU tuning"
   icon_small: "./assets/icon-small.png"
   icon_large: "./assets/logo.svg"
   brand_color: "#00F0FF"
-  default_prompt: "Use $silicon-forge to audit my PC hardware, workload, and BIOS/Windows configuration and build a safe optimization plan."
+  default_prompt: "Use $silicon-forge to audit my PC hardware, Windows/network latency, and UEFI BIOS configuration and build a safe optimization plan."

@@ -227,11 +227,10 @@ def build_occt_schedule_config(
             "Priority": "Normal",
         }
         period["CpuOnlyOcctConfig"] = cpu_only_cfg
-    elif profile == "gpu-3d-vram":
+    elif profile in ("gpu-3d-vram", "gpu-3d-adaptive", "gpu-vram"):
         total_mins = min(60, duration_minutes if duration_minutes is not None else 15)
         hh, mm = divmod(total_mins, 60)
         period["Duration"] = f"{hh:02d}:{mm:02d}:00"
-        period["TestType"] = "Combined"
 
         unreal_cfg = {
             "IntensityType": "Variable",
@@ -260,15 +259,24 @@ def build_occt_schedule_config(
             "SelectType": 2,
             "Priority": "Normal",
         }
-        period["GpuUnrealConfig"] = copy.deepcopy(unreal_cfg)
-        period["VramConfig"] = copy.deepcopy(vram_cfg)
-        comb = period.setdefault("CombinedConfig", {})
-        for k in ("CpuOcct", "CpuOnlyOcct", "CpuLinpack", "Memory", "Gpu3d", "GpuCompute"):
-            comb[k] = False
-        comb["GpuUnreal"] = True
-        comb["Vram"] = True
-        comb["GpuUnrealConfig"] = unreal_cfg
-        comb["VramConfig"] = vram_cfg
+
+        if profile == "gpu-3d-adaptive":
+            period["TestType"] = "GpuUnreal"
+            period["GpuUnrealConfig"] = unreal_cfg
+        elif profile == "gpu-vram":
+            period["TestType"] = "Vram"
+            period["VramConfig"] = vram_cfg
+        else:
+            period["TestType"] = "Combined"
+            period["GpuUnrealConfig"] = copy.deepcopy(unreal_cfg)
+            period["VramConfig"] = copy.deepcopy(vram_cfg)
+            comb = period.setdefault("CombinedConfig", {})
+            for k in ("CpuOcct", "CpuOnlyOcct", "CpuLinpack", "Memory", "Gpu3d", "GpuCompute"):
+                comb[k] = False
+            comb["GpuUnreal"] = True
+            comb["Vram"] = True
+            comb["GpuUnrealConfig"] = unreal_cfg
+            comb["VramConfig"] = vram_cfg
     else:
         raise ValueError(f"Unsupported OCCT profile: {profile}")
 
@@ -760,11 +768,27 @@ def run_self_test() -> int:
 
     gpu_cfg = build_occt_schedule_config("gpu-3d-vram", vram_percent=85)
     gp0 = gpu_cfg["StabilitySchedule"]["Periods"][0]
+    assert gp0["TestType"] == "Combined"
     assert gp0["CombinedConfig"]["GpuUnreal"] is True and gp0["CombinedConfig"]["Vram"] is True
     assert gp0["GpuUnrealConfig"]["IntensityType"] == "Variable"
     assert gp0["GpuUnrealConfig"]["VariableMinIntensity"] == 20
     assert gp0["GpuUnrealConfig"]["VariableMaxIntensity"] == 100
     assert gp0["VramConfig"]["MemoryInPercent"] == 85
+
+    gpu_3d_only = build_occt_schedule_config("gpu-3d-adaptive", duration_minutes=15)
+    g3d0 = gpu_3d_only["StabilitySchedule"]["Periods"][0]
+    assert g3d0["TestType"] == "GpuUnreal" and g3d0["Duration"] == "00:15:00"
+    assert g3d0["GpuUnrealConfig"]["IntensityType"] == "Variable"
+    assert g3d0["GpuUnrealConfig"]["VariableMinIntensity"] == 20
+    assert g3d0["GpuUnrealConfig"]["VariableMaxIntensity"] == 100
+    assert "CombinedConfig" not in g3d0
+
+    gpu_vram_only = build_occt_schedule_config("gpu-vram", vram_percent=90, duration_minutes=15)
+    gvr0 = gpu_vram_only["StabilitySchedule"]["Periods"][0]
+    assert gvr0["TestType"] == "Vram" and gvr0["Duration"] == "00:15:00"
+    assert gvr0["VramConfig"]["MemoryInPercent"] == 90
+    assert gvr0["VramConfig"]["MemoryMemUnit"] == "Percent"
+    assert "CombinedConfig" not in gvr0
 
     # 3. Verify synthetic OCCT crash JSON parsing across soft errors, handoff errors, and Kernel-Power 41 hard reset
     synth_occt_crash = {
@@ -827,7 +851,7 @@ def run_self_test() -> int:
                 "system_mutations": 0,
                 "verified": [
                     "ycruncher_ram_sizing_clamp_16_46_gib",
-                    "occt_1min_1thread_core_cycle_and_gpu_3d_vram_builder",
+                    "occt_1min_1thread_core_cycle_and_gpu_3d_adaptive_vram_combined_builder",
                     "occt_crash_json_parser_sustained_handoff_kp41",
                     "ycruncher_log_parser_errors_and_fftv4_speed_regression",
                 ],
@@ -853,8 +877,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("check-tools", help="Auto-discover OCCT, y-cruncher, MSI Afterburner, and ZenTimings.")
 
-    p_oc = sub.add_parser("occt-core-cycle-config", help="Generate OCCT 17 CPU Core-Cycling or GPU 3D+VRAM schedule JSON.")
-    p_oc.add_argument("--profile", choices=["cpu-core-cycle", "gpu-3d-vram"], default="cpu-core-cycle")
+    p_oc = sub.add_parser(
+        "occt-core-cycle-config",
+        help="Generate OCCT 17 CPU Core-Cycling or GPU 3D Adaptive / VRAM / Combined schedule JSON.",
+    )
+    p_oc.add_argument(
+        "--profile",
+        choices=["cpu-core-cycle", "gpu-3d-vram", "gpu-3d-adaptive", "gpu-vram"],
+        default="cpu-core-cycle",
+    )
     p_oc.add_argument("--physical-cores", type=int, default=os.cpu_count() // 2 if os.cpu_count() else 16)
     p_oc.add_argument("--minutes-per-core", type=int, default=1, help="Interval per physical core (default: 1 min).")
     p_oc.add_argument("--threads-per-core", type=int, default=1, help="Threads per core (1 forces peak single-core boost).")

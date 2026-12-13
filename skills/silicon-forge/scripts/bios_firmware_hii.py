@@ -439,6 +439,7 @@ def parse_hii_ifr_package(
     varstores: Dict[int, Dict[str, Any]] = {}
     form_titles: Dict[int, str] = {}
     form_parents: Dict[int, Tuple[int, str]] = {}
+    form_ref_links: Dict[int, List[Tuple[int, str, bool]]] = {}
 
     scope_stack: List[Tuple[int, Any]] = []
     questions: List[Dict[str, Any]] = []
@@ -487,8 +488,12 @@ def parse_hii_ifr_package(
             prompt_id = struct.unpack_from("<H", body, 2)[0]
             target_fid = struct.unpack_from("<H", body, 13)[0]
             cur_fid = _active_form_id()
-            if target_fid != cur_fid and target_fid not in form_parents:
-                form_parents[target_fid] = (cur_fid, _s(prompt_id))
+            ref_suppressed = _suppress_depth() > 0
+            if target_fid != cur_fid:
+                ref_lbl = _s(prompt_id)
+                form_ref_links.setdefault(target_fid, []).append((cur_fid, ref_lbl, ref_suppressed))
+                if target_fid not in form_parents or (not ref_suppressed and all(s for _, _, s in form_ref_links[target_fid][:-1])):
+                    form_parents[target_fid] = (cur_fid, ref_lbl)
 
         elif op == 0x24 and length >= 23:  # EFI_IFR_VARSTORE
             vs_guid = str(uuid.UUID(bytes_le=body[2:18]))
@@ -517,6 +522,9 @@ def parse_hii_ifr_package(
             max_v: Optional[int] = None
             step_v: Optional[int] = None
 
+            min_chars_v: Optional[int] = None
+            max_chars_v: Optional[int] = None
+
             if op in (0x05, 0x07) and length >= 14:
                 flags = body[13]
                 sz_code = flags & 0x03
@@ -530,8 +538,15 @@ def parse_hii_ifr_package(
                 max_chars = body[14]
                 min_v = min_chars
                 max_v = max_chars
-                width = (max_chars + 1) * 2 if max_chars > 0 else 40
+                min_chars_v = min_chars
+                max_chars_v = max_chars
+                # AMI/EDK2 VFR emits max_chars=20 (or 19) for 40-byte UINT16 String[20] buffers.
+                if max_chars in (0, 19, 20):
+                    width = 40
+                else:
+                    width = (max_chars + 1) * 2
 
+            direct_sup = _suppress_depth() > 0
             q_entry: Dict[str, Any] = {
                 "op": op_name,
                 "prompt": _s(prompt_id),
@@ -539,6 +554,7 @@ def parse_hii_ifr_package(
                 "question_id": q_id,
                 "question_id_hex": f"0x{q_id:04X}",
                 "form_id": _active_form_id(),
+                "varstore_id": vs_id,
                 "varstore": vs_meta["name"],
                 "varstore_guid": vs_meta["guid"],
                 "varstore_size": vs_meta["size"],
@@ -546,7 +562,9 @@ def parse_hii_ifr_package(
                 "offset_hex": f"0x{var_off:04X}",
                 "width": width,
                 "question_flags": q_flags,
-                "suppressed": _suppress_depth() > 0,
+                "direct_suppressed": direct_sup,
+                "parent_form_suppressed": False,
+                "suppressed": direct_sup,
                 "min": min_v,
                 "max": max_v,
                 "step": step_v,
@@ -556,6 +574,9 @@ def parse_hii_ifr_package(
                 "formset_guid": formset_guid,
                 "formset_title": formset_title,
             }
+            if max_chars_v is not None:
+                q_entry["min_chars"] = min_chars_v
+                q_entry["max_chars"] = max_chars_v
             questions.append(q_entry)
             pushed_obj = q_entry
 
@@ -609,10 +630,50 @@ def parse_hii_ifr_package(
             chain.insert(0, formset_title)
         return " > ".join(p for p in chain if p)
 
+    form_suppressed_cache: Dict[int, bool] = {}
+
+    def _is_form_parent_suppressed(fid: int, trail: Optional[Set[int]] = None) -> bool:
+        if fid in form_suppressed_cache:
+            return form_suppressed_cache[fid]
+        links = form_ref_links.get(fid)
+        if not links:
+            form_suppressed_cache[fid] = False
+            return False
+        seen = set(trail) if trail else set()
+        if fid in seen:
+            return False
+        seen.add(fid)
+        all_sup = all(
+            edge_sup or _is_form_parent_suppressed(parent_id, seen)
+            for parent_id, _, edge_sup in links
+        )
+        form_suppressed_cache[fid] = all_sup
+        return all_sup
+
+    # Cross-check EFI_IFR_STRING widths against adjacent VarStore offsets & total VarStore size
+    offsets_by_vs: Dict[int, List[int]] = {}
+    for q in questions:
+        offsets_by_vs.setdefault(q["varstore_id"], []).append(q["offset"])
+    sorted_offsets_by_vs = {vid: sorted(set(offs)) for vid, offs in offsets_by_vs.items()}
+
     for q in questions:
         fid = q["form_id"]
         q["form_title"] = form_titles.get(fid, "")
         q["breadcrumb"] = _build_breadcrumb(fid)
+        parent_sup = _is_form_parent_suppressed(fid)
+        q["parent_form_suppressed"] = parent_sup
+        q["suppressed"] = bool(q["direct_suppressed"] or parent_sup)
+        if q["op"] == "String":
+            mc = q.get("max_chars") or 0
+            if mc > 0:
+                raw_array_bytes = mc * 2
+                vs_offs = sorted_offsets_by_vs.get(q["varstore_id"], [])
+                next_offs = [o for o in vs_offs if o > q["offset"]]
+                if next_offs and raw_array_bytes <= (next_offs[0] - q["offset"]) < q["width"]:
+                    q["width"] = raw_array_bytes
+                elif q["varstore_size"] and (q["offset"] + q["width"]) > q["varstore_size"] >= (q["offset"] + raw_array_bytes):
+                    q["width"] = raw_array_bytes
+        del q["varstore_id"]
 
     return {
         "ffs_guid": ffs_guid,
@@ -930,12 +991,14 @@ def _build_synthetic_cap_image() -> bytes:
         "VDDSOC Voltage",
         "VSOC Override",
         "APU Phoenix Dummy",
+        "Curve Shaper",
+        "Curve Shaper Min Freq Mag",
     ]
     sibt.append(0x16)  # UCS2_COUNT
     sibt.append(len(str_list))
     for s in str_list:
         sibt.extend(s.encode("utf-16le") + b"\x00\x00")
-    sibt.extend(b"\x20" + struct.pack("<H", 6))  # ID 11 = DUPLICATE of 6 ("Auto")
+    sibt.extend(b"\x20" + struct.pack("<H", 6))  # ID 13 = DUPLICATE of 6 ("Auto")
     sibt.append(0x00)  # SIBT_END
 
     lang_bytes = b"en-US\x00"
@@ -970,12 +1033,14 @@ def _build_synthetic_cap_image() -> bytes:
     # Root Form 1 ("Extreme Tweaker") with Ref -> Form 2 ("DRAM Timing Control")
     ifr_ops.extend(_ifr_op(0x01, struct.pack("<HH", 1, 1), scope=True))
     ifr_ops.extend(_ifr_op(0x0F, struct.pack("<HHHHHBH", 3, 2, 0x100, 0, 0, 0, 2)))
-    # Visible String[20] textbox for VDDSOC @ 0x1552 + Suppressed Numeric @ 0x0632
-    ifr_ops.extend(_ifr_op(0x1C, struct.pack("<HHHHHBBBB", 8, 9, 0x2F76, 1, 0x1552, 4, 1, 19, 0)))
+    # Visible String[20] textbox for VDDSOC @ 0x1552 (max_chars=20 -> must report 40B, NOT 42B!) + Suppressed Numeric @ 0x0632
+    ifr_ops.extend(_ifr_op(0x1C, struct.pack("<HHHHHBBBB", 8, 9, 0x2F76, 1, 0x1552, 4, 0, 20, 0)))
     ifr_ops.extend(_ifr_op(0x0A, b"", scope=True))  # SuppressIf
     ifr_ops.extend(
         _ifr_op(0x07, struct.pack("<HHHHHBBHHH", 8, 9, 0x2F77, 1, 0x0632, 0, 1, 0, 270, 1))
     )
+    # Platform-gated Ref -> Form 306 ("Curve Shaper", suppressed on Zen 4)
+    ifr_ops.extend(_ifr_op(0x0F, struct.pack("<HHHHHBH", 11, 2, 0x132, 0, 0, 0, 306)))
     ifr_ops.extend(_ifr_op(0x29, b""))  # End SuppressIf
     ifr_ops.extend(_ifr_op(0x29, b""))  # End Form 1
 
@@ -988,6 +1053,11 @@ def _build_synthetic_cap_image() -> bytes:
     # APU CheckBox item on AmdSetupPHX
     ifr_ops.extend(_ifr_op(0x06, struct.pack("<HHHHHBB", 10, 2, 0x4001, 2, 0x0010, 0, 0)))
     ifr_ops.extend(_ifr_op(0x29, b""))  # End Form 2
+
+    # Platform-hidden Child Form 306 ("Curve Shaper") whose internal Numeric lacks direct SuppressIf
+    ifr_ops.extend(_ifr_op(0x01, struct.pack("<HH", 306, 11), scope=True))
+    ifr_ops.extend(_ifr_op(0x07, struct.pack("<HHHHHBBHHH", 12, 2, 0x3306, 1, 0x0900, 0, 1, 0, 30, 1)))
+    ifr_ops.extend(_ifr_op(0x29, b""))  # End Form 306
 
     ifr_ops.extend(_ifr_op(0x29, b""))  # End FormSet
 
@@ -1056,25 +1126,41 @@ def run_self_test() -> int:
 
         # 2) Test extract-hii (without and with --filter-apu)
         db_all = extract_hii_database(cap_bytes, filter_apu=False)
-        assert db_all["question_count"] == 4, f"Expected 4 questions, got {db_all['question_count']}"
+        assert db_all["question_count"] == 5, f"Expected 5 questions, got {db_all['question_count']}"
 
         db_filtered = extract_hii_database(cap_bytes, filter_apu=True)
-        assert db_filtered["question_count"] == 3, "APU AmdSetupPHX filter failed"
+        assert db_filtered["question_count"] == 4, "APU AmdSetupPHX filter failed"
 
-        # 3) Test search-hii breadcrumb, options, suppressed Numeric & String[20]
+        # 3) Test search-hii breadcrumb, options, suppressed Numeric & String[20] (max_chars=20 -> 40B)
         uclk_hits = search_hii_questions(db_filtered, query="UCLK DIV1")
         assert len(uclk_hits) == 1
         uh = uclk_hits[0]
         assert uh["breadcrumb"] == "Extreme Tweaker > DRAM Timing Control"
         assert uh["offset"] == 0x072F and uh["width"] == 1
+        assert uh["suppressed"] is False and uh["parent_form_suppressed"] is False
         assert [o["value"] for o in uh["options"]] == [255, 1]
 
         vsoc_all = search_hii_questions(db_filtered, query="VDDSOC", visible_only=False)
         assert len(vsoc_all) == 2
         vsoc_vis = search_hii_questions(db_filtered, query="VDDSOC", visible_only=True)
-        assert len(vsoc_vis) == 1 and vsoc_vis[0]["op"] == "String" and vsoc_vis[0]["width"] == 40
+        assert len(vsoc_vis) == 1 and vsoc_vis[0]["op"] == "String"
+        assert vsoc_vis[0]["max_chars"] == 20 and vsoc_vis[0]["width"] == 40, (
+            f"EFI_IFR_STRING max_chars=20 must report 40B, got {vsoc_vis[0]['width']}B"
+        )
         vsoc_sup = [x for x in vsoc_all if x["suppressed"]]
         assert len(vsoc_sup) == 1 and vsoc_sup[0]["op"] == "Numeric" and vsoc_sup[0]["max"] == 270
+
+        # 4) Test SuppressIf propagation across parent EFI_IFR_REF (0x0F) to child Form 306 ("Curve Shaper")
+        cs_all = search_hii_questions(db_filtered, query="Curve Shaper", visible_only=False)
+        assert len(cs_all) == 1
+        cs_q = cs_all[0]
+        assert cs_q["form_id"] == 306
+        assert cs_q["breadcrumb"] == "Extreme Tweaker > Curve Shaper"
+        assert cs_q["direct_suppressed"] is False
+        assert cs_q["parent_form_suppressed"] is True
+        assert cs_q["suppressed"] is True, "Parent SuppressIf on EFI_IFR_REF failed to propagate to Form 306"
+        cs_vis = search_hii_questions(db_filtered, query="Curve Shaper", visible_only=True)
+        assert len(cs_vis) == 0, "Platform-hidden Form 306 leaked through visible_only=True"
 
     print(
         json.dumps(
@@ -1084,6 +1170,8 @@ def run_self_test() -> int:
                 "ffsv2_dxe_extracted": 2,
                 "hii_strings_decoded": True,
                 "ifr_breadcrumbs_verified": True,
+                "efi_ifr_string_40b_verified": True,
+                "suppress_if_ref_propagation_verified": True,
                 "apu_formset_filter_verified": True,
             },
             indent=2,

@@ -4,18 +4,20 @@
 
 1. [3-Tier Fail-Closed Architecture & Routing](#1-3-tier-fail-closed-architecture--routing)
 2. [Pre-Flight Hardware, Topology & Workload Guardrails](#2-pre-flight-hardware-topology--workload-guardrails)
-3. [The 10 Fail-Closed BIOS Safety Gates](#3-the-10-fail-closed-bios-safety-gates)
+3. [The 11 Fail-Closed BIOS Safety Gates](#3-the-11-fail-closed-bios-safety-gates)
+   - [3.1 Two-Class AM5 Memory Split, SPD5118 Ambiguity & USB Quarantine](#31-two-class-am5-memory-split-spd5118-ambiguity--usb-quarantine)
 4. [Tier 1 — ASUS `.CMO` / `.CMOS` + `1_setting.txt` + `.CAP` Binary Synthesis](#4-tier-1--asus-cmo--cmos--1_settingtxt--cap-binary-synthesis)
    - [4.1 Multi-Slot `.CMOS` (`$ProfileDataBMC$`) & `.CMO` Compression](#41-multi-slot-cmos-profiledatabmc--cmo-compression)
    - [4.2 72-Byte `$ProfileData` v4 Header & `#pragma pack(1)` C Schema](#42-72-byte-profiledata-v4-header--pragma-pack1-c-schema)
    - [4.3 `Setup.efi` `0x68`-Byte Descriptor Table & `0x22240` Dual-Field Formula](#43-setupefi-0x68-byte-descriptor-table--0x22240-dual-field-formula)
-   - [4.4 Reversed AM5 `BCLK1`/`BCLK2` Semantics & Cross-VarStore Lockstep Sync](#44-reversed-am5-bclk1bclk2-semantics--cross-varstore-lockstep-sync)
+   - [4.4 Reversed AM5 `BCLK1`/`BCLK2`, Cross-VarStore Unit Traps & Validated AM5 Additions](#44-reversed-am5-bclk1bclk2-cross-varstore-unit-traps--validated-am5-additions)
    - [4.5 Tier 1 Execution Commands & Declarative JSON Patch Spec](#45-tier-1-execution-commands--declarative-json-patch-spec)
 5. [Tier 2 — Multi-Vendor (MSI / Gigabyte / ASRock / Unmatched Builds) via REA MCP](#5-tier-2--multi-vendor-msi--gigabyte--asrock--unmatched-builds-via-rea-mcp)
    - [5.1 Vendor Profile Landscape & REA MCP Readiness](#51-vendor-profile-landscape--rea-mcp-readiness)
    - [5.2 Step-by-Step REA MCP DXE Decompilation Playbook](#52-step-by-step-rea-mcp-dxe-decompilation-playbook)
    - [5.3 Strict Unmodified Stock Round-Trip + CRC Gate & HII Breadcrumb Fallback](#53-strict-unmodified-stock-round-trip--crc-gate--hii-breadcrumb-fallback)
 6. [Tier 3 — OS-Only Reconnaissance & Guided USB Export Playbook](#6-tier-3--os-only-reconnaissance--guided-usb-export-playbook)
+7. [Harmful BIOS & SMU Anti-Examples (`DO NOT APPLY — Only Causes Harm`)](#7-harmful-bios--smu-anti-examples-do-not-apply--only-causes-harm)
 
 ---
 
@@ -25,7 +27,7 @@ SiliconForge never flashes modified `.CAP`/`.ROM` capsules to SPI flash and neve
 
 | Tier | Trigger / Available Inputs | Primary Mechanism | Output Artifact | Fail-Closed Fallback |
 | :--- | :--- | :--- | :--- | :--- |
-| **Tier 1** | **ASUS AMI Aptio V** stock `.CMO` / `.CMOS` exported from current BIOS build + matching `.CAP` firmware (and optional `1_setting.txt` / `F12` `.BMP` SP-VID screenshots) | `bios_firmware_hii.py` + `bios_cmo_tool.py` (`$ProfileData` v4 header, 100% `#pragma pack(1)` struct verification, `Setup.efi` `0x68` dual-field `0x22240` encoding, Kraft-exact `EfiCompress`, 10 Safety Gates) | Verified `TUNED.CMO` on FAT32 USB (stock `.CMO` untouched) + UEFI `F10` diff preview | Any header (`v != 4`), build-token, struct-size, or `0x68` descriptor mismatch immediately drops to **Tier 2** |
+| **Tier 1** | **ASUS AMI Aptio V** stock `.CMO` / `.CMOS` exported from current BIOS build + matching `.CAP` firmware (and optional `1_setting.txt` / `F12` `.BMP` SP-VID screenshots) | `bios_firmware_hii.py` + `bios_cmo_tool.py` (`$ProfileData` v4 header, 100% `#pragma pack(1)` struct verification, `Setup.efi` `0x68` dual-field `0x22240` encoding, Kraft-exact `EfiCompress`, 11 Safety Gates + `quarantine-usb`) | Verified `TUNED.CMO` on FAT32 USB (stock `.CMO` untouched) + UEFI `F10` diff preview | Any header (`v != 4`), build-token, struct-size, `0x68` descriptor, or Gate 11 PMU guardrail mismatch immediately aborts or drops to **Tier 2** |
 | **Tier 2** | **MSI (`.OCB`), Gigabyte, ASRock**, or ASUS builds with non-v4 headers / altered `Setup.efi` tables + matching `.CAP`/`.ROM`/`.BIO` firmware image | `bios_firmware_hii.py extract-dxe` -> **REA MCP** (`open_binary`, `search_strings`, `find_xrefs_to_name`, `procedure_pseudo_code`, `trace_native_values`) on vendor profile loader DXE & `Setup` | Binary profile **ONLY** if unmodified stock profile passes **100% byte-identical re-encode + CRC match**; otherwise firmware-exact HII menu & search-hotkey guide | If any CRC/header byte is uncertain, stock profile is absent, or REA MCP is unavailable -> `bios_firmware_hii.py search-hii` exact menu breadcrumbs |
 | **Tier 3** | **Zero BIOS files provided** (live OS session only) | `audit_hardware.py --json` (SMBIOS, ACPI/CPPC, DIMM speed, PCIe/ReBAR, split-boot topology, PnP endpoints, WHEA) | Architecture-specific BIOS target table + step-by-step FAT32 USB profile export & BIOS hotkey checklist | Closed-loop post-boot audit (`WHEA == 0`, ZenTimings, `y-cruncher`, `OCCT`) |
 
@@ -53,9 +55,9 @@ Always inspect `python scripts/audit_hardware.py --json` output **before** selec
 
 ---
 
-## 3. The 10 Fail-Closed BIOS Safety Gates
+## 3. The 11 Fail-Closed BIOS Safety Gates
 
-`scripts/bios_cmo_tool.py patch` enforces all 10 gates sequentially and aborts with zero partial output if any assertion fails:
+`scripts/bios_cmo_tool.py patch` enforces all 11 gates sequentially in memory before any disk write and aborts with zero partial output if any assertion fails:
 
 | Gate | Safety Invariant | Failure Mode Prevented | Enforcement Mechanism |
 | :---: | :--- | :--- | :--- |
@@ -69,6 +71,29 @@ Always inspect `python scripts/audit_hardware.py --json` output **before** selec
 | **8** | **Atomic Dual-Field `Binary + String[20]` Sync** | UI showing `"1.20000"` while NVRAM applies `"Auto"` (or vice versa) | Computes exact `Setup.efi` `0x22240` integer + 40-byte null-padded UTF-16LE `String[20]` (`<= 38 B`) and blocks orphan single-half edits |
 | **9** | **Cross-VarStore Lockstep (`OCMR`/`CBS`/`AOD`)** | Cold-boot AM5 BSOD from `MCR=Enabled` + `PowerDown=Disabled` or `1:2` UCLK | Verifies `MCR == PowerDown` lockstep and identical logical states across `VARSTORE_OCMR_SETTINGS`, `CBS_CONFIG`, and `AOD_CONFIG_RPL` |
 | **10** | **Disk Read-Back SHA-256 Round-Trip** | Truncated FAT32 USB writes or silent bit flips | Calls `os.fsync`, re-reads physical output file from disk, runs `EfiDecompress`, verifies SHA-256 & post-patch section bytes (+ `Write-VolumeCache` on USB) |
+| **11** | **AM5 Pre-Watchdog PMU, SPD5118 M-Die/A-Die & Unit Gate** | Unrecoverable PMU POST black screen (`Clear CMOS`), `0.18 W` PBO unit throttle, or `<Timing>Ctrl` corruption | Blocks Class 1 early-PMU PHY/ODT/Swap-APU overrides and unconfirmed `tRFC < 160 ns` (`--confirm-physical-adie`), enforces `<Timing>Ctrl` pairing & `OCMR` (`W`/`A`) vs `CBS`/`AOD` (`mW`/`mA`) units, and requires `Mem Over Clock Fail Count <= 2` for Class 2 UMC subtimings |
+
+### 3.1 Two-Class AM5 Memory Split, SPD5118 Ambiguity & USB Quarantine
+
+Live AM5 post-mortem testing proved that memory/PHY parameters divide into two distinct firmware execution classes with fundamentally different failure consequences:
+
+1. **Class 1 — Pre-Watchdog Early-PMU DDRPHY / ODT / Addressing Overrides (`Clear CMOS` Hazard — Blocked by Default)**:
+   - Execute inside AM5 PMU firmware *before* the UEFI `Mem Over Clock Fail Count` watchdog arms. An invalid setting causes a hard PMU training black screen immune to Reset/power-cycling, requiring a physical rear `Clear CMOS` reset:
+     - Manual **`ARdPtrInitVal P0`** (`AodMemTimingARdPtrMp0CtlDdr` / `tPHYRDL` FIFO read-pointer symmetry overrides).
+     - **`Crosshair Tweak`** (`TweakProfile = Mode 1 / Mode 2`) or hidden vendor ODT/CA/CK/CS termination presets stacked onto manual timings.
+     - **`Bank Swap Mode = Swap APU`** (`BankSwapModeDdr = 2` / `CbsCmnMemCtrllerBankSwapModeDdr = 2`) on `>= 64 GB` Dual-Rank desktop kits (hangs POST at `Q-Code 15` even when iGPU is disabled).
+     - **`tRFC1 < 160 ns`** (`< 480` clocks at DDR5-6000) without physical IC label confirmation (`--confirm-physical-adie`).
+2. **SPD5118 16Gb SK Hynix M-Die vs. A-Die Programmatic Ambiguity**:
+   - Live SPD5118 dumps (`ZenStates-Core.dll` / `ZenTimings` / HWiNFO) **cannot distinguish 16Gb SK Hynix M-die (`...20M`) from 16Gb A-die (`...20A`)**: both report identical `FirstDieDensityMbit = 16384`, `DramStepping = 0`, and JEDEC refresh floors (`tRFC1min = 295 ns`, `tRFC2min = 160 ns`, `tRFCsbMin = 130 ns`).
+   - A `2024+` manufacture date plus unlocked `Anpec PMIC5100` on `30-40-40-96` bins (e.g., `F5-6000J3040G32G`) is a **false positive** for A-die — those kits frequently hit a hard physical PMU init wall around `~155–160 ns` (`480–500` @ DDR5-6000). Gate 11 blocks `tRFC1 < 160 ns` unless `--confirm-physical-adie` (`"confirm_physical_adie": true`) is explicitly passed after visual verification of a physical `042...20A` sticker.
+3. **Class 2 — Watchdog-Protected UMC Subtimings (1-Group-at-a-Time Under `Mem Over Clock Fail Count <= 2`)**:
+   - Standard UMC subtimings (`tREFI = 65535` when loaded SPD `<= 50 °C`, Dual-Rank `*Sd/*Dd = 7/7/7/7`, `tCCD_L = 8`, `tCCD_L_WR = 48` with `Setup.efi` `step=4`, `SCL = 4/4`) execute after watchdog arming.
+   - **Single-Group Isolation Rule**: Never bundle heterogeneous PHY, subtiming, VRM, and CBS changes into a single "kitchen-sink" `.CMO`. Arm **`Mem Over Clock Fail Count = 2`** (`<= 2`) first and test at most **one** Class 2 timing group per iteration.
+4. **Immediate Post-Brick USB Profile Quarantine (`quarantine-usb`)**:
+   - After any failed POST or `Clear CMOS` recovery, immediately quarantine the faulty experimental `.CMO` on the FAT32 USB drive (renaming to `.quarantined_bad` so UEFI Setup hides it, or deleting with `--delete`, flushing `os.fsync` + `Write-VolumeCache`, while refusing to touch protected stock backups):
+     ```powershell
+     python scripts/bios_cmo_tool.py quarantine-usb --path G:\TUNED_V2.CMO
+     ```
 
 ---
 
@@ -130,13 +155,25 @@ In ASUS `Extreme Tweaker` (`VARSTORE_OCMR_SETTINGS`), free-typed numeric inputs 
 | **CPU VDDIO / MC Override** | `(62400, 170040, 390, 100000, 1, 1)` | **1-Based `3.9 mV` Step** | Nearest step to `1.35 V` is `62400 + 186×390 = 134940` -> **`187` + `"1.34940"`** |
 | **DRAM VDD / VDDQ** | `(80000, 143500, 500, 100000, 1, 1)` | **1-Based `5.0 mV` Step** | `1.40000 V` -> `((140000-80000)/500)+1` = **`121` + `"1.40000"`** |
 
-### 4.4 Reversed AM5 `BCLK1`/`BCLK2` Semantics & Cross-VarStore Lockstep Sync
+### 4.4 Reversed AM5 `BCLK1`/`BCLK2`, Cross-VarStore Unit Traps & Validated AM5 Additions
 
 - **ASUS AM5 Dual-Clock Generator Inversion**: On ASUS AM5 boards with external clock generators, HII help strings confirm **`BCLK1` drives DRAM & PCIe**, whereas **`BCLK2` drives CPU cores** — the **exact reverse** of Intel ROG boards. Never infer clock domains without reading `.CAP` HII `help` text, and leave both untouched when `pcie_refclk_locked` is true.
-- **Cross-VarStore Synchronization (`OCMR` + `CBS` + `AOD`)**:
-  - AM5 exposes duplicate controls across `VARSTORE_OCMR_SETTINGS`, `CBS_CONFIG` (`AmdSetupRPL`), and `AOD_CONFIG_RPL` (`AodSetupRpl`).
-  - Always query `bios_firmware_hii.py search-hii --filter-apu` to look up **each VarStore's own `OneOfOption` enum values** (e.g., `Disable` can be `2` in `AOD_CONFIG_RPL` vs `3` in `VARSTORE_OCMR_SETTINGS`).
-  - Synchronize `UCLK DIV1 MODE = UCLK=MEMCLK` (`1` in both `OCMR` and `AOD`, preventing AGESA Dual-Rank auto-fallback to `1:2` `1500 MHz`), `Memory Context Restore` (`OCMR` + `CBS`), `Power Down Enable` (`OCMR` + `CBS` + `AOD`, strictly matching `MCR` state), and `DDR5 Nitro Mode` (`OCMR` + `AOD`).
+- **`OCMR` vs. `CBS`/`AOD` Dual-Storage Architecture (`<Timing>Ctrl` & `mW`/`mA` Unit Trap)**:
+  AM5 firmware splits duplicated controls across two incompatible storage patterns (enforced by Gate 9 and Gate 11):
+
+  | Control Category | VarStore Storage Architecture | Mandatory Patching Rule |
+  | :--- | :--- | :--- |
+  | **Mode Toggles Without `Ctrl` Bytes** (`UclkDiv1Mode`, `PowerDownEn`, `MemContextRestoreDdr`, `NitroMode`, `NitroRx/TxBurstLength`, `RobustTrainingMode`) | Direct `UINT8` `OneOf` enums duplicated across `VARSTORE_OCMR_SETTINGS`, `CBS_CONFIG` (`AmdSetupRPL`), and `AOD_CONFIG_RPL` (`AodSetupRpl`) (note enum values can differ per VarStore — verify via `search-hii --filter-apu`) | **Synchronize in lockstep** across all present VarStores (`UCLK = 1:1`, `MCR == PowerDown`, `Nitro 1-2-1`). |
+  | **DRAM Timings (`Trfc*`, `Scl`, `*Sd/*Dd`)** | `OCMR` uses `Setup.efi` `0x68` dual-textbox (`0 = Auto`); `CBS` & `AOD` use separate 1-byte **`<Timing>Ctrl` (`0 = Auto, 1 = Manual`)** gates guarding uninitialized placeholder integers (`Trfc = 50`, `Scl = 1`, `*Sd/*Dd = 3`) | Drive timings via **`OCMR`** and keep `CBS`/`AOD` **`<Timing>Ctrl = 0 (Auto)`**. Never set `*Ctrl = 1` without patching the companion timing value, or vice versa. |
+  | **PBO Power & Current Limits (`PPT / TDC / EDC`)** | `OCMR` (`AsusPPTLimit`, `AsusTDCLimit`, `AsusEDCLimit`) stores **`W` / `A`** (`1-based`: `180 W -> 181 + "180"`); `AOD` (`AodNbioSocketPPTLimit`, `TDCVDDLimit`, `EDCVDDLimit`) & `CBS` store **`mW` / `mA`** (`180,000 mW`) | Drive PBO limits via **`OCMR`** and keep `AOD`/`CBS` limits at **`0 (Auto)`**. Copying `180` into `AOD` sets `PPT = 180 mW` (`0.18 W` severe CPU throttle)! |
+
+- **Validated Safe AM5 Firmware Additions**:
+  - **`Mem Over Clock Fail Count = 2`** (`OCMR.MemOverClockFailCnt`): Mandatory prerequisite before testing any Class 2 UMC subtiming so failed training auto-recovers after 2 POST attempts.
+  - **`Core Tunings Configuration for Gaming = Level 2`** (`OCMR.CoreTuningConfig = 2`, options `Legacy=0, Level 1=1, Level 2=2`): Locks AGESA `1.2.0.2a+/1.3.0.1+` scheduler topology and prefetcher guidance for Windows 11.
+  - **`SoC/Uncore OC Mode = Enabled`** (`AOD.AodGnbFclkOcFlag = 1`): Pins `FCLK` (`2133 MHz`) and `UCLK` (`3000 MHz`) in `DF P0` to eliminate inter-frame fabric DPM wake jitter while keeping **`DF Cstates = Auto`** and `Global C-state Control = Enabled` intact for Dual-CCD X3D `CCD1` core parking.
+  - **`SMEE = Disable`** (`CBS.CbsCmnCpuSmee = 0`): Pairs with `TSME = Disabled` to bypass UMC Secure Memory Encryption latency completely (`100%` `VBS/HVCI` and `Riot Vanguard`-compatible).
+  - **Explicit `AVX512 = Enabled`** (`CBS.CbsCmnCpuAvx512 = 1`) and **all 6 L1/L2 Hardware Prefetchers = `Enable`** (`L1 Stream`, `L2 Stream`, `L1 Stride`, `L1 Region`, `L1 Burst`, `L2 Up/Down`).
+  - **DIGI+ VRM Transient Tuning**: `CPU Power Phase Control = Extreme` (`OCMR.bVrmPhaseCtrl = 3`), `VDDSOC Power Phase Control = Optimized` (`bVddsocPhaseCtrl = 2`), `CPU VRM Switching Frequency = Manual` (`500–600 KHz`), while strictly keeping **`CPU Load-line Calibration = Auto`** (natural Vdroop prevents load-release voltage overshoot spikes on 3D V-Cache dies).
 
 ### 4.5 Tier 1 Execution Commands & Declarative JSON Patch Spec
 
@@ -290,3 +327,19 @@ When the user has not yet provided any BIOS `.CMO`/`.OCB` profile or `.CAP`/`.RO
 3. **Deliver Immediate Safe Target Table & Post-Boot Validation Plan**:
    - Provide an architecture-matched target checklist obeying all Section 2 pre-flight guardrails (`pcie_refclk_locked`, `SVM`/`VMX`, `fTPM`/Secure Boot).
    - After the user applies settings via BIOS `F10` diff review and boots Windows, verify closed-loop stability using `scripts/stress_orchestrator.py` (`check-whea` == `0`, `y-cruncher` `VT3`/`FFTv4`, and `OCCT Core Cycling`).
+
+---
+
+## 7. Harmful BIOS & SMU Anti-Examples (`DO NOT APPLY — Only Causes Harm`)
+
+Every anti-example below was empirically audited via live hardware telemetry, SMU mailbox probing, or HII/DXE binary reverse engineering and proven to cause POST bricks, silent scheduler regressions, or silicon hazards:
+
+| Harmful BIOS / SMU Anti-Example | Firmware / Hardware Failure Proof | Safe SiliconForge Engineering Alternative |
+| :--- | :--- | :--- |
+| **`Curve Shaper` on Zen 4 (`Ryzen 7000 / 7950X3D`) via `SMUDebugTool` or `.CMO` NVRAM edits** | Zen 4 SMU microcode rejects `RSMU 0x84` (`GetCurveShaperMargin`) and `0xA6` (`SetCurveShaperMargin`) with **`CMD_REJECTED_PREREQ` (`0xFD`)**; UEFI hides Form `306` via parent `EFI_IFR_REF` `SuppressIf`; `SMUDebugTool` displays a misleading zero-filled tab due to `Zen5Settings : Zen4Settings` inheritance whose `Apply` silently fails. | Calibrate **Per-Core Curve Optimizer** in UEFI using the SP/VID + Lowest-`SP` Outlier law (`Curve Shaper` is Zen 5 `Granite Ridge` microcode only). |
+| **`SMUDebugTool` / `PawnIO` `"Apply on Startup"` for 24/7 CPU/PBO persistence** | Leaves POST and early OS boot un-tuned, adds a persistent user-mode startup daemon, and risks logon boot-loop lockouts if an aggressive CO margin crashes during startup. | Use `PawnIO` / `ZenStates-Core.dll` **strictly ephemerally** for live read-only UMC/SPD/SMU telemetry or quick `±1..2` CO probes, then commit validated values to UEFI `.CMO`/BIOS. |
+| **Manual `ARdPtrInitVal P0` (`tPHYRDL` symmetry force), `Crosshair Tweak` (`Mode 1/2`), or `Bank Swap Mode = Swap APU` on `>= 64 GB` Dual-Rank AM5** | `Ch A = 34` vs `Ch B = 36` `tPHYRDL` reflects real Dual-Rank trace/load delay; overriding early-PMU FIFO read pointers, hidden ODT tables, or APU bank swap hangs AM5 PMU training *before* `Mem Over Clock Fail Count` arms, requiring physical `Clear CMOS`. | Blocked by **Safety Gate 11**; leave `ARdPtrInitVal = Auto`, `Crosshair Tweak = Auto`, and `Bank Swap Mode = Auto`. |
+| ** SPD-Inferred `tRFC1 < 160 ns` (`e.g. 420 / 140 ns`) on `30-40-40-96` 16Gb SK Hynix DDR5 Kits** | Programmatic SPD5118 dumps cannot distinguish 16Gb Hynix M-die from A-die (`DramStepping = 0`, identical `295/160/130 ns` fields); `30-40-40-96` bins frequently hit a physical refresh wall around `~155–160 ns` and hang PMU init below it. | Blocked by **Safety Gate 11** unless `--confirm-physical-adie` is explicitly passed after verifying a physical `042...20A` IC label; use `500 / 480 / 390` (`~160 ns`) otherwise. |
+| **`DF Cstates = Disabled` on Dual-CCD X3D (`7950X3D` / `9950X3D`)** | Disabling Data Fabric C-states breaks `Global C-state Control = Enabled` coupling required by `amd3dvcacheSvc` for clean `CCD1` core parking during games. | Keep **`DF Cstates = Auto`** + `Global C-state Control = Enabled`, and enable **`SoC/Uncore OC Mode = Enabled`** to pin `FCLK`/`UCLK` in `DF P0` without breaking `CCD1` parking. |
+| **Asynchronous `eCLK` / `BCLK`, `Clock Spread Spectrum = Disabled`, or `PCIe ASPM = Disabled` on Split-Boot NVMe Systems** | Causes cold-boot M.2 PCIe link training dropouts when `bootmgfw.efi` resides on a separate disk (`IsSystem != IsBoot`), triggering `0xc000000f` boot failure. | Blocked by **Safety Gate 5** (`pcie_refclk_locked: true`); keep `eCLK = Auto`, `BCLK = 100.0000`, `Spread Spectrum = Auto`, and `PCIe ASPM = Auto`. |
+| **Manual Flat `CPU Load-line Calibration` (`LLC Level 6–8`), `Fclk VDCI = Predictive`, `FCLK = 2033/2067 MHz`, `Performance Bias`, `Gaming Adaptive CCD Parker`, or disabling DDR5 `Data Scramble` / `RFM`** | Flat LLC causes transient voltage overshoot spikes on 3D V-Cache silicon; `Predictive` VDCI and `2033/2067` FCLK add async FIFO latency; `Gaming Adaptive CCD Parker` conflicts with `amd3dvcacheSvc`; disabling `Data Scramble`/`RFM` degrades Dual-Rank SI and row-hammer safety. | Keep `CPU LLC = Auto` (pair with `CPU Power Phase Control = Extreme`), `Fclk VDCI = Auto`, jump `FCLK` `2000 -> 2133 MHz`, `Performance Bias = Auto`, `Gaming Adaptive CCD Parker = Disabled`, and `Data Scramble / RFM = Auto`. |

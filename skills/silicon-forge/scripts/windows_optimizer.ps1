@@ -1,25 +1,38 @@
-<#
+﻿<#
 .SYNOPSIS
-    SiliconForge Architecture- & Workload-Aware Windows Optimization Engine.
+    SiliconForge Architecture-, Network- & Workload-Aware Windows Optimization Engine (v1.0.1).
 
 .DESCRIPTION
-    Idempotent, fail-closed Windows 10/11 optimizer compatible with Windows PowerShell 5.1 and PowerShell 7+.
+    Idempotent, fail-closed, transactional Windows 10/11 optimizer compatible with Windows PowerShell 5.1 and PowerShell 7+.
     Modes:
       - DryRun (Default): 100% read-only reconnaissance and structured diff plan with technical rationale.
-      - Apply: Creates a System Restore Point, writes a complete pre-change JSON state manifest
-        (state_backup_<timestamp>.json), auto-generates an AST-verified Rollback-SiliconForge.ps1,
-        and applies profile-gated optimizations.
-      - Rollback: Restores exact prior registry, service, MMAgent, power plan, fsutil, netsh,
-        Defender, and WMI USB power states from a state_backup_<timestamp>.json manifest.
-      - GenerateModeSwitcher: Emits a zero-reboot Switch-PcMode.ps1 (Work <-> Gaming toggle)
-        preserving VBS/HVCI when Riot Vanguard is installed.
+      - Apply: Creates a System Restore Point, wraps all mutations inside transactional try/finally
+        manifest persistence (recording rollback entries ONLY after each mutation succeeds and logging
+        kernel-protected keys such as ucpd.sys Dsh in SkippedOrProtected), auto-generates an
+        AST-verified Rollback-SiliconForge.ps1, and applies profile-gated OS + NIC/NDIS/TCP optimizations.
+      - Rollback: Restores exact prior registry, service, MMAgent, multi-scheme power plan, fsutil
+        (DisableLastAccess & 8dot3name), netsh/NetOffload TCP/NDIS, NIC bindings/WDF power, NetBIOS,
+        PnP dGPU HDA, Defender, and WMI USB power states from state_backup_<timestamp>.json.
+      - GenerateModeSwitcher: Emits a zero-reboot Switch-PcMode.ps1 (Work / Trading <-> Gaming toggle)
+        with dynamic Ultimate Performance GUID discovery, preserving VBS/HVCI when Riot Vanguard is installed.
 
 .PARAMETER Mode
     DryRun (default, read-only), Apply, Rollback, or GenerateModeSwitcher.
 
 .PARAMETER Profile
-    CompetitiveGaming, HybridDevGaming, ContentAI, or QuietWorkstation.
+    CompetitiveGaming, LowLatencyTrading, HybridDevGaming, ContentAI, or QuietWorkstation.
     Auto-selects from live hardware/workload recon if omitted.
+
+.PARAMETER NicItrMode
+    NIC Interrupt Moderation tier on low-latency profiles: Disabled (default, ITR='0', TxIntDelay='0'),
+    Minimal (ITR='32', TxIntDelay='4' for 2.5-10 Gbps bulk-download + trading hosts), or Keep.
+
+.PARAMETER DisableUnusedGpuHda
+    Opt-in switch: disables discrete-GPU PCI High Definition Audio controllers ONLY when verified to
+    have 0 active child AudioEndpoint render/capture devices (recorded in JSON manifest for Rollback).
+
+.PARAMETER PreserveWakeOnLan
+    Preserves NIC Wake-on-LAN / PME / ARP-NS sleep offload properties while applying low-latency NIC tuning.
 
 .PARAMETER BackupPath
     Path to state_backup_<timestamp>.json (or backup directory) for -Mode Rollback.
@@ -28,15 +41,23 @@
     Target directory for backups, Rollback-SiliconForge.ps1, or Switch-PcMode.ps1.
 
 .PARAMETER Json
-    Emit structured JSON output in -Mode DryRun.
+    Emit structured JSON output in -Mode DryRun or -Mode GenerateModeSwitcher.
 #>
 [CmdletBinding()]
 param(
     [ValidateSet('DryRun', 'Apply', 'Rollback', 'GenerateModeSwitcher')]
     [string]$Mode = 'DryRun',
 
-    [ValidateSet('CompetitiveGaming', 'HybridDevGaming', 'ContentAI', 'QuietWorkstation')]
+    [ValidateSet('CompetitiveGaming', 'LowLatencyTrading', 'HybridDevGaming', 'ContentAI', 'QuietWorkstation')]
     [string]$Profile = 'HybridDevGaming',
+
+    [Alias('NicInterruptMode')]
+    [ValidateSet('Disabled', 'Off', 'Minimal', 'Keep')]
+    [string]$NicItrMode = 'Disabled',
+
+    [switch]$DisableUnusedGpuHda,
+
+    [switch]$PreserveWakeOnLan,
 
     [string]$BackupPath = '',
 
@@ -48,10 +69,12 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Continue'
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
+if ($NicItrMode -eq 'Off') { $NicItrMode = 'Disabled' }
 
 # ==============================================================================
-# 1. HARDCODED PROTECTED INVARIANTS & FORBIDDEN SNAKE-OIL GUARDS
+# 1. HARDCODED PROTECTED INVARIANTS & HARMFUL ANTI-EXAMPLE BLOCKS
 # ==============================================================================
+# Note: 'bthserv' is protected conditionally via Test-ProtectedService when Bluetooth radio PnP hardware exists.
 $script:ProtectedServices = @(
     'W32Time',
     'UsoSvc',
@@ -71,7 +94,6 @@ $script:ProtectedServices = @(
     'EAAntiCheatService',
     'Audiosrv',
     'AudioEndpointBuilder',
-    'bthserv',
     'BFE',
     'mpssvc',
     'Dhcp',
@@ -90,6 +112,10 @@ $script:ProtectedTaskPatterns = @(
 
 $script:ForbiddenRegPathPatterns = @(
     'Control\\DeviceGuard',
+    'Control\\CI\\Config',
+    'Services\\RwDrv',
+    'Services\\msisadrv',
+    'Schedule\\Maintenance',
     'Control\\PriorityControl',
     'Session Manager\\Memory Management\\PagingFiles',
     'Session Manager\\Memory Management\\FeatureSettingsOverride',
@@ -98,27 +124,41 @@ $script:ForbiddenRegPathPatterns = @(
     'Policies\\Microsoft\\Windows\\AppPrivacy'
 )
 
-$script:BalancedGuid     = '381b4222-f694-41f0-9685-ff5bb260df2e'
-$script:HighPerfGuid     = '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c'
-$script:UltimatePerfGuid = 'e9a42b02-d5df-448d-aa00-03f14749eb61'
-$script:BestPerfOverlay  = 'ded574b5-45a0-4f42-8737-46345c09c238'
+$script:PowerSaverGuid    = 'a1841308-3541-4fab-bc81-f71556f20b4a'
+$script:BalancedGuid      = '381b4222-f694-41f0-9685-ff5bb260df2e'
+$script:HighPerfGuid      = '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c'
+$script:UltimatePerfGuid  = 'e9a42b02-d5df-448d-aa00-03f14749eb61'
+$script:BestPerfOverlay   = 'ded574b5-45a0-4f42-8737-46345c09c238'
 
-$script:SubProcessor     = '54533251-82be-4824-96c1-47b60b740d00'
-$script:GuidCpMinCores0  = '0cc5b647-c1df-4637-891a-dec35c318583'
-$script:GuidCpMinCores1  = '0cc5b647-c1df-4637-891a-dec35c318584'
-$script:GuidShortSched   = 'bae08b81-2d5e-4688-ad6a-13243356654b'
-$script:GuidIdleDisable  = '5d76a2ca-e8c0-402f-a133-2158492d58ad'
+$script:SubProcessor      = '54533251-82be-4824-96c1-47b60b740d00'
+$script:GuidCpMinCores0   = '0cc5b647-c1df-4637-891a-dec35c318583'
+$script:GuidCpMinCores1   = '0cc5b647-c1df-4637-891a-dec35c318584'
+$script:GuidShortSched    = 'bae08b81-2d5e-4688-ad6a-13243356654b'
+$script:GuidIdleDisable   = '5d76a2ca-e8c0-402f-a133-2158492d58ad'
 
-$script:SubPciExpress    = '501a4d13-42af-4429-9fd1-a8218c268e20'
-$script:GuidAspm         = 'ee12f906-d277-404b-b6da-e5fa1a576df5'
+$script:SubPciExpress     = '501a4d13-42af-4429-9fd1-a8218c268e20'
+$script:GuidAspm          = 'ee12f906-d277-404b-b6da-e5fa1a576df5'
 
-$script:SubUsb           = '2a737441-1930-4402-8d77-b2bebba308a3'
-$script:GuidUsbSuspend   = '48e6b7a6-50f5-4782-a5d4-53bb8f07e226'
-$script:GuidUsb3Lpm      = 'd4e98f31-5ffe-4ce1-be31-1b38b384c009'
-$script:GuidHubTimeout   = '0853a681-27c8-4100-a2fd-82013e970683'
+$script:SubUsb            = '2a737441-1930-4402-8d77-b2bebba308a3'
+$script:GuidUsbSuspend    = '48e6b7a6-50f5-4782-a5d4-53bb8f07e226'
+$script:GuidUsb3Lpm       = 'd4e98f31-5ffe-4ce1-be31-1b38b384c009'
+$script:GuidHubTimeout    = '0853a681-27c8-4100-a2fd-82013e970683'
+
+$script:SubDisk           = '0012ee47-9041-4b5d-9b77-535fba8b1442'
+$script:GuidDiskIdle      = '6738e2c4-e8a5-4a42-b16a-e040e769756e'
+
+$script:SubSleep          = '238c9fa8-0aad-41ed-83f4-97be242c8f20'
+$script:GuidStandbyIdle   = '29f6c1db-86da-48c5-9fdb-f2b67b1f44da'
+$script:GuidHybridSleep   = '94ac6d29-73ce-41a6-809f-6363ba21b47e'
+$script:GuidHibernateIdle = '9d7815a6-7ee4-497e-8888-515a05f02364'
+
+$script:SubWireless       = '19cbb8fa-5279-450e-9fac-8a3d5fedd0c1'
+$script:GuidWirelessSave  = '12bbebe6-58d6-4636-95bb-3217ef867c1a'
+
+# Note: SUB_VIDEO (7516b95f-f776-4464-8c53-06167f40cc99) is deliberately NEVER locked to 0 so OLED/monitors can sleep safely.
 
 # ==============================================================================
-# 2. HELPER UTILITIES
+# 2. HELPER UTILITIES & CODE-LEVEL ANTI-EXAMPLE GUARDS
 # ==============================================================================
 function Test-IsAdmin {
     try {
@@ -135,18 +175,83 @@ function Test-ForbiddenRegistryTarget {
     foreach ($pat in $script:ForbiddenRegPathPatterns) {
         if ($Path -match $pat) { return $true }
     }
-    if ($Name -in @('Win32PrioritySeparation', 'FeatureSettingsOverride', 'FeatureSettingsOverrideMask', 'PagingFiles', 'DisableSensors', 'PowerThrottlingOff')) {
+    if ($Name -in @(
+        'Win32PrioritySeparation',
+        'FeatureSettingsOverride',
+        'FeatureSettingsOverrideMask',
+        'PagingFiles',
+        'DisableSensors',
+        'PowerThrottlingOff',
+        'VulnerableDriverBlocklistEnable',
+        'MaintenanceDisabled',
+        'CacheIsPowerProtected',
+        'DisableDynamicPstate',
+        'SaveZoneInformation'
+    )) {
+        return $true
+    }
+    # Block GameBarPresenceWriter disablement (breaks foreground game detection & Dual-CCD X3D CCD1 parking)
+    if ($Path -match 'PresenceServer\.Internal\.PresenceWriter|GameBarPresenceWriter' -and $Name -eq 'ActivationType' -and "$ProposedValue" -eq '0') {
         return $true
     }
     if ($CpuClass -eq 'dual_ccd_x3d' -and $Name -in @('GameDVR_Enabled', 'AllowGameDVR') -and "$ProposedValue" -eq '0') {
+        return $true
+    }
+    # Block inverted Intel RTD3 *IdleRestriction='0' trap ('0' lets NIC sleep every 5s; must be '1')
+    if ($Name -eq '*IdleRestriction' -and "$ProposedValue" -eq '0') {
+        return $true
+    }
+    # Block NIC *ReceiveBuffers < 512 (causes RX DMA ring drops and +40-300 ms TCP HoL-blocking stalls)
+    if ($Name -eq '*ReceiveBuffers' -and ("$ProposedValue" -match '^\d+$') -and ([int]"$ProposedValue" -lt 512)) {
+        return $true
+    }
+    # Block disabling hardware TCP/UDP/IP Checksum Offload (inline zero-latency MAC calculation & RSS hashing dependency)
+    if ($Name -match '^\*(TCP|UDP|IP)ChecksumOffload' -and "$ProposedValue" -eq '0') {
+        return $true
+    }
+    return $false
+}
+
+function Test-ForbiddenNetworkSetting {
+    param([string]$SettingName, [string]$ProposedValue)
+    $sn = "$SettingName".Trim().ToLowerInvariant()
+    $pv = "$ProposedValue".Trim().ToLowerInvariant()
+    if ($sn -in @('rss', 'receivesidescaling') -and $pv -in @('disabled', '0', 'false')) {
+        return $true
+    }
+    if ($sn -in @('autotuninglevel', 'autotuninglevellocal') -and $pv -in @('disabled', 'highlyrestricted', 'restricted')) {
+        return $true
+    }
+    return $false
+}
+
+function Test-ForbiddenNicUnbind {
+    param([string]$ComponentId)
+    # Never unbind QoS Packet Scheduler (ms_pacer) or core IPv4/IPv6 stacks
+    return ("$ComponentId".Trim().ToLowerInvariant() -in @('ms_pacer', 'ms_tcpip', 'ms_tcpip6'))
+}
+
+function Test-ForbiddenFsutilCommand {
+    param([string[]]$Arguments)
+    $joined = ($Arguments -join ' ').ToLowerInvariant()
+    # HARD BLOCK: fsutil 8dot3name strip on a live installed OS corrupts MSI/UninstallString short paths
+    return ($joined -match '8dot3name\s+strip')
+}
+
+function Test-ForbiddenDriverOrBinaryAction {
+    param([string]$TargetPathOrDriver)
+    $tp = "$TargetPathOrDriver".Trim()
+    # HARD BLOCK: BYOVD RwDrv.sys / XHCI-IMOD MMIO tools and NSudo .exee / .dlll system binary corruption
+    if ($tp -match '(?i)(RwDrv\.sys|Rw\.exe|XHCI-IMOD|\.(exee|dlll)$)') {
         return $true
     }
     return $false
 }
 
 function Test-ProtectedService {
-    param([string]$ServiceName, [string]$CpuClass, [bool]$RapidActive)
+    param([string]$ServiceName, [string]$CpuClass, [bool]$RapidActive, [bool]$BluetoothPresent = $true)
     if ($script:ProtectedServices -contains $ServiceName) { return $true }
+    if ($BluetoothPresent -and $ServiceName -eq 'bthserv') { return $true }
     if ($CpuClass -eq 'dual_ccd_x3d' -and $ServiceName -in @('amd3dvcacheSvc', 'AmdAppCompatSvc', 'AmdPpkgSvc')) {
         return $true
     }
@@ -172,9 +277,31 @@ function Get-RegValueSafe {
     return [pscustomobject]@{ Exists = $false; Value = $null; Kind = $null }
 }
 
+function Get-InstalledPowerSchemes {
+    $schemes = @()
+    $lines = @(& powercfg.exe /list 2>$null)
+    foreach ($ln in $lines) {
+        if ($ln -match '([0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12})\s*\(([^)]+)\)(\s*\*)?') {
+            $g = $Matches[1].ToLowerInvariant()
+            $n = $Matches[2].Trim()
+            $act = [bool]$Matches[3]
+            $isSaver = ($g -eq $script:PowerSaverGuid) -or ($n -match '(?i)Power\s*saver|\u042D\u043A\u043E\u043D\u043E\u043C')
+            $isUlt   = ($g -eq $script:UltimatePerfGuid) -or ($n -match '(?i)Ultimate\s*Performance|\u041C\u0430\u043A\u0441\u0438\u043C.*\u043F\u0440\u043E\u0438\u0437\u0432\u043E\u0434')
+            $schemes += [pscustomobject]@{
+                Guid          = $g
+                Name          = $n
+                IsActive      = $act
+                IsPowerSaver  = $isSaver
+                IsUltimate    = $isUlt
+            }
+        }
+    }
+    return $schemes
+}
+
 function Get-PowerSettingIndices {
-    param([string]$SubGroupGuid, [string]$SettingGuid)
-    $raw = (& powercfg.exe /qh SCHEME_CURRENT $SubGroupGuid $SettingGuid 2>$null) -join "`n"
+    param([string]$SubGroupGuid, [string]$SettingGuid, [string]$SchemeGuid = 'SCHEME_CURRENT')
+    $raw = (& powercfg.exe /qh $SchemeGuid $SubGroupGuid $SettingGuid 2>$null) -join "`n"
     $ac = $null
     $dc = $null
     if ($raw -match 'Current AC Power Setting Index:\s*0x([0-9a-fA-F]+)') {
@@ -207,12 +334,298 @@ function Test-PowerShellAstClean {
 }
 
 # ==============================================================================
-# 3. READ-ONLY HARDWARE & WORKLOAD RECONNAISSANCE
+# 3. READ-ONLY HARDWARE, NETWORK, NIC & WORKLOAD RECONNAISSANCE
 # ==============================================================================
+function Get-NetworkAndNicTargets {
+    $offload = Get-NetOffloadGlobalSetting -ErrorAction SilentlyContinue
+    $tcpInet = Get-NetTCPSetting -SettingName Internet -ErrorAction SilentlyContinue
+    $autoTune = if ($tcpInet -and $null -ne $tcpInet.AutoTuningLevelLocal) { "$($tcpInet.AutoTuningLevelLocal)" } else { 'Normal' }
+    $rscGlob  = if ($offload -and $null -ne $offload.ReceiveSegmentCoalescing) { "$($offload.ReceiveSegmentCoalescing)" } else { 'Enabled' }
+    $rssGlob  = if ($offload -and $null -ne $offload.ReceiveSideScaling) { "$($offload.ReceiveSideScaling)" } else { 'Enabled' }
+    $pcfGlob  = if ($offload -and $null -ne $offload.PacketCoalescingFilter) { "$($offload.PacketCoalescingFilter)" } else { 'Enabled' }
+
+    $ndisRoot = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}'
+    $ndisByGuid = @{}
+    if (Test-Path -LiteralPath $ndisRoot) {
+        foreach ($sub in @(Get-ChildItem -LiteralPath $ndisRoot -ErrorAction SilentlyContinue)) {
+            if ($sub.PSChildName -notmatch '^\d{4}$') { continue }
+            $it = Get-Item -LiteralPath $sub.PSPath -ErrorAction SilentlyContinue
+            if (-not $it) { continue }
+            $vNames = @($it.GetValueNames())
+            if ($vNames -contains 'NetCfgInstanceId') {
+                $ncId = "$($it.GetValue('NetCfgInstanceId'))".ToUpperInvariant()
+                if ($ncId) {
+                    $ndisByGuid[$ncId] = [pscustomobject]@{
+                        SubkeyName = $sub.PSChildName
+                        RegPath    = "HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}\$($sub.PSChildName)"
+                        Item       = $it
+                        ValueNames = $vNames
+                    }
+                }
+            }
+        }
+    }
+
+    $physNics = @()
+    $vpnInterfaces = @()
+
+    foreach ($nic in @(Get-NetAdapter -IncludeHidden:$false -ErrorAction SilentlyContinue)) {
+        $nName = "$($nic.Name)"
+        $nDesc = "$($nic.InterfaceDescription)"
+        $nGuid = "$($nic.InterfaceGuid)".ToUpperInvariant()
+        $nPnp  = "$($nic.PnPDeviceID)"
+        $nMed  = "$($nic.PhysicalMediaType)"
+        $nVirt = [bool]$nic.Virtual
+        $isUp  = ("$($nic.Status)" -eq 'Up')
+
+        $isVpn = ($nDesc -match 'WireGuard|Wintun|TAP-Windows|OpenVPN|Tun|NordLynx') -or ($nPnp -match 'WireGuard|WINTUN|tap0901')
+        $isWifi = (-not $isVpn) -and (($nMed -match '802\.11|Wireless|Native 802\.11') -or ($nDesc -match 'Wi-Fi|Wireless LAN|802\.11'))
+        $isPhysEth = (-not $isVpn) -and (-not $isWifi) -and (-not $nVirt) -and $isUp -and (
+            ($nMed -eq '802.3') -or ($nPnp -match '^PCI\\' -and $nDesc -notmatch 'Xbox Wireless|Bluetooth')
+        )
+
+        if ($isVpn -and $isUp) {
+            $vpnTcpPath = "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\$nGuid"
+            $vpnInterfaces += [pscustomobject]@{
+                Name       = $nName
+                Guid       = $nGuid
+                TcpRegPath = $vpnTcpPath
+                AckFreq    = (Get-RegValueSafe -Path $vpnTcpPath -Name 'TcpAckFrequency').Value
+                NoDelay    = (Get-RegValueSafe -Path $vpnTcpPath -Name 'TCPNoDelay').Value
+                DelAck     = (Get-RegValueSafe -Path $vpnTcpPath -Name 'TcpDelAckTicks').Value
+            }
+            continue
+        }
+
+        if (-not $isPhysEth) { continue }
+
+        $clsPath = ''
+        $valNames = @()
+        $ndiParamNames = @()
+        $rxMax = 2048
+        $isIntelE2fn = ($nDesc -match 'Intel.*(I225|I226)|Killer\s+E3100') -or ($nPnp -match 'VEN_8086&DEV_(15F2|15F3|125B|125C|125D|3102)')
+        $isIntelNic  = $isIntelE2fn -or ($nDesc -match '^Intel') -or ($nPnp -match '^PCI\\VEN_8086')
+        $curProps = @{}
+        $curKinds = @{}
+
+        if ($ndisByGuid.ContainsKey($nGuid)) {
+            $nd = $ndisByGuid[$nGuid]
+            $clsPath  = $nd.RegPath
+            $valNames = $nd.ValueNames
+            foreach ($vn in $valNames) {
+                try {
+                    $curProps[$vn] = $nd.Item.GetValue($vn, $null, 'DoNotExpandEnvironmentNames')
+                    $curKinds[$vn] = $nd.Item.GetValueKind($vn).ToString()
+                } catch {}
+            }
+            $ndiParamsPath = Join-Path $clsPath 'Ndi\Params'
+            if (Test-Path -LiteralPath $ndiParamsPath) {
+                $ndiParamNames = @(Get-ChildItem -LiteralPath $ndiParamsPath -ErrorAction SilentlyContinue | ForEach-Object { $_.PSChildName })
+                $rxParamKey = Join-Path $ndiParamsPath '*ReceiveBuffers'
+                if (Test-Path -LiteralPath $rxParamKey) {
+                    $maxStr = (Get-RegValueSafe -Path $rxParamKey -Name 'max').Value
+                    if ($maxStr -and "$maxStr" -match '^\d+$') {
+                        $rxMax = [int]"$maxStr"
+                    }
+                }
+            }
+        }
+
+        $wdfPath = if ($nPnp) { "HKLM:\SYSTEM\CurrentControlSet\Enum\$nPnp\Device Parameters\WDF" } else { '' }
+        $wdfExists = ($wdfPath -and (Test-Path -LiteralPath $wdfPath))
+        $wdfIdle = if ($wdfExists) { (Get-RegValueSafe -Path $wdfPath -Name 'IdleInWorkingState').Value } else { $null }
+
+        $tcpIfPath = "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\$nGuid"
+        $netbtPath = "HKLM:\SYSTEM\CurrentControlSet\Services\NetBT\Parameters\Interfaces\Tcpip_$nGuid"
+
+        $enabledL2Discovery = @()
+        $pacerEnabled = $true
+        foreach ($b in @(Get-NetAdapterBinding -Name $nName -ErrorAction SilentlyContinue)) {
+            if ($b.ComponentID -in @('ms_lldp', 'ms_lltdio', 'ms_rspndr') -and $b.Enabled) {
+                $enabledL2Discovery += "$($b.ComponentID)"
+            } elseif ($b.ComponentID -eq 'ms_pacer') {
+                $pacerEnabled = [bool]$b.Enabled
+            }
+        }
+
+        $physNics += [pscustomobject]@{
+            Name               = $nName
+            Description        = $nDesc
+            Guid               = $nGuid
+            PnpDeviceId        = $nPnp
+            LinkSpeed          = "$($nic.LinkSpeed)"
+            ClassRegPath       = $clsPath
+            ExistingNames      = $valNames
+            NdiParamNames      = $ndiParamNames
+            CurrentProps       = $curProps
+            CurrentKinds       = $curKinds
+            IsIntelNic         = $isIntelNic
+            IsIntelE2fn        = $isIntelE2fn
+            MaxReceiveBuffers  = $rxMax
+            WdfRegPath         = $wdfPath
+            WdfKeyExists       = $wdfExists
+            WdfIdleState       = $wdfIdle
+            TcpRegPath         = $tcpIfPath
+            AckFreq            = (Get-RegValueSafe -Path $tcpIfPath -Name 'TcpAckFrequency').Value
+            NoDelay            = (Get-RegValueSafe -Path $tcpIfPath -Name 'TCPNoDelay').Value
+            DelAck             = (Get-RegValueSafe -Path $tcpIfPath -Name 'TcpDelAckTicks').Value
+            NetbtRegPath       = $netbtPath
+            NetbiosOptions     = (Get-RegValueSafe -Path $netbtPath -Name 'NetbiosOptions').Value
+            EnabledL2Discovery = $enabledL2Discovery
+            PacerEnabled       = $pacerEnabled
+        }
+    }
+
+    return [pscustomobject]@{
+        GlobalRsc       = $rscGlob
+        GlobalRss       = $rssGlob
+        GlobalPcf       = $pcfGlob
+        AutoTuningLevel = $autoTune
+        PhysicalNics    = $physNics
+        ActiveVpns      = $vpnInterfaces
+    }
+}
+
+function Get-NicDesiredMutations {
+    param([pscustomobject]$Nic, [string]$ItrMode, [bool]$KeepWol)
+    $mutations = New-Object 'System.Collections.Generic.List[object]'
+    if (-not $Nic.ClassRegPath) { return $mutations.ToArray() }
+
+    $HasKeyOrParam = {
+        param([string]$KeyName, [bool]$AllowHiddenIntel = $false)
+        if ($Nic.ExistingNames -contains $KeyName) { return $true }
+        if ($Nic.NdiParamNames -contains $KeyName) { return $true }
+        if ($AllowHiddenIntel -and $Nic.IsIntelE2fn) { return $true }
+        return $false
+    }
+
+    $AddNicMut = {
+        param([string]$KeyName, $TargetVal, [string]$DefaultKind)
+        $kind = if ($Nic.CurrentKinds.ContainsKey($KeyName) -and $Nic.CurrentKinds[$KeyName]) {
+            "$($Nic.CurrentKinds[$KeyName])"
+        } else {
+            $DefaultKind
+        }
+        $finalVal = if ($kind -eq 'DWord') { [int]$TargetVal } else { "$TargetVal" }
+        $curVal = if ($Nic.CurrentProps.ContainsKey($KeyName)) { $Nic.CurrentProps[$KeyName] } else { $null }
+        $needs = ($null -eq $curVal) -or ("$curVal" -ne "$finalVal")
+        $mutations.Add([pscustomobject]@{
+            Path        = $Nic.ClassRegPath
+            Name        = $KeyName
+            CurrentVal  = $curVal
+            TargetVal   = $finalVal
+            Kind        = $kind
+            NeedsChange = $needs
+        })
+    }
+
+    # 1. Interrupt Moderation, ITR & TxIntDelay
+    if ($ItrMode -ne 'Keep') {
+        $imTarget = if ($ItrMode -eq 'Disabled') { '0' } else { '1' }
+        if (& $HasKeyOrParam '*InterruptModeration' $true) { & $AddNicMut '*InterruptModeration' $imTarget 'String' }
+        if ($Nic.IsIntelNic -or (& $HasKeyOrParam 'ITR' $false)) {
+            $itrTarget = if ($ItrMode -eq 'Disabled') { '0' } else { '32' }
+            & $AddNicMut 'ITR' $itrTarget 'String'
+        }
+        if ($Nic.IsIntelNic -or (& $HasKeyOrParam 'TxIntDelay' $false)) {
+            $txdTarget = if ($ItrMode -eq 'Disabled') { '0' } else { '4' }
+            & $AddNicMut 'TxIntDelay' $txdTarget 'String'
+        }
+    }
+
+    # 2. RX/TX Descriptor Rings & Coalescing/Offload Hygiene
+    if (& $HasKeyOrParam '*ReceiveBuffers' $true) {
+        $rxTarget = [math]::Max(1024, [math]::Min(2048, [int]$Nic.MaxReceiveBuffers))
+        & $AddNicMut '*ReceiveBuffers' "$rxTarget" 'String'
+    }
+    if (& $HasKeyOrParam '*TransmitBuffers' $true) {
+        $curTx = if ($Nic.CurrentProps.ContainsKey('*TransmitBuffers') -and "$($Nic.CurrentProps['*TransmitBuffers'])" -match '^\d+$') { [int]"$($Nic.CurrentProps['*TransmitBuffers'])" } else { 0 }
+        if ($curTx -lt 1024) { & $AddNicMut '*TransmitBuffers' '1024' 'String' }
+    }
+    foreach ($offKey in @('*LsoV2IPv4', '*LsoV2IPv6', '*FlowControl', '*EEE')) {
+        if (& $HasKeyOrParam $offKey $false) { & $AddNicMut $offKey '0' 'String' }
+    }
+    if (& $HasKeyOrParam 'DMACoalescing' $true) { & $AddNicMut 'DMACoalescing' '0' 'String' }
+
+    # 3. RTD3 & Modern Standby D0 Power Lockdown (*IdleRestriction='1' restricts/blocks 5s RTD3 chip sleep!)
+    if ($Nic.IsIntelNic -and (& $HasKeyOrParam '*IdleRestriction' $true)) {
+        & $AddNicMut '*IdleRestriction' '1' 'String'
+    }
+    foreach ($pmKey in @('*SelectiveSuspend', '*DeviceSleepOnDisconnect')) {
+        if (& $HasKeyOrParam $pmKey $false) { & $AddNicMut $pmKey '0' 'String' }
+    }
+    if (& $HasKeyOrParam 'EnableModernStandby' $true) { & $AddNicMut 'EnableModernStandby' '0' 'String' }
+
+    if (-not $KeepWol) {
+        foreach ($wolKey in @('*ModernStandbyWoLMagicPacket', '*WakeOnMagicPacket', '*WakeOnPattern', 'WakeOnMagicPacketFromS5', 'WakeOnLink', '*PMARPOffload', '*PMNSOffload')) {
+            if (& $HasKeyOrParam $wolKey $false) { & $AddNicMut $wolKey '0' 'String' }
+        }
+        if (& $HasKeyOrParam 'EnablePME' $true) { & $AddNicMut 'EnablePME' '0' 'String' }
+    }
+
+    $pnpTarget = if ($KeepWol) { 32 } else { 56 }
+    & $AddNicMut 'PnPCapabilities' $pnpTarget 'DWord'
+
+    return $mutations.ToArray()
+}
+
+function Get-UnusedGpuHdaTargets {
+    $unused = @()
+    $dgpuBuses = New-Object 'System.Collections.Generic.HashSet[int]'
+    foreach ($disp in @(Get-PnpDevice -PresentOnly -Class 'Display' -ErrorAction SilentlyContinue)) {
+        if ($disp.InstanceId -notmatch '^PCI\\VEN_(10DE|1002|8086)&') { continue }
+        if ("$($disp.FriendlyName)" -match '(?i)Radeon\(TM\)\s+Graphics|UHD\s+Graphics|Iris') { continue }
+        $bp = Get-PnpDeviceProperty -InstanceId $disp.InstanceId -KeyName 'DEVPKEY_Device_BusNumber' -ErrorAction SilentlyContinue
+        if ($bp -and $bp.PSObject.Properties['Data'] -and $null -ne $bp.Data) {
+            [void]$dgpuBuses.Add([int]$bp.Data)
+        }
+    }
+
+    foreach ($hda in @(Get-PnpDevice -PresentOnly -Class 'System' -ErrorAction SilentlyContinue)) {
+        if ("$($hda.Status)" -ne 'OK') { continue }
+        if ($hda.InstanceId -notmatch '^PCI\\VEN_(10DE|1002|8086)&') { continue }
+        if ("$($hda.FriendlyName)" -ne 'High Definition Audio Controller') { continue }
+
+        $bp = Get-PnpDeviceProperty -InstanceId $hda.InstanceId -KeyName 'DEVPKEY_Device_BusNumber' -ErrorAction SilentlyContinue
+        $busNum = if ($bp -and $bp.PSObject.Properties['Data'] -and $null -ne $bp.Data) { [int]$bp.Data } else { -1 }
+        $isDgpuBus = ($dgpuBuses.Contains($busNum)) -or ($hda.InstanceId -match '^PCI\\VEN_10DE&')
+        if (-not $isDgpuBus) { continue }
+
+        # BFS over DEVPKEY_Device_Children to verify 0 active child AudioEndpoint nodes
+        $queue = New-Object 'System.Collections.Generic.Queue[string]'
+        $queue.Enqueue("$($hda.InstanceId)")
+        $activeEndpoints = 0
+        $visited = 0
+        while ($queue.Count -gt 0 -and $visited -lt 64) {
+            $curId = $queue.Dequeue()
+            $visited++
+            $chProp = Get-PnpDeviceProperty -InstanceId $curId -KeyName 'DEVPKEY_Device_Children' -ErrorAction SilentlyContinue
+            if ($chProp -and $chProp.PSObject.Properties['Data'] -and $null -ne $chProp.Data) {
+                foreach ($childId in @($chProp.Data)) {
+                    $queue.Enqueue("$childId")
+                    $childDev = Get-PnpDevice -InstanceId "$childId" -ErrorAction SilentlyContinue
+                    if ($childDev -and "$($childDev.Status)" -eq 'OK' -and ("$($childDev.Class)" -eq 'AudioEndpoint' -or "$childId" -match '^SWD\\MMDEVAPI\\')) {
+                        $activeEndpoints++
+                    }
+                }
+            }
+        }
+
+        if ($activeEndpoints -eq 0) {
+            $unused += [pscustomobject]@{
+                InstanceId          = "$($hda.InstanceId)"
+                FriendlyName        = "$($hda.FriendlyName)"
+                PciBusNumber        = $busNum
+                ActiveAudioChildren = 0
+            }
+        }
+    }
+    return $unused
+}
+
 function Get-LiveSystemContext {
     $cpu = Get-CimInstance Win32_Processor -ErrorAction SilentlyContinue | Select-Object -First 1
     $os  = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
-    $cs  = Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue
     $bat = @(Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue)
 
     $cpuName  = if ($cpu) { "$($cpu.Name)".Trim() } else { '' }
@@ -283,6 +696,9 @@ function Get-LiveSystemContext {
     $rapidDrv = @(Get-CimInstance Win32_SystemDriver -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'SamsungRapid' -and $_.State -eq 'Running' })
     $rapidActive = ($rapidDrv.Count -gt 0)
 
+    $btRadios = @(Get-PnpDevice -PresentOnly -Class 'Bluetooth' -ErrorAction SilentlyContinue)
+    $btPresent = ($btRadios.Count -gt 0)
+
     $wirelessUsb = @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object {
         $_.InstanceId -match '^USB\\|^HID\\|^BTH' -and $_.FriendlyName -match '8K|4K|Wireless|Dongle|Headset|Maxwell|Receiver|Xbox Wireless'
     })
@@ -321,6 +737,7 @@ function Get-LiveSystemContext {
         HvciLocked        = $hvciLock
         HvciRunning       = $hvciRun
         SamsungRapid      = $rapidActive
+        BluetoothPresent  = $btPresent
         WirelessCount     = $wirelessUsb.Count
         ActiveSchemeGuid  = $activeScheme
         ActiveSchemeName  = $activeSchemeName
@@ -338,7 +755,6 @@ function Select-AutoProfile {
 function Get-TrustedDefenderExclusionPaths {
     $candidates = New-Object 'System.Collections.Generic.List[string]'
 
-    # Shader & compiler hotpaths
     foreach ($p in @(
         (Join-Path $env:LOCALAPPDATA 'NVIDIA\DXCache'),
         (Join-Path $env:LOCALAPPDATA 'NVIDIA\GLCache'),
@@ -350,7 +766,6 @@ function Get-TrustedDefenderExclusionPaths {
         if ($p -and (Test-Path -LiteralPath $p)) { $candidates.Add($p) }
     }
 
-    # Common game folders & Steam libraryfolders.vdf across mounted fixed drives
     $mountedDrives = @(Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3" -ErrorAction SilentlyContinue | ForEach-Object { "$($_.DeviceID)\" })
     foreach ($drvRoot in $mountedDrives) {
         foreach ($sub in @('Games', 'XboxGames', 'SteamLibrary\steamapps\common', 'Program Files (x86)\Steam\steamapps\common', 'Riot Games')) {
@@ -370,7 +785,6 @@ function Get-TrustedDefenderExclusionPaths {
         } catch {}
     }
 
-    # WSL2 Lxss BasePath directories
     $lxss = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss'
     if (Test-Path -LiteralPath $lxss) {
         foreach ($distro in @(Get-ChildItem -LiteralPath $lxss -ErrorAction SilentlyContinue)) {
@@ -391,7 +805,6 @@ function Get-TrustedDefenderExclusionPaths {
 }
 
 function Get-LegacyMsiPciTargets {
-    # Scan ONLY PCI Display (GPU) and PCI High Definition Audio controllers with MSISupported == 0
     $targets = @()
     $pciRoot = 'HKLM:\SYSTEM\CurrentControlSet\Enum\PCI'
     if (-not (Test-Path -LiteralPath $pciRoot)) { return $targets }
@@ -460,10 +873,16 @@ function Get-UsbHidPowerAuditCounts {
 }
 
 # ==============================================================================
-# 4. BUILD ARCHITECTURE- & PROFILE-AWARE OPTIMIZATION PLAN (READ-ONLY)
+# 4. BUILD ARCHITECTURE-, NETWORK- & PROFILE-AWARE OPTIMIZATION PLAN (READ-ONLY)
 # ==============================================================================
 function Build-OptimizationPlan {
-    param([pscustomobject]$Ctx, [string]$SelectedProfile)
+    param(
+        [pscustomobject]$Ctx,
+        [string]$SelectedProfile,
+        [string]$SelectedNicItrMode,
+        [bool]$OptInDisableGpuHda,
+        [bool]$OptKeepWol
+    )
 
     $proposed  = New-Object 'System.Collections.Generic.List[object]'
     $skipped   = New-Object 'System.Collections.Generic.List[object]'
@@ -482,17 +901,25 @@ function Build-OptimizationPlan {
         })
     }
 
+    $schemes = @(Get-InstalledPowerSchemes)
+    $nonSaverSchemes = @($schemes | Where-Object { -not $_.IsPowerSaver })
+    $existingUlt = $schemes | Where-Object { $_.IsUltimate } | Select-Object -First 1
+
     # --- A. CPU Topology, Power Scheme & Game Bar KGL Rules ---
-    $needsBalanced = ($Ctx.CpuClass -in @('dual_ccd_x3d', 'intel_hybrid')) -or ($SelectedProfile -in @('CompetitiveGaming', 'HybridDevGaming', 'QuietWorkstation'))
-    if ($SelectedProfile -eq 'ContentAI' -and $Ctx.CpuClass -in @('symmetric_ryzen', 'intel_monolithic')) {
-        $targetScheme = $script:HighPerfGuid
-        $targetName   = 'High Performance (8c5e7fda-...)'
-        $schemeReason = 'Symmetric multi-core compute benefits from unparked High Performance scheme under ContentAI profile.'
+    if ($SelectedProfile -in @('ContentAI', 'LowLatencyTrading') -and $Ctx.CpuClass -in @('symmetric_ryzen', 'intel_monolithic')) {
+        if ($SelectedProfile -eq 'LowLatencyTrading' -and $existingUlt) {
+            $targetScheme = $existingUlt.Guid
+            $targetName   = "Ultimate Performance ($($existingUlt.Guid))"
+        } else {
+            $targetScheme = $script:HighPerfGuid
+            $targetName   = 'High Performance (8c5e7fda-...)'
+        }
+        $schemeReason = "Symmetric CPU architecture benefits from unparked performance scheme under $SelectedProfile (with IDLEDISABLE=0 guard preserving PBO/Turbo boost)."
     } else {
         $targetScheme = $script:BalancedGuid
         $targetName   = 'Balanced (381b4222-...)'
         $schemeReason = if ($Ctx.CpuClass -eq 'dual_ccd_x3d') {
-            'Mandatory on Dual-CCD X3D so amd3dvcacheSvc can park frequency CCD1 onto 3D V-Cache CCD0.'
+            'Mandatory on Dual-CCD X3D (CPMINCORES=100% keeps 3D V-Cache CCD0 awake on desktop/trading while permitting CCD1 parking in games; use Switch-PcMode.ps1 -Action Trading|Work for all-core unparked mode).'
         } elseif ($Ctx.CpuClass -eq 'intel_hybrid') {
             'Mandatory on Intel Hybrid P+E for Windows 11 Thread Director & Intel APO scheduling.'
         } else {
@@ -511,18 +938,17 @@ function Build-OptimizationPlan {
         $idle  = Get-PowerSettingIndices -SubGroupGuid $script:SubProcessor -SettingGuid $script:GuidIdleDisable
 
         $targetCp0 = if ($SelectedProfile -eq 'QuietWorkstation') { 5 } else { 100 }
-        & $AddPlan 'CPU & Power' 'cpmincores0' 'SUB_PROCESSOR\CPMINCORES (AC)' "$($cp0.AC)%" "$targetCp0%" ($cp0.AC -ne $targetCp0) 'Keeps preferred Class 0 cores unparked for instant frame scheduling on AC.'
+        & $AddPlan 'CPU & Power' 'cpmincores0' 'SUB_PROCESSOR\CPMINCORES (AC)' "$($cp0.AC)%" "$targetCp0%" ($cp0.AC -ne $targetCp0) 'Keeps preferred Class 0 cores unparked for instant frame/tick scheduling on AC.'
 
         if ($Ctx.CpuClass -eq 'dual_ccd_x3d') {
             & $AddPlan 'CPU & Power' 'cpmincores1_x3d' 'SUB_PROCESSOR\CPMINCORES1 (AC/DC)' "AC=$($cp1.AC)% / DC=$($cp1.DC)%" 'AC=0% / DC=0%' ($cp1.AC -ne 0 -or $cp1.DC -ne 0) 'Allows non-V-Cache frequency CCD1 (Class 1) to park 100% during foreground games.'
         }
 
         & $AddPlan 'CPU & Power' 'shortschedpolicy' 'SUB_PROCESSOR\SHORTSCHEDPOLICY (AC)' "$($short.AC)" '2 (Prefer Performant)' ($short.AC -ne 2) 'Routes short background bursts onto high-clock cores, keeping cache/P-cores uncluttered.'
-        & $AddPlan 'CPU & Power' 'idledisable_guard' 'SUB_PROCESSOR\IDLEDISABLE (AC)' "$($idle.AC)" '0 (Idle Enabled)' ($idle.AC -ne 0) 'Ensures C-states remain active (IDLEDISABLE=1 destroys single-core boost and thermals).'
+        & $AddPlan 'CPU & Power' 'idledisable_guard' 'SUB_PROCESSOR\IDLEDISABLE (AC)' "$($idle.AC)" '0 (Idle Enabled)' ($idle.AC -ne 0) 'Ensures C-states remain active across schemes (IDLEDISABLE=1 destroys single-core boost and thermals).'
     }
 
-    # Game Bar KGL Decoupling (mandatory on Dual-CCD X3D, standard on gaming profiles)
-    if ($Ctx.CpuClass -eq 'dual_ccd_x3d' -or $SelectedProfile -in @('CompetitiveGaming', 'HybridDevGaming')) {
+    if ($Ctx.CpuClass -eq 'dual_ccd_x3d' -or $SelectedProfile -in @('CompetitiveGaming', 'HybridDevGaming', 'LowLatencyTrading')) {
         $gDvr   = Get-RegValueSafe -Path 'HKCU:\System\GameConfigStore' -Name 'GameDVR_Enabled'
         $gPol   = Get-RegValueSafe -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\GameDVR' -Name 'AllowGameDVR'
         $gMode  = Get-RegValueSafe -Path 'HKCU:\Software\Microsoft\GameBar' -Name 'AutoGameModeEnabled'
@@ -531,16 +957,15 @@ function Build-OptimizationPlan {
 
         $kglChange = (-not $gDvr.Exists -or [int]$gDvr.Value -ne 1) -or ($gPol.Exists -and [int]$gPol.Value -eq 0) -or (-not $gMode.Exists -or [int]$gMode.Value -ne 1) -or ($appCap.Exists -and [int]$appCap.Value -ne 0) -or (-not $appCap.Exists) -or ($hisCap.Exists -and [int]$hisCap.Value -ne 0)
         $curKglStr = "GameDVR=$($gDvr.Value), AutoGameMode=$($gMode.Value), AppCapture=$($appCap.Value), HistCapture=$($hisCap.Value)"
-        & $AddPlan 'Game Bar KGL' 'gamebar_kgl_decouple' 'Game Bar KGL Detection ON + DVR Capture OFF' $curKglStr 'GameDVR=1, AutoGameMode=1, AppCapture=0, HistCapture=0' $kglChange 'Preserves Xbox Game Bar KGL game focus detection (required for X3D parking) with zero background video recording.'
+        & $AddPlan 'Game Bar KGL' 'gamebar_kgl_decouple' 'Game Bar KGL Detection ON + DVR Capture OFF (PresenceWriter Protected)' $curKglStr 'GameDVR=1, AutoGameMode=1, AppCapture=0, HistCapture=0' $kglChange 'Preserves Xbox Game Bar KGL & PresenceWriter game focus detection (required for X3D parking) with zero background video recording.'
     }
 
-    # Stale amd3dvcache cleanup on migrated Single-CCD / Symmetric Ryzen OS installs
     $vcacheSvc = Get-Service -Name 'amd3dvcacheSvc' -ErrorAction SilentlyContinue
     if ($Ctx.CpuClass -in @('single_ccd_x3d', 'symmetric_ryzen') -and $vcacheSvc -and ($vcacheSvc.Status -eq 'Running' -or "$($vcacheSvc.StartType)" -eq 'Automatic')) {
         & $AddPlan 'CPU & Power' 'clean_stale_amd3dvcache' 'Service: amd3dvcacheSvc (Migrated OS)' "$($vcacheSvc.Status) ($($vcacheSvc.StartType))" 'Stopped (Manual)' $true 'Single-CCD X3D / Symmetric Ryzen migrated from Dual-CCD CPU must disable stale amd3dvcacheSvc to prevent erroneous half-CPU parking.'
     }
 
-    # --- B. Memory, Storage, Search & Defender ---
+    # --- B. Memory, Storage (LastAccess + 8dot3), FTH, Hiberboot, WU Driver Lock & Hygiene ---
     if (-not $Ctx.BootIsHdd) {
         $sysMain = Get-Service -Name 'SysMain' -ErrorAction SilentlyContinue
         $memProc = Get-Process -Name 'Memory Compression' -ErrorAction SilentlyContinue
@@ -558,12 +983,103 @@ function Build-OptimizationPlan {
 
     $ntfsLa = Get-RegValueSafe -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name 'NtfsDisableLastAccessUpdate'
     $laVal  = if ($ntfsLa.Exists -and $null -ne $ntfsLa.Value) { ([int64]$ntfsLa.Value) -band 0xFFFFFFFFL } else { [int64]0 }
-    # 0x80000001 (2147483649) or 1 means User Managed, Last Access Disabled
     $laOk   = ($laVal -eq 2147483649L -or $laVal -eq 1L)
     & $AddPlan 'Memory & Storage' 'ntfs_last_access' 'fsutil behavior DisableLastAccess' ('0x' + $laVal.ToString('X8')) '1 (0x80000001 User-Managed Disabled)' (-not $laOk) 'Eliminates redundant NTFS last-access timestamp writes during heavy game asset & compiler reads.'
 
+    if ($SelectedProfile -ne 'QuietWorkstation') {
+        $ntfs83 = Get-RegValueSafe -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name 'NtfsDisable8dot3NameCreation'
+        $cur83  = if ($ntfs83.Exists -and $null -ne $ntfs83.Value) { [int]$ntfs83.Value } else { 2 }
+        & $AddPlan 'Memory & Storage' 'ntfs_8dot3_set1' 'fsutil 8dot3name set 1 (Disable NEW 8.3 short names; strip FORBIDDEN)' "NtfsDisable8dot3NameCreation=$cur83" '1 (Disabled for new files across volumes)' ($cur83 -ne 1) 'Eliminates NTFS short-name hash-collision metadata overhead on shader/Rust/Node builds while leaving existing MSI short paths intact.'
+
+        $fthReg = Get-RegValueSafe -Path 'HKLM:\SOFTWARE\Microsoft\FTH' -Name 'Enabled'
+        $fthShims = @()
+        if (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\FTH\State') {
+            $fk = Get-Item -LiteralPath 'HKLM:\SOFTWARE\Microsoft\FTH\State' -ErrorAction SilentlyContinue
+            if ($fk) { $fthShims = @($fk.GetValueNames() | Where-Object { $_ -and $_ -ne '(Default)' }) }
+        }
+        $fthCur = "Enabled=$($fthReg.Value), ShimmedExes=$($fthShims.Count)" + $(if ($fthShims.Count -gt 0) { " [$($fthShims[0..([math]::Min(3, $fthShims.Count - 1))] -join ', ')]" } else { '' })
+        $fthNeeds = (-not $fthReg.Exists) -or ([int]$fthReg.Value -ne 0)
+        & $AddPlan 'OS Hygiene' 'fth_disable' 'HKLM\SOFTWARE\Microsoft\FTH\Enabled' $fthCur 'Enabled=0 (Fault Tolerant Heap Disabled)' $fthNeeds 'Prevents Windows from silently attaching the AcXtrnal.dll heap-serialization shim to games/apps that crashed during OC tuning.'
+
+        if ($Ctx.IsDesktop) {
+            $hbReg = Get-RegValueSafe -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power' -Name 'HiberbootEnabled'
+            $hbNeeds = (-not $hbReg.Exists) -or ([int]$hbReg.Value -ne 0)
+            & $AddPlan 'OS Hygiene' 'hiberboot_off' 'HKLM\...\Session Manager\Power\HiberbootEnabled' "$($hbReg.Value)" '0 (Fast Startup Off)' $hbNeeds 'Guarantees clean S5 cold shutdowns on desktop AC rigs and eliminates false-positive Kernel-Power 41 alerts after UEFI/BIOS visits.'
+        }
+
+        $wuKeys = @(
+            @{ P = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'; N = 'ExcludeWUDriversInQualityUpdate'; V = 1 },
+            @{ P = 'HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings'; N = 'ExcludeWUDriversInQualityUpdate'; V = 1 },
+            @{ P = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\DriverSearching'; N = 'SearchOrderConfig'; V = 0 },
+            @{ P = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Device Metadata'; N = 'PreventDeviceMetadataFromNetwork'; V = 1 },
+            @{ P = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DriverSearching'; N = 'SearchOrderConfig'; V = 0 },
+            @{ P = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DriverSearching'; N = 'DontSearchWindowsUpdate'; V = 1 }
+        )
+        $wuMissing = 0
+        foreach ($wk in $wuKeys) {
+            $wv = Get-RegValueSafe -Path $wk.P -Name $wk.N
+            if (-not $wv.Exists -or [int]$wv.Value -ne [int]$wk.V) { $wuMissing++ }
+        }
+        & $AddPlan 'Driver Persistence' 'wu_driver_overwrite_lock' '6-Key Windows Update Driver-Overwrite Lock (OS Security Updates Intact)' "Unset/Drifted keys: $wuMissing/6" 'All 6 driver-exclusion keys locked' ($wuMissing -gt 0) 'Prevents Windows Update from silently replacing curated AMD 3D V-Cache, Intel I225/I226 NIC, or GPU drivers and resetting MSI/NDIS/USB flags.'
+    }
+
     $sbhkcu = Get-RegValueSafe -Path 'HKCU:\Software\Policies\Microsoft\Windows\Explorer' -Name 'DisableSearchBoxSuggestions'
-    & $AddPlan 'Memory & Storage' 'search_webview_bloat' 'HKCU\...\Policies\Explorer\DisableSearchBoxSuggestions' "$($sbhkcu.Value)" '1' (-not $sbhkcu.Exists -or [int]$sbhkcu.Value -ne 1) 'Stops SearchHost.exe from spawning 6 persistent msedgewebview2.exe cloud-suggestion processes (~500 MB RAM) while keeping local Explorer file indexing intact.'
+    & $AddPlan 'Memory & Storage' 'search_webview_bloat' 'HKCU\...\Policies\Explorer\DisableSearchBoxSuggestions' "$($sbhkcu.Value)" '1' (-not $sbhkcu.Exists -or [int]$sbhkcu.Value -ne 1) 'Stops SearchHost.exe from spawning 6 persistent msedgewebview2.exe cloud-suggestion processes (~500 MB RAM) while keeping local file indexing intact.'
+
+    if ($SelectedProfile -in @('CompetitiveGaming', 'LowLatencyTrading', 'HybridDevGaming')) {
+        $hygieneKeys = @(
+            @{ P = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\PushNotifications'; N = 'NoCloudApplicationNotification'; V = 1 },
+            @{ P = 'HKCU:\SOFTWARE\Microsoft\Input\Settings'; N = 'InsightsEnabled'; V = 0 },
+            @{ P = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer'; N = 'AllowOnlineTips'; V = 0 },
+            @{ P = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'; N = 'DisableAutomaticRestartSignOn'; V = 1 },
+            @{ P = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer'; N = 'NoDriveTypeAutoRun'; V = 255 },
+            @{ P = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer'; N = 'NoAutorun'; V = 1 },
+            @{ P = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Explorer'; N = 'NoAutoplayfornonVolume'; V = 1 },
+            @{ P = 'HKLM:\SOFTWARE\Policies\Microsoft\WindowsStore'; N = 'AutoDownload'; V = 2 },
+            @{ P = 'HKLM:\SOFTWARE\Policies\Microsoft\MRT'; N = 'DontOfferThroughWUAU'; V = 1 },
+            @{ P = 'HKCU:\SOFTWARE\Microsoft\Multimedia\Audio'; N = 'UserDuckingPreference'; V = 3 }
+        )
+        $hygMissing = 0
+        foreach ($hk in $hygieneKeys) {
+            $hv = Get-RegValueSafe -Path $hk.P -Name $hk.N
+            if (-not $hv.Exists -or [int]$hv.Value -ne [int]$hk.V) { $hygMissing++ }
+        }
+        $skReg = Get-RegValueSafe -Path 'HKCU:\Control Panel\Accessibility\StickyKeys' -Name 'Flags'
+        $skFlags = if ($skReg.Exists -and "$($skReg.Value)" -match '^\d+$') { [int]"$($skReg.Value)" } else { 510 }
+        $skNeeds = (($skFlags -band 0x0C) -ne 0)
+        if ($skNeeds) { $hygMissing++ }
+
+        & $AddPlan 'OS Hygiene' 'win11_background_hygiene' 'Curated Win11 Notification/Store/MRT/AutoPlay/Ducking & Bitmask StickyKeys' "Pending keys: $hygMissing, StickyKeysFlags=$skFlags" 'All hygiene keys set; StickyKeys (Flags & ~0x0C)' ($hygMissing -gt 0) 'Suppresses mid-session Store/MRT/WNS/AutoPlay bursts, prevents 80% VoIP audio ducking, and clears 5x-Shift popup bits without clobbering user flags.'
+
+        # Win11 24H2/26300+ ucpd.sys kernel-filter guard on Policies\Microsoft\Dsh
+        $webExp = @(Get-AppxPackage -Name '*WebExperience*' -ErrorAction SilentlyContinue)
+        $tbDa   = Get-RegValueSafe -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Name 'TaskbarDa'
+        if ($webExp.Count -eq 0 -or ($tbDa.Exists -and [int]$tbDa.Value -eq 0)) {
+            $skipped.Add([pscustomobject]@{
+                Item   = 'HKLM\SOFTWARE\Policies\Microsoft\Dsh\AllowNewsAndInterests'
+                Reason = "Widgets (WebExperience) absent or TaskbarDa==0; skipped cleanly to avoid Win11 24H2/26300+ ucpd.sys kernel-filter UnauthorizedAccessException."
+            })
+        } else {
+            $dshReg = Get-RegValueSafe -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Dsh' -Name 'AllowNewsAndInterests'
+            & $AddPlan 'OS Hygiene' 'widgets_dsh_off' 'HKLM\SOFTWARE\Policies\Microsoft\Dsh\AllowNewsAndInterests' "$($dshReg.Value)" '0 (if permitted by ucpd.sys)' (-not $dshReg.Exists -or [int]$dshReg.Value -ne 0) 'Disables background Widgets feed polling when WebExperience is active.'
+        }
+
+        $invSvc = Get-Service -Name 'InventorySvc' -ErrorAction SilentlyContinue
+        if ($invSvc) {
+            $invNeeds = ($invSvc.Status -eq 'Running') -or ("$($invSvc.StartType)" -ne 'Disabled')
+            & $AddPlan 'Service Pruning' 'disable_inventorysvc' 'Service: InventorySvc (invagent.dll Appraisal Telemetry)' "$($invSvc.Status) ($($invSvc.StartType))" 'Stopped (Disabled)' $invNeeds 'Dependency-verified zero-dependent Microsoft compatibility scanner; safe to disable.'
+        }
+    }
+
+    if (-not $Ctx.BluetoothPresent) {
+        $bthSvc = Get-Service -Name 'bthserv' -ErrorAction SilentlyContinue
+        if ($bthSvc -and $bthSvc.Status -eq 'Running') {
+            $skipped.Add([pscustomobject]@{
+                Item   = 'Service: bthserv (0 Bluetooth PnP Radios Detected)'
+                Reason = 'Bluetooth hardware appears disabled in UEFI (0 BT PnP radios); bthserv protection relaxed and left Manual/optional.'
+            })
+        }
+    }
 
     $exclTargets = @(Get-TrustedDefenderExclusionPaths)
     $curCpuFactor = $null
@@ -577,15 +1093,30 @@ function Build-OptimizationPlan {
     $defNeeds = ($null -eq $curCpuFactor -or [int]$curCpuFactor -ne 25 -or $missingExcl.Count -gt 0)
     & $AddPlan 'Defender Tuning' 'defender_scoped' 'Defender RTP=ON, ScanAvgCPULoadFactor=25 + Scoped Exclusions' "ScanCPU=$curCpuFactor, MissingExclusions=$($missingExcl.Count)/$($exclTargets.Count)" "ScanCPU=25, TrustedPaths=$($exclTargets.Count)" $defNeeds 'Keeps Windows Defender Real-Time Protection strictly ON while capping background scan CPU and excluding verified game/shader/cargo/WSL2 VHDX I/O hotpaths.'
 
-    # --- C. IRQ (PCI MSI), Network, MMCSS, ASPM & 4-Layer USB Power Lockdown ---
+    # --- C. IRQ (PCI MSI), Unused dGPU HDA, Validated Low-Latency NIC/NDIS/TCP Stack, ASPM & USB ---
     $msiTargets = @(Get-LegacyMsiPciTargets)
     & $AddPlan 'IRQ & PCIe' 'pci_msi_gpu_hda' 'PCI GPU & HDA Audio MSISupported=1 (Zero Manual Core Pinning)' "Legacy MSI=0 devices: $($msiTargets.Count)" '0 legacy line-IRQ GPU/HDA devices (MSISupported=1)' ($msiTargets.Count -gt 0) 'Eliminates shared line-based IRQ contention on GPU/HDA root complexes without dangerous manual CPU core affinity pinning.'
+
+    $unusedGpuHda = @(Get-UnusedGpuHdaTargets)
+    if ($unusedGpuHda.Count -gt 0) {
+        $hdaIds = ($unusedGpuHda | ForEach-Object { $_.InstanceId }) -join ', '
+        if ($OptInDisableGpuHda) {
+            & $AddPlan 'IRQ & PCIe' 'disable_unused_dgpu_hda' "Unused dGPU PCI HDA Controller(s) (0 child AudioEndpoints)" "Enabled ($($unusedGpuHda.Count): $hdaIds)" 'Disabled via Disable-PnpDevice (with Enable-PnpDevice Rollback)' $true 'Opt-in -DisableUnusedGpuHda: eliminates unused discrete-GPU PCIe audio function wakes when 0 HDMI/DP AudioEndpoints exist.'
+        } else {
+            $skipped.Add([pscustomobject]@{
+                Item   = "Unused dGPU PCI HDA Controller ($($unusedGpuHda.Count) with 0 child AudioEndpoints)"
+                Reason = "Pass -DisableUnusedGpuHda to disable unused discrete-GPU PCIe audio function(s) [$hdaIds] with full PnP rollback."
+            })
+        }
+    }
+
+    $netInfo = Get-NetworkAndNicTargets
 
     $v4Tcp = Get-NetshDynamicPortRange -ProtoFamily 'ipv4' -Transport 'tcp'
     $v4Udp = Get-NetshDynamicPortRange -ProtoFamily 'ipv4' -Transport 'udp'
     $maxUp = Get-RegValueSafe -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters' -Name 'MaxUserPort'
     $portsOk = ($v4Tcp.Start -eq 32768 -and $v4Tcp.Num -eq 32768 -and $v4Udp.Start -eq 32768 -and $v4Udp.Num -eq 32768 -and (-not $maxUp.Exists -or [int]$maxUp.Value -ge 65534))
-    & $AddPlan 'Network & MMCSS' 'ephemeral_ports' 'TCP/UDP Dynamic Ports 32768-65535' "TCP=$($v4Tcp.Start)+$($v4Tcp.Num), UDP=$($v4Udp.Start)+$($v4Udp.Num), MaxUserPort=$($maxUp.Value)" 'start=32768 num=32768 (MaxUserPort unrestricted)' (-not $portsOk) 'Doubles ephemeral socket capacity while keeping 1024-32767 collision-free for local dev proxies, Steam (27000-27050), and Hyper-V/HNS reservations.'
+    & $AddPlan 'Network & MMCSS' 'ephemeral_ports' 'TCP/UDP Dynamic Ports 32768-65535' "TCP=$($v4Tcp.Start)+$($v4Tcp.Num), UDP=$($v4Udp.Start)+$($v4Udp.Num), MaxUserPort=$($maxUp.Value)" 'start=32768 num=32768 (MaxUserPort unrestricted)' (-not $portsOk) 'Doubles ephemeral socket capacity while keeping 1024-32767 collision-free for local trading/dev proxies (18080), Steam (27000-27050), and Hyper-V/HNS reservations.'
 
     $netThrot = Get-RegValueSafe -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile' -Name 'NetworkThrottlingIndex'
     $sysResp  = Get-RegValueSafe -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile' -Name 'SystemResponsiveness'
@@ -594,26 +1125,66 @@ function Build-OptimizationPlan {
     $targetResp = if ($SelectedProfile -eq 'QuietWorkstation') { 20 } else { 10 }
     $throtHex = if ($netThrot.Exists -and $null -ne $netThrot.Value) { '0x' + (([int64]$netThrot.Value) -band 0xFFFFFFFFL).ToString('X8') } else { '(Default 10)' }
     $mmcssOk  = ($throtHex -eq '0xFFFFFFFF') -and ($sysResp.Exists -and [int]$sysResp.Value -eq $targetResp) -and ($gamePrio.Exists -and [int]$gamePrio.Value -eq 6) -and ($gameCat.Exists -and "$($gameCat.Value)" -eq 'High')
-    & $AddPlan 'Network & MMCSS' 'mmcss_games' 'MMCSS NetworkThrottlingIndex & Tasks\Games Priority' "Throttling=$throtHex, Resp=$($sysResp.Value), GamesPrio=$($gamePrio.Value)/$($gameCat.Value)" "Throttling=0xFFFFFFFF, Resp=$targetResp, GamesPrio=6/High" (-not $mmcssOk) 'Removes artificial 10-pkt/ms NDIS multimedia throttling and prioritizes foreground DX11/DX12 game threads.'
+    & $AddPlan 'Network & MMCSS' 'mmcss_games' 'MMCSS NetworkThrottlingIndex & Tasks\Games Priority' "Throttling=$throtHex, Resp=$($sysResp.Value), GamesPrio=$($gamePrio.Value)/$($gameCat.Value)" "Throttling=0xFFFFFFFF, Resp=$targetResp, GamesPrio=6/High" (-not $mmcssOk) 'Removes artificial 10-pkt/ms NDIS multimedia throttling and prioritizes foreground DX11/DX12 threads.'
+
+    if ($SelectedProfile -in @('LowLatencyTrading', 'CompetitiveGaming', 'HybridDevGaming')) {
+        $gStackOk = ($netInfo.GlobalRsc -eq 'Disabled') -and ($netInfo.GlobalPcf -eq 'Disabled') -and ($netInfo.GlobalRss -eq 'Enabled') -and ($netInfo.AutoTuningLevel -in @('Normal', 'Experimental'))
+        & $AddPlan 'Low-Latency Network' 'tcp_ndis_low_latency' 'Global RSC=Disabled & PacketCoalescingFilter=Disabled (Preserving RSS=Enabled & AutoTuning=normal)' "RSC=$($netInfo.GlobalRsc), PCF=$($netInfo.GlobalPcf), RSS=$($netInfo.GlobalRss), AutoTune=$($netInfo.AutoTuningLevel)" 'RSC=Disabled, PCF=Disabled, RSS=Enabled, AutoTuningLevel=Normal' (-not $gStackOk) 'Eliminates 50-250 us NDIS TCP segment coalescing micro-bursts on live WebSockets and power-coalescing UDP jitter while keeping multi-queue RSS and RWIN Auto-Tuning intact.'
+
+        foreach ($nic in $netInfo.PhysicalNics) {
+            $ackOk = ($nic.AckFreq -eq 1) -and ($nic.NoDelay -eq 1) -and ($nic.DelAck -eq 0)
+            & $AddPlan 'Low-Latency Network' "tcp_ack_nodelay_$($nic.Name)" "Per-Interface Immediate TCP ACK & Nagle Bypass [$($nic.Name)]" "TcpAckFrequency=$($nic.AckFreq), TCPNoDelay=$($nic.NoDelay), TcpDelAckTicks=$($nic.DelAck)" 'TcpAckFrequency=1, TCPNoDelay=1, TcpDelAckTicks=0' (-not $ackOk) 'Eliminates 40 ms Windows DelayedAckTimeout + Nagle interaction stalls on interactive TCP/TLS WebSocket order entry, cancels, and pings (transparent 0 us on UDP games).'
+
+            $nicMuts = @(Get-NicDesiredMutations -Nic $nic -ItrMode $SelectedNicItrMode -KeepWol $OptKeepWol)
+            $pendingMuts = @($nicMuts | Where-Object { $_.NeedsChange })
+            $wdfNeeds = ($nic.WdfKeyExists -and ($null -eq $nic.WdfIdleState -or [int]$nic.WdfIdleState -ne 0))
+            $nicNeeds = ($pendingMuts.Count -gt 0) -or $wdfNeeds
+            $curSummary = "PendingClassKeys=$($pendingMuts.Count)/$($nicMuts.Count), WDF_Idle=$($nic.WdfIdleState), ITR=$($nic.CurrentProps['ITR']), IdleRest=$($nic.CurrentProps['*IdleRestriction']), RxBuf=$($nic.CurrentProps['*ReceiveBuffers']), PnP=$($nic.CurrentProps['PnPCapabilities'])"
+            $tgtItrStr = if ($SelectedNicItrMode -eq 'Minimal') { "ITR='32' (Minimal)" } elseif ($SelectedNicItrMode -eq 'Disabled') { "ITR='0' (Off)" } else { 'ITR=Keep' }
+            & $AddPlan 'Low-Latency NIC' "nic_driver_low_latency_$($nic.Name)" "NIC NDIS Class + WDF D0 Power & Latency Lockdown [$($nic.Name) - $($nic.Description)]" $curSummary "$tgtItrStr, *IdleRestriction='1', PnPCapabilities=$(if ($OptKeepWol) {32} else {56}), WDF\IdleInWorkingState=0, *ReceiveBuffers='2048', LSO/EEE/FlowCtrl='0'" $nicNeeds 'Locks NetAdapterCx/NDIS NIC in D0 working state (preserving strict REG_SZ vs REG_DWORD types & inverted Intel *IdleRestriction=1), disables IRQ/LSO coalescing, and maximizes free RX DMA rings.'
+
+            $l2Needs = ($nic.EnabledL2Discovery.Count -gt 0)
+            & $AddPlan 'Low-Latency NIC' "nic_unbind_l2_$($nic.Name)" "Prune L2 Discovery Protocols [$($nic.Name)] (ms_pacer Protected)" "Enabled L2 noise: $(if ($l2Needs) { $nic.EnabledL2Discovery -join ', ' } else { 'None' }) | ms_pacer=$($nic.PacerEnabled)" 'ms_lldp=Off, ms_lltdio=Off, ms_rspndr=Off (ms_pacer=Enabled)' $l2Needs 'Eliminates background LLDP/LLTD L2 broadcast chatter on physical Ethernet without touching QoS Packet Scheduler (ms_pacer).'
+
+            $nbNeeds = ($null -eq $nic.NetbiosOptions) -or ([int]$nic.NetbiosOptions -ne 2)
+            & $AddPlan 'Low-Latency Network' "netbios_off_$($nic.Name)" "Disable NetBIOS over TCP/IP [$($nic.Name)] + lmhosts Manual" "NetbiosOptions=$($nic.NetbiosOptions)" 'NetbiosOptions=2 (Disabled) + SetTcpipNetbios(2) + lmhosts=Manual' $nbNeeds 'Stops legacy port 137-139 NetBT broadcast listeners on physical Ethernet while skipping WSL2/Hyper-V/VPN virtual adapters.'
+        }
+    }
 
     if ($Ctx.IsDesktop -and $SelectedProfile -ne 'QuietWorkstation') {
-        $aspm = Get-PowerSettingIndices -SubGroupGuid $script:SubPciExpress -SettingGuid $script:GuidAspm
-        & $AddPlan 'IRQ & PCIe' 'pcie_aspm_off' 'SUB_PCIEXPRESS\ASPM (Desktop AC)' "AC=$($aspm.AC)" 'AC=0 (Off)' ($aspm.AC -ne 0) 'Prevents PCIe L0s/L1 link-wake micro-stutters on desktop GPU and NVMe lanes.'
+        $lockdownSettings = @(
+            @{ Sub = $script:SubPciExpress; Set = $script:GuidAspm; Name = 'ASPM' },
+            @{ Sub = $script:SubUsb;        Set = $script:GuidUsbSuspend; Name = 'USB_Suspend' },
+            @{ Sub = $script:SubUsb;        Set = $script:GuidUsb3Lpm; Name = 'USB3_LPM' },
+            @{ Sub = $script:SubUsb;        Set = $script:GuidHubTimeout; Name = 'USB_HubTimeout' },
+            @{ Sub = $script:SubDisk;       Set = $script:GuidDiskIdle; Name = 'Disk_Idle' },
+            @{ Sub = $script:SubSleep;      Set = $script:GuidStandbyIdle; Name = 'Standby_Idle' },
+            @{ Sub = $script:SubSleep;      Set = $script:GuidHybridSleep; Name = 'Hybrid_Sleep' },
+            @{ Sub = $script:SubSleep;      Set = $script:GuidHibernateIdle; Name = 'Hibernate_Idle' },
+            @{ Sub = $script:SubWireless;   Set = $script:GuidWirelessSave; Name = 'Wireless_Save' },
+            @{ Sub = $script:SubProcessor;  Set = $script:GuidIdleDisable; Name = 'IDLEDISABLE_Guard' }
+        )
+        $driftedSchemeSettings = 0
+        foreach ($sch in $nonSaverSchemes) {
+            foreach ($ls in $lockdownSettings) {
+                $idx = Get-PowerSettingIndices -SubGroupGuid $ls.Sub -SettingGuid $ls.Set -SchemeGuid $sch.Guid
+                if ($null -ne $idx.AC -and $idx.AC -ne 0) { $driftedSchemeSettings++ }
+            }
+        }
+        & $AddPlan 'Multi-Scheme AC Power' 'multi_scheme_ac_lockdown' "Desktop AC Hardware Lockdown Across All $($nonSaverSchemes.Count) Non-Power-Saver Plans (SUB_VIDEO Untouched)" "Non-zero AC sleep/ASPM/USB/IDLEDISABLE indices: $driftedSchemeSettings" 'ASPM=0, USB/LPM=0, Disk/Standby/Hybrid/Hibernate=0, Wireless=0, IDLEDISABLE=0 across all non-Power-Saver schemes' ($driftedSchemeSettings -gt 0) 'Ensures zero PCIe/USB/Disk/System sleep or broken PBO boost (IDLEDISABLE=0) even after Switch-PcMode.ps1 switches between Balanced and Ultimate/High Performance, while leaving monitor turn-off untouched.'
 
-        $usbS = Get-PowerSettingIndices -SubGroupGuid $script:SubUsb -SettingGuid $script:GuidUsbSuspend
-        $usbL = Get-PowerSettingIndices -SubGroupGuid $script:SubUsb -SettingGuid $script:GuidUsb3Lpm
         $usbAudit = Get-UsbHidPowerAuditCounts
-        $usbNeeds = ($usbS.AC -ne 0) -or ($usbL.AC -ne 0) -or ($usbAudit.NodesWithIdleD3On -gt 0) -or ($usbAudit.WmiPowerSaveOnCount -gt 0)
-        & $AddPlan 'USB & 8K HID' 'usb_4layer_lockdown' '4-Layer USB/HID Selective-Suspend & LPM Lockdown' "PlanSuspend=$($usbS.AC), USB3LPM=$($usbL.AC), IdleD3Nodes=$($usbAudit.NodesWithIdleD3On), WMIOn=$($usbAudit.WmiPowerSaveOnCount)" 'PlanSuspend=0, USB3LPM=0, PerDeviceIdleD3=0, WMIPowerSave=Off' $usbNeeds 'Prevents hidden per-MI_xx HID EnhancedPowerManagementEnabled/AllowIdleIrpInD3 drops on 4K/8K mice, wireless audio dongles, and UASP USB SSDs.'
+        $usbNeeds = ($usbAudit.NodesWithIdleD3On -gt 0) -or ($usbAudit.WmiPowerSaveOnCount -gt 0)
+        & $AddPlan 'USB & 8K HID' 'usb_4layer_lockdown' '4-Layer USB/HID Selective-Suspend & LPM Lockdown' "IdleD3Nodes=$($usbAudit.NodesWithIdleD3On), WMIOn=$($usbAudit.WmiPowerSaveOnCount)" 'PerDeviceIdleD3=0, GlobalUSBDisableSS=1, WMIPowerSave=Off' $usbNeeds 'Prevents hidden per-MI_xx HID EnhancedPowerManagementEnabled/AllowIdleIrpInD3 drops on 4K/8K mice, wireless audio dongles, and UASP USB SSDs.'
     } else {
-        $skipped.Add([pscustomobject]@{ Item = 'PCIe ASPM Off & 4-Layer USB Power Lockdown'; Reason = "Skipped for mobile battery chassis or QuietWorkstation power-efficiency profile (IsDesktop=$($Ctx.IsDesktop), Profile=$SelectedProfile)." })
+        $skipped.Add([pscustomobject]@{ Item = 'Multi-Scheme AC Hardware Lockdown & 4-Layer USB Power Lockdown'; Reason = "Skipped for mobile battery chassis or QuietWorkstation power-efficiency profile (IsDesktop=$($Ctx.IsDesktop), Profile=$SelectedProfile)." })
     }
 
     # --- D. Workload-Specific Skips & Mode Switcher Recommendation ---
     if ($Ctx.HasWslOrDocker) {
         $skipped.Add([pscustomobject]@{
             Item   = 'Static Hyper-V / WSL2 Shutdown'
-            Reason = 'Active WSL2/Docker development stack detected. WSLService, vmcompute, vmms, and hns remain untouched; use -Mode GenerateModeSwitcher (Switch-PcMode.ps1) for zero-reboot Work <-> Gaming toggling.'
+            Reason = 'Active WSL2/Docker development stack detected. WslService, vmcompute, vmms, and hns remain untouched; use -Mode GenerateModeSwitcher (Switch-PcMode.ps1) for zero-reboot Work/Trading <-> Gaming toggling.'
         })
     }
     if ($Ctx.HvciLocked) {
@@ -623,26 +1194,35 @@ function Build-OptimizationPlan {
         })
     }
 
-    # --- E. Protected Invariants & Forbidden Snake-Oil List ---
-    $protected.Add([pscustomobject]@{ Guard = 'Protected Services'; Detail = ($script:ProtectedServices -join ', ') })
-    $protected.Add([pscustomobject]@{ Guard = 'Protected Tasks'; Detail = '\Microsoft\Windows\Defrag\ScheduledDefrag (preserves periodic SSD TRIM), Time Synchronization, MSIAfterburner' })
-    $protected.Add([pscustomobject]@{ Guard = 'Forbidden: bcdedit Timers'; Detail = 'Never sets useplatformclock, disabledynamictick, or tscsyncpolicy (preserves fast invariant TSC).' })
-    $protected.Add([pscustomobject]@{ Guard = 'Forbidden: Pagefile & PrioritySeparation'; Detail = 'Never disables pagefile.sys or alters Win32PrioritySeparation (0x02) / PowerThrottlingOff (EcoQoS).' })
-    $protected.Add([pscustomobject]@{ Guard = 'Forbidden: CPU Mitigations & Radio Consent'; Detail = 'Never weakens Spectre/Meltdown mitigations or denies ConsentStore radios/bluetooth/HID/microphone/sensors.' })
+    # --- E. Protected Invariants & Hard Code-Level Anti-Example Blocks ---
+    $protSvcList = @($script:ProtectedServices)
+    if ($Ctx.BluetoothPresent) { $protSvcList += 'bthserv (BT hardware present)' }
+    $protected.Add([pscustomobject]@{ Guard = 'Protected Services'; Detail = ($protSvcList -join ', ') })
+    $protected.Add([pscustomobject]@{ Guard = 'Protected Tasks'; Detail = '\Microsoft\Windows\Defrag\ScheduledDefrag (preserves periodic SSD TRIM; MaintenanceDisabled=1 blocked), Time Synchronization, MSIAfterburner' })
+    $protected.Add([pscustomobject]@{ Guard = 'Blocked Anti-Example: BYOVD & Binary Corruption'; Detail = 'Blocks VulnerableDriverBlocklistEnable=0, RwDrv.sys / XHCI-IMOD MMIO tools, msisadrv disablement, fsutil 8dot3name strip, and NSudo .exee/.dlll renaming.' })
+    $protected.Add([pscustomobject]@{ Guard = 'Blocked Anti-Example: X3D & Storage Hazards'; Detail = 'Blocks GameBarPresenceWriter ActivationType=0, MaintenanceDisabled=1, CacheIsPowerProtected=1, DisableDynamicPstate=1, and IDLEDISABLE=1.' })
+    $protected.Add([pscustomobject]@{ Guard = 'Blocked Anti-Example: Network Myths'; Detail = 'Blocks disabling RSS, AutoTuningLevel, TCP/UDP Checksum Offload, or ms_pacer; blocks *ReceiveBuffers < 512 and inverted Intel *IdleRestriction=0.' })
+    $protected.Add([pscustomobject]@{ Guard = 'Blocked Anti-Example: Timers & Mitigations'; Detail = 'Never sets bcdedit useplatformclock/disabledynamictick, disables pagefile.sys, alters Win32PrioritySeparation/PowerThrottlingOff, or weakens CPU/HVCI mitigations.' })
 
     return [pscustomobject]@{
         Profile           = $SelectedProfile
+        NicItrMode        = $SelectedNicItrMode
+        DisableUnusedHda  = $OptInDisableGpuHda
+        PreserveWol       = $OptKeepWol
         Context           = $Ctx
         ProposedTweaks    = $proposed
         SkippedItems      = $skipped
         ProtectedGuards   = $protected
         LegacyMsiTargets  = $msiTargets
+        UnusedGpuHda      = $unusedGpuHda
+        NetworkTargets    = $netInfo
+        NonSaverSchemes   = $nonSaverSchemes
         DefenderPaths     = $exclTargets
     }
 }
 
 # ==============================================================================
-# 5. MODE: GENERATE ZERO-REBOOT WORK <-> GAMING MODE SWITCHER
+# 5. MODE: GENERATE ZERO-REBOOT WORK / TRADING <-> GAMING MODE SWITCHER
 # ==============================================================================
 function Write-ModeSwitcherScript {
     param([string]$TargetDirectory, [pscustomobject]$Ctx)
@@ -653,22 +1233,25 @@ function Write-ModeSwitcherScript {
     $switcherSource = @'
 <#
 .SYNOPSIS
-    SiliconForge Zero-Reboot PC Mode Switcher (Work <-> Gaming).
-    Preserves VBS/HVCI (Riot Vanguard safe), Windows Defender RTP, and SSD TRIM.
+    SiliconForge Zero-Reboot PC Mode Switcher (Work / Trading <-> Gaming) v1.0.1.
+    Dynamically discovers Ultimate Performance GUID, preserves VBS/HVCI (Riot Vanguard safe),
+    Windows Defender RTP, IDLEDISABLE=0 PBO boost, and SSD TRIM.
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('Status', 'Work', 'Gaming', 'Toggle')]
+    [ValidateSet('Status', 'Work', 'Trading', 'Gaming', 'Toggle')]
     [string]$Action = 'Status'
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Continue'
 
-$BalancedGuid = '381b4222-f694-41f0-9685-ff5bb260df2e'
-$HighPerfGuid = '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c'
-$UltimateGuid = 'e9a42b02-d5df-448d-aa00-03f14749eb61'
-$BestPerfOv   = 'ded574b5-45a0-4f42-8737-46345c09c238'
+$BalancedGuid     = '381b4222-f694-41f0-9685-ff5bb260df2e'
+$HighPerfGuid     = '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c'
+$UltimateSeedGuid = 'e9a42b02-d5df-448d-aa00-03f14749eb61'
+$BestPerfOv       = 'ded574b5-45a0-4f42-8737-46345c09c238'
+$SubProcessor     = '54533251-82be-4824-96c1-47b60b740d00'
+$GuidIdleDisable  = '5d76a2ca-e8c0-402f-a133-2158492d58ad'
 
 function Test-IsAdmin {
     $id = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -676,16 +1259,46 @@ function Test-IsAdmin {
     return $pr.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
+function Resolve-UltimateOrHighSchemeGuid {
+    param([switch]$CreateIfMissing)
+    $lines = @(& powercfg.exe /list 2>$null)
+    foreach ($ln in $lines) {
+        if ($ln -match '([0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12})\s*\(([^)]+)\)') {
+            $g = $Matches[1].ToLowerInvariant()
+            $n = $Matches[2].Trim()
+            if ($g -eq $UltimateSeedGuid -or $n -match '(?i)Ultimate\s*Performance|\u041C\u0430\u043A\u0441\u0438\u043C.*\u043F\u0440\u043E\u0438\u0437\u0432\u043E\u0434') {
+                return $g
+            }
+        }
+    }
+    if ($CreateIfMissing) {
+        $dupOut = (& powercfg.exe -duplicatescheme $UltimateSeedGuid 2>$null) -join ' '
+        if ($dupOut -match '([0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12})') {
+            $newGuid = $Matches[1].ToLowerInvariant()
+            & powercfg.exe /setacvalueindex $newGuid $SubProcessor $GuidIdleDisable 0 2>$null | Out-Null
+            return $newGuid
+        }
+    }
+    return $HighPerfGuid
+}
+
 function Get-ModeStatus {
     $vmmem  = @(Get-Process -Name 'vmmem*' -ErrorAction SilentlyContinue)
     $wslSvc = Get-Service -Name 'WslService' -ErrorAction SilentlyContinue
     $pwr    = (& powercfg.exe /getactivescheme 2>$null) -join ' '
-    $mode   = if ($vmmem.Count -gt 0 -or ($pwr -notmatch $BalancedGuid)) { 'Work' } else { 'Gaming' }
+    $mode   = if ($vmmem.Count -gt 0) {
+        'Work'
+    } elseif ($pwr -notmatch $BalancedGuid) {
+        'Trading'
+    } else {
+        'Gaming'
+    }
     return [pscustomobject]@{
-        InferredMode = $mode
-        VmmemRunning = ($vmmem.Count -gt 0)
-        WslService   = if ($wslSvc) { "$($wslSvc.Status) ($($wslSvc.StartType))" } else { 'NotInstalled' }
-        PowerScheme  = $pwr.Trim()
+        InferredMode         = $mode
+        VmmemRunning         = ($vmmem.Count -gt 0)
+        WslService           = if ($wslSvc) { "$($wslSvc.Status) ($($wslSvc.StartType))" } else { 'NotInstalled' }
+        PowerScheme          = $pwr.Trim()
+        DiscoveredUltScheme  = (Resolve-UltimateOrHighSchemeGuid)
     }
 }
 
@@ -701,13 +1314,13 @@ if (-not (Test-IsAdmin)) {
 }
 
 $target = if ($Action -eq 'Toggle') {
-    if ($cur.InferredMode -eq 'Work') { 'Gaming' } else { 'Work' }
+    if ($cur.InferredMode -in @('Work', 'Trading')) { 'Gaming' } else { 'Work' }
 } else {
     $Action
 }
 
 if ($target -eq 'Work') {
-    Write-Host '[SiliconForge] Entering WORK Mode (Unparked Compute + WSL2 Ready)...' -ForegroundColor Cyan
+    Write-Host '[SiliconForge] Entering WORK Mode (Unparked Compute + WSL2 Ready + IDLEDISABLE=0)...' -ForegroundColor Cyan
     foreach ($svcName in @('vmcompute', 'WslService')) {
         $s = Get-Service -Name $svcName -ErrorAction SilentlyContinue
         if ($s) {
@@ -715,9 +1328,14 @@ if ($target -eq 'Work') {
             if ($s.Status -ne 'Running') { Start-Service -Name $svcName -ErrorAction SilentlyContinue }
         }
     }
-    $schemes = (& powercfg.exe /list 2>$null) -join "`n"
-    $workGuid = if ($schemes -match $UltimateGuid) { $UltimateGuid } else { $HighPerfGuid }
+    $workGuid = Resolve-UltimateOrHighSchemeGuid -CreateIfMissing
+    & powercfg.exe /setacvalueindex $workGuid $SubProcessor $GuidIdleDisable 0 2>$null | Out-Null
     & powercfg.exe /setactive $workGuid | Out-Null
+} elseif ($target -eq 'Trading') {
+    Write-Host '[SiliconForge] Entering TRADING Mode (Unparked Low-Latency Desktop + IDLEDISABLE=0 PBO Intact)...' -ForegroundColor Cyan
+    $tradeGuid = Resolve-UltimateOrHighSchemeGuid -CreateIfMissing
+    & powercfg.exe /setacvalueindex $tradeGuid $SubProcessor $GuidIdleDisable 0 2>$null | Out-Null
+    & powercfg.exe /setactive $tradeGuid | Out-Null
 } else {
     Write-Host '[SiliconForge] Entering GAMING Mode (WSL2 Reclaimed + Balanced Core Parking + HVCI Intact)...' -ForegroundColor Green
     if (Get-Command wsl.exe -ErrorAction SilentlyContinue) {
@@ -761,7 +1379,7 @@ Get-ModeStatus | Format-List
 }
 
 # ==============================================================================
-# 6. MODE: APPLY (SYSTEM RESTORE POINT + JSON BACKUP + ROLLBACK SCRIPT)
+# 6. MODE: APPLY (TRANSACTIONAL MANIFEST + POST-MUTATION ROLLBACK RECORDING)
 # ==============================================================================
 function Invoke-ApplyOptimization {
     param([pscustomobject]$Plan, [string]$TargetDir)
@@ -779,10 +1397,9 @@ function Invoke-ApplyOptimization {
     $manifestFile = Join-Path $TargetDir "state_backup_$ts.json"
     $rollbackFile = Join-Path $TargetDir 'Rollback-SiliconForge.ps1'
 
-    Write-Host "=== SiliconForge Apply Mode ($($Plan.Profile)) ===" -ForegroundColor Cyan
+    Write-Host "=== SiliconForge Apply Mode v1.0.1 ($($Plan.Profile)) ===" -ForegroundColor Cyan
     Write-Host "  Backup Manifest : $manifestFile"
 
-    # 1. Create Windows System Restore Point
     $restorePointCreated = $false
     try {
         Checkpoint-Computer -Description "SiliconForge Pre-Apply ($($Plan.Profile) $ts)" -RestorePointType 'MODIFY_SETTINGS' -ErrorAction Stop | Out-Null
@@ -794,7 +1411,7 @@ function Invoke-ApplyOptimization {
 
     $ctx = $Plan.Context
     $manifest = [ordered]@{
-        SchemaVersion        = '1.0.0'
+        SchemaVersion        = '1.0.1'
         Timestamp            = $ts
         Profile              = $Plan.Profile
         CpuClass             = $ctx.CpuClass
@@ -805,272 +1422,598 @@ function Invoke-ApplyOptimization {
         Services             = @()
         MmAgent              = $null
         NtfsLastAccessRaw    = $null
+        Ntfs8dot3Prior       = $null
         NetshDynamicPorts    = @()
+        TcpNdisPrior         = $null
+        NicBindings          = @()
+        NicPowerMgmt         = @()
+        NetbiosInterfaces    = @()
+        DisabledPnpDevices   = @()
         DefenderScanCpu      = $null
         AddedDefenderPaths   = @()
         WmiPowerEnabled      = @()
+        SkippedOrProtected   = @()
     }
 
-    $backedUpRegs = @{}
+    $backedUpRegs    = @{}
+    $backedUpSvcs    = @{}
+    $backedUpPower   = @{}
+    $nicsToRestart   = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+
     $SaveManifest = {
         $utf8 = New-Object System.Text.UTF8Encoding($false)
         $jsonText = $manifest | ConvertTo-Json -Depth 10
         [System.IO.File]::WriteAllText($manifestFile, $jsonText, $utf8)
     }
 
+    $RecordSkippedOrProtected = {
+        param([string]$Target, [string]$Reason)
+        $manifest.SkippedOrProtected += [ordered]@{
+            Target = $Target
+            Reason = $Reason
+        }
+    }
+
+    # Transactional Registry Setter: records prior value ONLY AFTER mutation succeeds!
     $SetRegTracked = {
         param([string]$Path, [string]$Name, $Value, [string]$Type)
         if (Test-ForbiddenRegistryTarget -Path $Path -Name $Name -ProposedValue $Value -CpuClass $ctx.CpuClass) {
-            Write-Host "  [GUARD BLOCKED] Refusing forbidden registry write: $Path\$Name" -ForegroundColor Red
-            return
+            Write-Host "  [GUARD BLOCKED] Refusing forbidden registry write: $Path\$Name = $Value" -ForegroundColor Red
+            & $RecordSkippedOrProtected "$Path\$Name" "Blocked by hard anti-example guard (value=$Value)"
+            return $false
         }
-        $dk = "$($Path.ToLowerInvariant())|$($Name.ToLowerInvariant())"
-        if (-not $backedUpRegs.ContainsKey($dk)) {
-            $backedUpRegs[$dk] = $true
-            $cur = Get-RegValueSafe -Path $Path -Name $Name
-            $b64 = if ($cur.Exists -and $cur.Kind -eq 'Binary') { [Convert]::ToBase64String([byte[]]$cur.Value) } else { $null }
-            $valStore = if ($cur.Exists -and $cur.Kind -eq 'Binary') { $null } else { $cur.Value }
-            $manifest.RegistryValues += [ordered]@{
-                Path        = $Path
-                Name        = $Name
-                HadValue    = $cur.Exists
-                Kind        = $cur.Kind
-                Value       = $valStore
-                ValueBase64 = $b64
+        $cur = Get-RegValueSafe -Path $Path -Name $Name
+        if ($cur.Exists -and "$($cur.Kind)" -eq $Type) {
+            if ($Type -eq 'DWord') {
+                $curU = ([int64]$cur.Value) -band 0xFFFFFFFFL
+                $valU = ([int64]$Value) -band 0xFFFFFFFFL
+                if ($curU -eq $valU) { return $true }
+            } elseif ("$($cur.Value)" -eq "$Value") {
+                return $true
             }
         }
-        if (-not (Test-Path -LiteralPath $Path)) {
-            New-Item -Path $Path -Force -ErrorAction SilentlyContinue | Out-Null
+        try {
+            if (-not (Test-Path -LiteralPath $Path)) {
+                New-Item -Path $Path -Force -ErrorAction Stop | Out-Null
+            }
+            New-ItemProperty -LiteralPath $Path -Name $Name -Value $Value -PropertyType $Type -Force -ErrorAction Stop | Out-Null
+            $dk = "$($Path.ToLowerInvariant())|$($Name.ToLowerInvariant())"
+            if (-not $backedUpRegs.ContainsKey($dk)) {
+                $backedUpRegs[$dk] = $true
+                $b64 = if ($cur.Exists -and $cur.Kind -eq 'Binary') { [Convert]::ToBase64String([byte[]]$cur.Value) } else { $null }
+                $valStore = if ($cur.Exists -and $cur.Kind -eq 'Binary') { $null } else { $cur.Value }
+                $manifest.RegistryValues += [ordered]@{
+                    Path        = $Path
+                    Name        = $Name
+                    HadValue    = $cur.Exists
+                    Kind        = $cur.Kind
+                    Value       = $valStore
+                    ValueBase64 = $b64
+                }
+            }
+            return $true
+        } catch {
+            Write-Host "  [SKIPPED/PROTECTED] Registry write refused ($Path\$Name): $($_.Exception.Message)" -ForegroundColor Yellow
+            & $RecordSkippedOrProtected "$Path\$Name" "Kernel/ACL protected or failed: $($_.Exception.Message)"
+            return $false
         }
-        New-ItemProperty -LiteralPath $Path -Name $Name -Value $Value -PropertyType $Type -Force -ErrorAction SilentlyContinue | Out-Null
     }
 
     $RemoveRegTracked = {
         param([string]$Path, [string]$Name)
         if (Test-ForbiddenRegistryTarget -Path $Path -Name $Name -ProposedValue $null -CpuClass $ctx.CpuClass) {
-            return
+            & $RecordSkippedOrProtected "$Path\$Name" 'Blocked by hard anti-example guard (remove)'
+            return $false
         }
         $cur = Get-RegValueSafe -Path $Path -Name $Name
-        if (-not $cur.Exists) { return }
-        $dk = "$($Path.ToLowerInvariant())|$($Name.ToLowerInvariant())"
-        if (-not $backedUpRegs.ContainsKey($dk)) {
-            $backedUpRegs[$dk] = $true
-            $manifest.RegistryValues += [ordered]@{
-                Path        = $Path
-                Name        = $Name
-                HadValue    = $true
-                Kind        = $cur.Kind
-                Value       = $cur.Value
-                ValueBase64 = $null
+        if (-not $cur.Exists) { return $true }
+        try {
+            Remove-ItemProperty -LiteralPath $Path -Name $Name -ErrorAction Stop
+            $dk = "$($Path.ToLowerInvariant())|$($Name.ToLowerInvariant())"
+            if (-not $backedUpRegs.ContainsKey($dk)) {
+                $backedUpRegs[$dk] = $true
+                $manifest.RegistryValues += [ordered]@{
+                    Path        = $Path
+                    Name        = $Name
+                    HadValue    = $true
+                    Kind        = $cur.Kind
+                    Value       = $cur.Value
+                    ValueBase64 = $null
+                }
+            }
+            return $true
+        } catch {
+            Write-Host "  [SKIPPED/PROTECTED] Registry remove refused ($Path\$Name): $($_.Exception.Message)" -ForegroundColor Yellow
+            & $RecordSkippedOrProtected "$Path\$Name" "Remove failed: $($_.Exception.Message)"
+            return $false
+        }
+    }
+
+    $SetServiceTracked = {
+        param([string]$SvcName, [string]$TargetStartType, [string]$TargetState)
+        if (Test-ProtectedService -ServiceName $SvcName -CpuClass $ctx.CpuClass -RapidActive $ctx.SamsungRapid -BluetoothPresent $ctx.BluetoothPresent) {
+            if ($TargetStartType -eq 'Disabled' -or $TargetState -eq 'Stopped') {
+                Write-Host "  [GUARD BLOCKED] Refusing to stop/disable protected service: $SvcName" -ForegroundColor Red
+                & $RecordSkippedOrProtected "Service:$SvcName" 'Protected system/anti-cheat/Bluetooth/X3D service'
+                return $false
             }
         }
-        Remove-ItemProperty -LiteralPath $Path -Name $Name -ErrorAction SilentlyContinue
-    }
-
-    $SetPowerTracked = {
-        param([string]$SubGroup, [string]$Setting, [int]$AcVal, [object]$DcVal)
-        $cur = Get-PowerSettingIndices -SubGroupGuid $SubGroup -SettingGuid $Setting
-        $manifest.PowerSettings += [ordered]@{
-            SchemeGuid   = 'SCHEME_CURRENT'
-            SubGroupGuid = $SubGroup
-            SettingGuid  = $Setting
-            PriorAC      = $cur.AC
-            PriorDC      = $cur.DC
-        }
-        & powercfg.exe /setacvalueindex SCHEME_CURRENT $SubGroup $Setting $AcVal 2>$null | Out-Null
-        if ($null -ne $DcVal) {
-            & powercfg.exe /setdcvalueindex SCHEME_CURRENT $SubGroup $Setting ([int]$DcVal) 2>$null | Out-Null
-        }
-    }
-
-    & $SaveManifest
-
-    # A. Power Scheme, Overlay, Processor Hetero / Core Parking
-    $targetScheme = if ($Plan.Profile -eq 'ContentAI' -and $ctx.CpuClass -in @('symmetric_ryzen', 'intel_monolithic')) {
-        $script:HighPerfGuid
-    } else {
-        $script:BalancedGuid
-    }
-    if ($ctx.ActiveSchemeGuid -and $ctx.ActiveSchemeGuid -ne $targetScheme) {
-        & powercfg.exe /setactive $targetScheme 2>$null | Out-Null
-    }
-
-    if ($ctx.CpuClass -in @('dual_ccd_x3d', 'intel_hybrid')) {
-        if ($ctx.ActiveOverlayGuid -eq $script:BestPerfOverlay) {
-            & $RemoveRegTracked 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes' 'ActiveOverlayAcPowerScheme'
-        }
-        $targetCp0 = if ($Plan.Profile -eq 'QuietWorkstation') { 5 } else { 100 }
-        & $SetPowerTracked $script:SubProcessor $script:GuidCpMinCores0 $targetCp0 $null
-        if ($ctx.CpuClass -eq 'dual_ccd_x3d') {
-            & $SetPowerTracked $script:SubProcessor $script:GuidCpMinCores1 0 0
-        }
-        & $SetPowerTracked $script:SubProcessor $script:GuidShortSched 2 $null
-        & $SetPowerTracked $script:SubProcessor $script:GuidIdleDisable 0 0
-    }
-
-    # Game Bar KGL decoupling
-    if ($ctx.CpuClass -eq 'dual_ccd_x3d' -or $Plan.Profile -in @('CompetitiveGaming', 'HybridDevGaming')) {
-        & $SetRegTracked 'HKCU:\Software\Microsoft\GameBar' 'AutoGameModeEnabled' 1 'DWord'
-        & $SetRegTracked 'HKCU:\Software\Microsoft\GameBar' 'AllowAutoGameMode' 1 'DWord'
-        & $SetRegTracked 'HKCU:\System\GameConfigStore' 'GameDVR_Enabled' 1 'DWord'
-        $pol = Get-RegValueSafe -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\GameDVR' -Name 'AllowGameDVR'
-        if ($pol.Exists -and [int]$pol.Value -eq 0) {
-            & $RemoveRegTracked 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\GameDVR' 'AllowGameDVR'
-        }
-        & $SetRegTracked 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR' 'AppCaptureEnabled' 0 'DWord'
-        & $SetRegTracked 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR' 'HistoricalCaptureEnabled' 0 'DWord'
-    }
-
-    # Stale amd3dvcache cleanup ONLY on migrated Single-CCD / Symmetric Ryzen
-    $vcSvc = Get-Service -Name 'amd3dvcacheSvc' -ErrorAction SilentlyContinue
-    if ($ctx.CpuClass -in @('single_ccd_x3d', 'symmetric_ryzen') -and $vcSvc -and -not (Test-ProtectedService -ServiceName 'amd3dvcacheSvc' -CpuClass $ctx.CpuClass -RapidActive $ctx.SamsungRapid)) {
-        if ($vcSvc.Status -eq 'Running' -or "$($vcSvc.StartType)" -eq 'Automatic') {
-            $manifest.Services += [ordered]@{
-                Name       = 'amd3dvcacheSvc'
-                StartType  = "$($vcSvc.StartType)"
-                WasRunning = ($vcSvc.Status -eq 'Running')
-            }
-            Stop-Service -Name 'amd3dvcacheSvc' -Force -ErrorAction SilentlyContinue
-            Set-Service -Name 'amd3dvcacheSvc' -StartupType Manual -ErrorAction SilentlyContinue
-        }
-    }
-
-    # B. SysMain + MMAgent Decoupling, NTFS LastAccess, Search WebView2, Defender
-    if (-not $ctx.BootIsHdd) {
-        $sm = Get-Service -Name 'SysMain' -ErrorAction SilentlyContinue
-        if ($sm) {
-            $manifest.Services += [ordered]@{
-                Name       = 'SysMain'
-                StartType  = "$($sm.StartType)"
-                WasRunning = ($sm.Status -eq 'Running')
-            }
-            Set-Service -Name 'SysMain' -StartupType Automatic -ErrorAction SilentlyContinue
-            if ($sm.Status -ne 'Running') { Start-Service -Name 'SysMain' -ErrorAction SilentlyContinue }
+        $svc = Get-Service -Name $SvcName -ErrorAction SilentlyContinue
+        if (-not $svc) { return $false }
+        $priorStart = "$($svc.StartType)"
+        $wasRun     = ($svc.Status -eq 'Running')
+        if ($priorStart -eq $TargetStartType -and (($TargetState -eq 'Running' -and $wasRun) -or ($TargetState -eq 'Stopped' -and -not $wasRun))) {
+            return $true
         }
         try {
-            $mmPrior = Get-MMAgent -ErrorAction Stop
-            $manifest.MmAgent = [ordered]@{
-                MemoryCompression            = [bool]$mmPrior.MemoryCompression
-                ApplicationLaunchPrefetching = [bool]$mmPrior.ApplicationLaunchPrefetching
-                ApplicationPreLaunch         = [bool]$mmPrior.ApplicationPreLaunch
+            if ($TargetState -eq 'Stopped' -and $wasRun) {
+                Stop-Service -Name $SvcName -Force -ErrorAction Stop
             }
-            Enable-MMAgent -MemoryCompression -ErrorAction SilentlyContinue | Out-Null
-            Disable-MMAgent -ApplicationLaunchPrefetching -ApplicationPreLaunch -ErrorAction SilentlyContinue | Out-Null
-        } catch {}
+            if ($priorStart -ne $TargetStartType) {
+                Set-Service -Name $SvcName -StartupType $TargetStartType -ErrorAction Stop
+            }
+            if ($TargetState -eq 'Running' -and -not $wasRun) {
+                Start-Service -Name $SvcName -ErrorAction Stop
+            }
+            $sk = $SvcName.ToLowerInvariant()
+            if (-not $backedUpSvcs.ContainsKey($sk)) {
+                $backedUpSvcs[$sk] = $true
+                $manifest.Services += [ordered]@{
+                    Name       = $SvcName
+                    StartType  = $priorStart
+                    WasRunning = $wasRun
+                }
+            }
+            return $true
+        } catch {
+            Write-Host "  [SKIPPED/PROTECTED] Service mutation failed ($SvcName): $($_.Exception.Message)" -ForegroundColor Yellow
+            & $RecordSkippedOrProtected "Service:$SvcName" "Service mutation failed: $($_.Exception.Message)"
+            return $false
+        }
     }
 
-    $laPrior = Get-RegValueSafe -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name 'NtfsDisableLastAccessUpdate'
-    if ($laPrior.Exists) { $manifest.NtfsLastAccessRaw = [int64]$laPrior.Value }
-    & fsutil.exe behavior set DisableLastAccess 1 2>$null | Out-Null
+    $SetPowerTrackedScheme = {
+        param([string]$SchemeGuid, [string]$SubGroup, [string]$Setting, [int]$AcVal, [object]$DcVal)
+        if ($Setting -eq $script:GuidIdleDisable -and ($AcVal -eq 1 -or ($null -ne $DcVal -and [int]$DcVal -eq 1))) {
+            Write-Host '  [GUARD BLOCKED] Refusing IDLEDISABLE=1 (cripples Zen 4/5 PBO & Intel Turbo single-core boost).' -ForegroundColor Red
+            & $RecordSkippedOrProtected "Power:$SchemeGuid\$Setting" 'Blocked IDLEDISABLE=1 anti-example'
+            return $false
+        }
+        $cur = Get-PowerSettingIndices -SubGroupGuid $SubGroup -SettingGuid $Setting -SchemeGuid $SchemeGuid
+        $needsAc = ($null -ne $cur.AC -and $cur.AC -ne $AcVal)
+        $needsDc = ($null -ne $DcVal -and $null -ne $cur.DC -and $cur.DC -ne [int]$DcVal)
+        if (-not $needsAc -and -not $needsDc) { return $true }
 
-    & $SetRegTracked 'HKCU:\Software\Policies\Microsoft\Windows\Explorer' 'DisableSearchBoxSuggestions' 1 'DWord'
+        try {
+            & powercfg.exe /setacvalueindex $SchemeGuid $SubGroup $Setting $AcVal 2>$null | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "powercfg /setacvalueindex exited with $LASTEXITCODE" }
+            if ($null -ne $DcVal) {
+                & powercfg.exe /setdcvalueindex $SchemeGuid $SubGroup $Setting ([int]$DcVal) 2>$null | Out-Null
+            }
+            $pk = "$($SchemeGuid.ToLowerInvariant())|$($SubGroup.ToLowerInvariant())|$($Setting.ToLowerInvariant())"
+            if (-not $backedUpPower.ContainsKey($pk)) {
+                $backedUpPower[$pk] = $true
+                $manifest.PowerSettings += [ordered]@{
+                    SchemeGuid   = $SchemeGuid
+                    SubGroupGuid = $SubGroup
+                    SettingGuid  = $Setting
+                    PriorAC      = $cur.AC
+                    PriorDC      = $cur.DC
+                }
+            }
+            return $true
+        } catch {
+            & $RecordSkippedOrProtected "Power:$SchemeGuid\$Setting" "Power setting failed: $($_.Exception.Message)"
+            return $false
+        }
+    }
 
     try {
-        $mp = Get-MpPreference -ErrorAction Stop
-        $manifest.DefenderScanCpu = [int]$mp.ScanAvgCPULoadFactor
-        Set-MpPreference -ScanAvgCPULoadFactor 25 -ErrorAction SilentlyContinue
-        $curExcl = if ($mp.ExclusionPath) { @($mp.ExclusionPath) } else { @() }
-        foreach ($ep in $Plan.DefenderPaths) {
-            if ($curExcl -notcontains $ep) {
-                Add-MpPreference -ExclusionPath $ep -ErrorAction SilentlyContinue
-                $manifest.AddedDefenderPaths += $ep
+        # --- A. Power Scheme, Overlay, Processor Hetero / Core Parking & Game Bar KGL ---
+        $targetScheme = $script:BalancedGuid
+        if ($Plan.Profile -in @('ContentAI', 'LowLatencyTrading') -and $ctx.CpuClass -in @('symmetric_ryzen', 'intel_monolithic')) {
+            if ($Plan.Profile -eq 'LowLatencyTrading') {
+                $instSchemes = @(Get-InstalledPowerSchemes)
+                $ultObj = $instSchemes | Where-Object { $_.IsUltimate } | Select-Object -First 1
+                if ($ultObj) {
+                    $targetScheme = $ultObj.Guid
+                } else {
+                    $dupOut = (& powercfg.exe -duplicatescheme $script:UltimatePerfGuid 2>$null) -join ' '
+                    if ($dupOut -match '([0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12})') {
+                        $targetScheme = $Matches[1].ToLowerInvariant()
+                    } else {
+                        $targetScheme = $script:HighPerfGuid
+                    }
+                }
+            } else {
+                $targetScheme = $script:HighPerfGuid
             }
         }
-    } catch {}
-
-    # C. PCI MSI (GPU/HDA only, zero affinity pinning), Dynamic Ports, MMCSS, ASPM & 4-Layer USB
-    foreach ($t in $Plan.LegacyMsiTargets) {
-        & $SetRegTracked $t.MsiRegPath 'MSISupported' 1 'DWord'
-    }
-
-    foreach ($fam in @('ipv4', 'ipv6')) {
-        foreach ($tr in @('tcp', 'udp')) {
-            $pr = Get-NetshDynamicPortRange -ProtoFamily $fam -Transport $tr
-            if ($null -ne $pr.Start -and $null -ne $pr.Num) {
-                $manifest.NetshDynamicPorts += [ordered]@{ Family = $fam; Transport = $tr; Start = $pr.Start; Num = $pr.Num }
-            }
-            & netsh.exe int $fam set dynamicport $tr start=32768 num=32768 2>$null | Out-Null
+        if ($ctx.ActiveSchemeGuid -and $ctx.ActiveSchemeGuid -ne $targetScheme) {
+            & powercfg.exe /setactive $targetScheme 2>$null | Out-Null
         }
-    }
-    $mup = Get-RegValueSafe -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters' -Name 'MaxUserPort'
-    if ($mup.Exists -and [int]$mup.Value -lt 32768) {
-        & $RemoveRegTracked 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters' 'MaxUserPort'
-    }
 
-    $targetResp = if ($Plan.Profile -eq 'QuietWorkstation') { 20 } else { 10 }
-    # -1 writes 0xFFFFFFFF in 32-bit REG_DWORD cleanly across PowerShell 5.1 and 7
-    & $SetRegTracked 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile' 'NetworkThrottlingIndex' (-1) 'DWord'
-    & $SetRegTracked 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile' 'SystemResponsiveness' $targetResp 'DWord'
-    & $SetRegTracked 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games' 'GPU Priority' 8 'DWord'
-    & $SetRegTracked 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games' 'Priority' 6 'DWord'
-    & $SetRegTracked 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games' 'Scheduling Category' 'High' 'String'
-    & $SetRegTracked 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games' 'SFIO Priority' 'High' 'String'
+        if ($ctx.CpuClass -in @('dual_ccd_x3d', 'intel_hybrid')) {
+            if ($ctx.ActiveOverlayGuid -eq $script:BestPerfOverlay) {
+                [void](& $RemoveRegTracked 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes' 'ActiveOverlayAcPowerScheme')
+            }
+            $targetCp0 = if ($Plan.Profile -eq 'QuietWorkstation') { 5 } else { 100 }
+            [void](& $SetPowerTrackedScheme $targetScheme $script:SubProcessor $script:GuidCpMinCores0 $targetCp0 $null)
+            if ($ctx.CpuClass -eq 'dual_ccd_x3d') {
+                [void](& $SetPowerTrackedScheme $targetScheme $script:SubProcessor $script:GuidCpMinCores1 0 0)
+            }
+            [void](& $SetPowerTrackedScheme $targetScheme $script:SubProcessor $script:GuidShortSched 2 $null)
+            [void](& $SetPowerTrackedScheme $targetScheme $script:SubProcessor $script:GuidIdleDisable 0 0)
+        }
 
-    if ($ctx.IsDesktop -and $Plan.Profile -ne 'QuietWorkstation') {
-        & $SetPowerTracked $script:SubPciExpress $script:GuidAspm 0 $null
-        & $SetPowerTracked $script:SubUsb $script:GuidUsbSuspend 0 0
-        & $SetPowerTracked $script:SubUsb $script:GuidUsb3Lpm 0 0
-        & $SetPowerTracked $script:SubUsb $script:GuidHubTimeout 0 0
+        if ($ctx.CpuClass -eq 'dual_ccd_x3d' -or $Plan.Profile -in @('CompetitiveGaming', 'HybridDevGaming', 'LowLatencyTrading')) {
+            [void](& $SetRegTracked 'HKCU:\Software\Microsoft\GameBar' 'AutoGameModeEnabled' 1 'DWord')
+            [void](& $SetRegTracked 'HKCU:\Software\Microsoft\GameBar' 'AllowAutoGameMode' 1 'DWord')
+            [void](& $SetRegTracked 'HKCU:\System\GameConfigStore' 'GameDVR_Enabled' 1 'DWord')
+            $pol = Get-RegValueSafe -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\GameDVR' -Name 'AllowGameDVR'
+            if ($pol.Exists -and [int]$pol.Value -eq 0) {
+                [void](& $RemoveRegTracked 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\GameDVR' 'AllowGameDVR')
+            }
+            [void](& $SetRegTracked 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR' 'AppCaptureEnabled' 0 'DWord')
+            [void](& $SetRegTracked 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR' 'HistoricalCaptureEnabled' 0 'DWord')
+        }
 
-        & $SetRegTracked 'HKLM:\SYSTEM\CurrentControlSet\Services\USB' 'DisableSelectiveSuspend' 1 'DWord'
-        & $SetRegTracked 'HKLM:\SYSTEM\CurrentControlSet\Services\USBHUB3\Parameters' 'DisableSelectiveSuspend' 1 'DWord'
+        if ($ctx.CpuClass -in @('single_ccd_x3d', 'symmetric_ryzen')) {
+            $vcSvc = Get-Service -Name 'amd3dvcacheSvc' -ErrorAction SilentlyContinue
+            if ($vcSvc -and ($vcSvc.Status -eq 'Running' -or "$($vcSvc.StartType)" -eq 'Automatic')) {
+                [void](& $SetServiceTracked 'amd3dvcacheSvc' 'Manual' 'Stopped')
+            }
+        }
 
-        foreach ($root in @('HKLM:\SYSTEM\CurrentControlSet\Enum\USB', 'HKLM:\SYSTEM\CurrentControlSet\Enum\HID', 'HKLM:\SYSTEM\CurrentControlSet\Enum\USBSTOR')) {
-            if (-not (Test-Path -LiteralPath $root)) { continue }
-            $always = ($root -match '\\USB$|\\USBSTOR$')
-            foreach ($dev in @(Get-ChildItem -LiteralPath $root -ErrorAction SilentlyContinue)) {
-                foreach ($inst in @(Get-ChildItem -LiteralPath $dev.PSPath -ErrorAction SilentlyContinue)) {
-                    $dpRaw = Join-Path $inst.PSPath 'Device Parameters'
-                    if (-not (Test-Path -LiteralPath $dpRaw)) { continue }
-                    $dp = $dpRaw -replace '^Microsoft\.PowerShell\.Core\\Registry::HKEY_LOCAL_MACHINE\\', 'HKLM:\'
-                    $it = Get-Item -LiteralPath $dp -ErrorAction SilentlyContinue
-                    if (-not $it) { continue }
-                    $vNames = @($it.GetValueNames())
-                    foreach ($vn in @('EnhancedPowerManagementEnabled', 'AllowIdleIrpInD3', 'DeviceSelectiveSuspended', 'SelectiveSuspendOn')) {
-                        $ex = ($vNames -contains $vn)
-                        if ($always -or $ex) {
-                            $cv = if ($ex) { $it.GetValue($vn) } else { $null }
-                            if ($cv -ne 0) {
-                                & $SetRegTracked $dp $vn 0 'DWord'
+        # --- B. SysMain + MMAgent, NTFS LastAccess & 8dot3, FTH, Hiberboot, WU Driver Lock & Hygiene ---
+        if (-not $ctx.BootIsHdd) {
+            [void](& $SetServiceTracked 'SysMain' 'Automatic' 'Running')
+            try {
+                $mmPrior = Get-MMAgent -ErrorAction Stop
+                $priorSnap = [ordered]@{
+                    MemoryCompression            = [bool]$mmPrior.MemoryCompression
+                    ApplicationLaunchPrefetching = [bool]$mmPrior.ApplicationLaunchPrefetching
+                    ApplicationPreLaunch         = [bool]$mmPrior.ApplicationPreLaunch
+                }
+                Enable-MMAgent -MemoryCompression -ErrorAction Stop | Out-Null
+                Disable-MMAgent -ApplicationLaunchPrefetching -ApplicationPreLaunch -ErrorAction Stop | Out-Null
+                $manifest.MmAgent = $priorSnap
+            } catch {
+                & $RecordSkippedOrProtected 'MMAgent' "MMAgent update failed: $($_.Exception.Message)"
+            }
+        }
+
+        $laPrior = Get-RegValueSafe -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name 'NtfsDisableLastAccessUpdate'
+        & fsutil.exe behavior set DisableLastAccess 1 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0 -and $laPrior.Exists) {
+            $manifest.NtfsLastAccessRaw = [int64]$laPrior.Value
+        }
+
+        if ($Plan.Profile -ne 'QuietWorkstation') {
+            $fs83Args = @('8dot3name', 'set', '1')
+            if (Test-ForbiddenFsutilCommand -Arguments $fs83Args) {
+                & $RecordSkippedOrProtected 'fsutil 8dot3name' 'Blocked forbidden 8dot3name strip command'
+            } else {
+                $prior83 = Get-RegValueSafe -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name 'NtfsDisable8dot3NameCreation'
+                $prior83Int = if ($prior83.Exists -and $null -ne $prior83.Value) { [int]$prior83.Value } else { 2 }
+                if ($prior83Int -ne 1) {
+                    & fsutil.exe @fs83Args 2>$null | Out-Null
+                    if ($LASTEXITCODE -eq 0) {
+                        $manifest.Ntfs8dot3Prior = $prior83Int
+                    }
+                }
+            }
+
+            [void](& $SetRegTracked 'HKLM:\SOFTWARE\Microsoft\FTH' 'Enabled' 0 'DWord')
+            if ($ctx.IsDesktop) {
+                [void](& $SetRegTracked 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power' 'HiberbootEnabled' 0 'DWord')
+            }
+
+            # 6-key Block Silent Windows Update Driver Overwrites pack
+            [void](& $SetRegTracked 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate' 'ExcludeWUDriversInQualityUpdate' 1 'DWord')
+            [void](& $SetRegTracked 'HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings' 'ExcludeWUDriversInQualityUpdate' 1 'DWord')
+            [void](& $SetRegTracked 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\DriverSearching' 'SearchOrderConfig' 0 'DWord')
+            [void](& $SetRegTracked 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Device Metadata' 'PreventDeviceMetadataFromNetwork' 1 'DWord')
+            [void](& $SetRegTracked 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DriverSearching' 'SearchOrderConfig' 0 'DWord')
+            [void](& $SetRegTracked 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DriverSearching' 'DontSearchWindowsUpdate' 1 'DWord')
+        }
+
+        [void](& $SetRegTracked 'HKCU:\Software\Policies\Microsoft\Windows\Explorer' 'DisableSearchBoxSuggestions' 1 'DWord')
+
+        if ($Plan.Profile -in @('CompetitiveGaming', 'LowLatencyTrading', 'HybridDevGaming')) {
+            [void](& $SetRegTracked 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\PushNotifications' 'NoCloudApplicationNotification' 1 'DWord')
+            [void](& $SetRegTracked 'HKCU:\SOFTWARE\Microsoft\Input\Settings' 'InsightsEnabled' 0 'DWord')
+            [void](& $SetRegTracked 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer' 'AllowOnlineTips' 0 'DWord')
+            [void](& $SetRegTracked 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' 'DisableAutomaticRestartSignOn' 1 'DWord')
+            [void](& $SetRegTracked 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer' 'NoDriveTypeAutoRun' 255 'DWord')
+            [void](& $SetRegTracked 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer' 'NoAutorun' 1 'DWord')
+            [void](& $SetRegTracked 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Explorer' 'NoAutoplayfornonVolume' 1 'DWord')
+            [void](& $SetRegTracked 'HKLM:\SOFTWARE\Policies\Microsoft\WindowsStore' 'AutoDownload' 2 'DWord')
+            [void](& $SetRegTracked 'HKLM:\SOFTWARE\Policies\Microsoft\MRT' 'DontOfferThroughWUAU' 1 'DWord')
+            [void](& $SetRegTracked 'HKCU:\SOFTWARE\Microsoft\Multimedia\Audio' 'UserDuckingPreference' 3 'DWord')
+
+            # Bitmask-safe StickyKeys\Flags: clear ONLY 0x0C (SKF_HOTKEYACTIVE | SKF_CONFIRMHOTKEY) if set
+            $skCur = Get-RegValueSafe -Path 'HKCU:\Control Panel\Accessibility\StickyKeys' -Name 'Flags'
+            if ($skCur.Exists -and "$($skCur.Value)" -match '^\d+$') {
+                $curFlagsInt = [int]"$($skCur.Value)"
+                if (($curFlagsInt -band 0x0C) -ne 0) {
+                    $newFlagsStr = [string]($curFlagsInt -band (-bnot 0x0C))
+                    [void](& $SetRegTracked 'HKCU:\Control Panel\Accessibility\StickyKeys' 'Flags' $newFlagsStr 'String')
+                }
+            }
+
+            # Skip Dsh when WebExperience is absent or TaskbarDa == 0 (avoids Win11 26300 ucpd.sys block)
+            $webExp = @(Get-AppxPackage -Name '*WebExperience*' -ErrorAction SilentlyContinue)
+            $tbDa   = Get-RegValueSafe -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Name 'TaskbarDa'
+            if ($webExp.Count -eq 0 -or ($tbDa.Exists -and [int]$tbDa.Value -eq 0)) {
+                & $RecordSkippedOrProtected 'HKLM:\SOFTWARE\Policies\Microsoft\Dsh\AllowNewsAndInterests' 'Skipped: WebExperience absent or TaskbarDa==0 (ucpd.sys guarded)'
+            } else {
+                [void](& $SetRegTracked 'HKLM:\SOFTWARE\Policies\Microsoft\Dsh' 'AllowNewsAndInterests' 0 'DWord')
+            }
+
+            [void](& $SetServiceTracked 'InventorySvc' 'Disabled' 'Stopped')
+        }
+
+        try {
+            $mp = Get-MpPreference -ErrorAction Stop
+            $priorFactor = [int]$mp.ScanAvgCPULoadFactor
+            if ($priorFactor -ne 25) {
+                Set-MpPreference -ScanAvgCPULoadFactor 25 -ErrorAction Stop
+                $manifest.DefenderScanCpu = $priorFactor
+            }
+            $curExcl = if ($mp.ExclusionPath) { @($mp.ExclusionPath) } else { @() }
+            foreach ($ep in $Plan.DefenderPaths) {
+                if ($curExcl -notcontains $ep) {
+                    try {
+                        Add-MpPreference -ExclusionPath $ep -ErrorAction Stop
+                        $manifest.AddedDefenderPaths += $ep
+                    } catch {
+                        & $RecordSkippedOrProtected "DefenderExclusion:$ep" "$($_.Exception.Message)"
+                    }
+                }
+            }
+        } catch {
+            & $RecordSkippedOrProtected 'DefenderPreferences' "$($_.Exception.Message)"
+        }
+
+        # --- C. PCI MSI, Opt-In Unused dGPU HDA, Dynamic Ports, MMCSS & Low-Latency NIC/NDIS/TCP ---
+        foreach ($t in $Plan.LegacyMsiTargets) {
+            [void](& $SetRegTracked $t.MsiRegPath 'MSISupported' 1 'DWord')
+        }
+
+        if ($Plan.DisableUnusedHda -and $Plan.UnusedGpuHda.Count -gt 0) {
+            foreach ($hda in $Plan.UnusedGpuHda) {
+                try {
+                    Disable-PnpDevice -InstanceId $hda.InstanceId -Confirm:$false -ErrorAction Stop | Out-Null
+                    $manifest.DisabledPnpDevices += $hda.InstanceId
+                } catch {
+                    & $RecordSkippedOrProtected "PnpDevice:$($hda.InstanceId)" "Disable-PnpDevice failed: $($_.Exception.Message)"
+                }
+            }
+        }
+
+        foreach ($fam in @('ipv4', 'ipv6')) {
+            foreach ($tr in @('tcp', 'udp')) {
+                $pr = Get-NetshDynamicPortRange -ProtoFamily $fam -Transport $tr
+                if ($pr.Start -ne 32768 -or $pr.Num -ne 32768) {
+                    & netsh.exe int $fam set dynamicport $tr start=32768 num=32768 2>$null | Out-Null
+                    if ($LASTEXITCODE -eq 0 -and $null -ne $pr.Start -and $null -ne $pr.Num) {
+                        $manifest.NetshDynamicPorts += [ordered]@{ Family = $fam; Transport = $tr; Start = $pr.Start; Num = $pr.Num }
+                    }
+                }
+            }
+        }
+        $mup = Get-RegValueSafe -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters' -Name 'MaxUserPort'
+        if ($mup.Exists -and [int]$mup.Value -lt 32768) {
+            [void](& $RemoveRegTracked 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters' 'MaxUserPort')
+        }
+
+        $targetResp = if ($Plan.Profile -eq 'QuietWorkstation') { 20 } else { 10 }
+        [void](& $SetRegTracked 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile' 'NetworkThrottlingIndex' (-1) 'DWord')
+        [void](& $SetRegTracked 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile' 'SystemResponsiveness' $targetResp 'DWord')
+        [void](& $SetRegTracked 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games' 'GPU Priority' 8 'DWord')
+        [void](& $SetRegTracked 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games' 'Priority' 6 'DWord')
+        [void](& $SetRegTracked 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games' 'Scheduling Category' 'High' 'String')
+        [void](& $SetRegTracked 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games' 'SFIO Priority' 'High' 'String')
+
+        if ($Plan.Profile -in @('LowLatencyTrading', 'CompetitiveGaming', 'HybridDevGaming')) {
+            $netTargets = $Plan.NetworkTargets
+            if (-not (Test-ForbiddenNetworkSetting -SettingName 'rss' -ProposedValue 'Enabled') -and
+                -not (Test-ForbiddenNetworkSetting -SettingName 'autotuninglevel' -ProposedValue 'normal')) {
+                $priorNetSnap = [ordered]@{
+                    GlobalRsc       = $netTargets.GlobalRsc
+                    GlobalRss       = $netTargets.GlobalRss
+                    GlobalPcf       = $netTargets.GlobalPcf
+                    AutoTuningLevel = $netTargets.AutoTuningLevel
+                    AdapterRsc      = @()
+                }
+                foreach ($pn in $netTargets.PhysicalNics) {
+                    $ar = Get-NetAdapterRsc -Name $pn.Name -ErrorAction SilentlyContinue
+                    if ($ar) {
+                        $priorNetSnap.AdapterRsc += [ordered]@{
+                            Name = $pn.Name
+                            IPv4 = [bool]$ar.IPv4Enabled
+                            IPv6 = [bool]$ar.IPv6Enabled
+                        }
+                    }
+                }
+                try {
+                    & netsh.exe int tcp set global rsc=disabled 2>$null | Out-Null
+                    & netsh.exe int tcp set global rss=enabled 2>$null | Out-Null
+                    & netsh.exe int tcp set global autotuninglevel=normal 2>$null | Out-Null
+                    Set-NetOffloadGlobalSetting -ReceiveSegmentCoalescing Disabled -PacketCoalescingFilter Disabled -ReceiveSideScaling Enabled -ErrorAction Stop | Out-Null
+                    foreach ($pn in $netTargets.PhysicalNics) {
+                        Disable-NetAdapterRsc -Name $pn.Name -IPv4 -IPv6 -NoRestart -ErrorAction SilentlyContinue | Out-Null
+                    }
+                    $manifest.TcpNdisPrior = $priorNetSnap
+                } catch {
+                    & $RecordSkippedOrProtected 'TcpNdisGlobalOffload' "$($_.Exception.Message)"
+                }
+            }
+
+            # Per-interface TcpAckFrequency=1, TCPNoDelay=1, TcpDelAckTicks=0 on physical NICs + active trading VPN
+            foreach ($tcpTarget in @($netTargets.PhysicalNics + $netTargets.ActiveVpns)) {
+                if (-not $tcpTarget -or -not $tcpTarget.TcpRegPath) { continue }
+                [void](& $SetRegTracked $tcpTarget.TcpRegPath 'TcpAckFrequency' 1 'DWord')
+                [void](& $SetRegTracked $tcpTarget.TcpRegPath 'TCPNoDelay' 1 'DWord')
+                [void](& $SetRegTracked $tcpTarget.TcpRegPath 'TcpDelAckTicks' 0 'DWord')
+            }
+
+            foreach ($nic in $netTargets.PhysicalNics) {
+                $nicMuts = @(Get-NicDesiredMutations -Nic $nic -ItrMode $Plan.NicItrMode -KeepWol $Plan.PreserveWol)
+                foreach ($nm in $nicMuts) {
+                    if ($nm.NeedsChange) {
+                        if (& $SetRegTracked $nm.Path $nm.Name $nm.TargetVal $nm.Kind) {
+                            [void]$nicsToRestart.Add($nic.Name)
+                        }
+                    }
+                }
+
+                # NetAdapterCx / WDF D0 working-state power lock
+                if ($nic.WdfKeyExists -and ($null -eq $nic.WdfIdleState -or [int]$nic.WdfIdleState -ne 0)) {
+                    if (& $SetRegTracked $nic.WdfRegPath 'IdleInWorkingState' 0 'DWord') {
+                        [void]$nicsToRestart.Add($nic.Name)
+                    }
+                }
+                try {
+                    $pmBefore = Get-NetAdapterPowerManagement -Name $nic.Name -ErrorAction SilentlyContinue
+                    Disable-NetAdapterPowerManagement -Name $nic.Name -NoRestart -ErrorAction Stop | Out-Null
+                    $manifest.NicPowerMgmt += [ordered]@{
+                        Name             = $nic.Name
+                        HadCmdletSnapshot = ($null -ne $pmBefore)
+                    }
+                    [void]$nicsToRestart.Add($nic.Name)
+                } catch {
+                    & $RecordSkippedOrProtected "NicPowerMgmt:$($nic.Name)" "$($_.Exception.Message)"
+                }
+
+                # Prune L2 discovery protocols WITHOUT PS5.1-breaking -NoRestart, strictly protecting ms_pacer
+                foreach ($cid in @('ms_lldp', 'ms_lltdio', 'ms_rspndr')) {
+                    if (Test-ForbiddenNicUnbind -ComponentId $cid) { continue }
+                    if ($nic.EnabledL2Discovery -contains $cid) {
+                        try {
+                            Disable-NetAdapterBinding -Name $nic.Name -ComponentID $cid -ErrorAction Stop | Out-Null
+                            $manifest.NicBindings += [ordered]@{
+                                AdapterName  = $nic.Name
+                                ComponentId  = $cid
+                                PriorEnabled = $true
+                            }
+                        } catch {
+                            & $RecordSkippedOrProtected "NicBinding:$($nic.Name)\$cid" "$($_.Exception.Message)"
+                        }
+                    }
+                }
+
+                # Physical-NIC NetBIOS over TCP/IP off (skipping virtual/WSL/VPN adapters)
+                [void](& $SetRegTracked $nic.NetbtRegPath 'NetbiosOptions' 2 'DWord')
+                try {
+                    $nac = Get-CimInstance Win32_NetworkAdapterConfiguration -Filter "SettingID='$($nic.Guid)'" -ErrorAction Stop | Select-Object -First 1
+                    if ($nac) {
+                        $priorNb = if ($null -ne $nac.TcpipNetbiosOptions) { [uint32]$nac.TcpipNetbiosOptions } else { [uint32]0 }
+                        if ($priorNb -ne 2) {
+                            $nbRes = Invoke-CimMethod -InputObject $nac -MethodName 'SetTcpipNetbios' -Arguments @{ TcpipNetbiosOptions = [uint32]2 } -ErrorAction Stop
+                            if ($nbRes -and ($nbRes.ReturnValue -eq 0 -or $nbRes.ReturnValue -eq 1)) {
+                                $manifest.NetbiosInterfaces += [ordered]@{
+                                    Guid               = $nic.Guid
+                                    PriorNetbiosOption = $priorNb
+                                }
+                            }
+                        }
+                    }
+                } catch {
+                    & $RecordSkippedOrProtected "NetBIOS:$($nic.Name)" "$($_.Exception.Message)"
+                }
+            }
+
+            if ($netTargets.PhysicalNics.Count -gt 0) {
+                [void](& $SetServiceTracked 'lmhosts' 'Manual' 'Stopped')
+            }
+        }
+
+        # --- D. Multi-Scheme Desktop AC Power Lockdowns & 4-Layer USB/HID Sleep Lockdown ---
+        if ($ctx.IsDesktop -and $Plan.Profile -ne 'QuietWorkstation') {
+            $allNonSaver = @(Get-InstalledPowerSchemes | Where-Object { -not $_.IsPowerSaver })
+            foreach ($sch in $allNonSaver) {
+                $sg = $sch.Guid
+                [void](& $SetPowerTrackedScheme $sg $script:SubPciExpress $script:GuidAspm 0 $null)
+                [void](& $SetPowerTrackedScheme $sg $script:SubUsb $script:GuidUsbSuspend 0 0)
+                [void](& $SetPowerTrackedScheme $sg $script:SubUsb $script:GuidUsb3Lpm 0 0)
+                [void](& $SetPowerTrackedScheme $sg $script:SubUsb $script:GuidHubTimeout 0 0)
+                [void](& $SetPowerTrackedScheme $sg $script:SubDisk $script:GuidDiskIdle 0 $null)
+                [void](& $SetPowerTrackedScheme $sg $script:SubSleep $script:GuidStandbyIdle 0 $null)
+                [void](& $SetPowerTrackedScheme $sg $script:SubSleep $script:GuidHybridSleep 0 $null)
+                [void](& $SetPowerTrackedScheme $sg $script:SubSleep $script:GuidHibernateIdle 0 $null)
+                [void](& $SetPowerTrackedScheme $sg $script:SubWireless $script:GuidWirelessSave 0 $null)
+                [void](& $SetPowerTrackedScheme $sg $script:SubProcessor $script:GuidIdleDisable 0 0)
+            }
+
+            [void](& $SetRegTracked 'HKLM:\SYSTEM\CurrentControlSet\Services\USB' 'DisableSelectiveSuspend' 1 'DWord')
+            [void](& $SetRegTracked 'HKLM:\SYSTEM\CurrentControlSet\Services\USBHUB3\Parameters' 'DisableSelectiveSuspend' 1 'DWord')
+
+            foreach ($root in @('HKLM:\SYSTEM\CurrentControlSet\Enum\USB', 'HKLM:\SYSTEM\CurrentControlSet\Enum\HID', 'HKLM:\SYSTEM\CurrentControlSet\Enum\USBSTOR')) {
+                if (-not (Test-Path -LiteralPath $root)) { continue }
+                $always = ($root -match '\\USB$|\\USBSTOR$')
+                foreach ($dev in @(Get-ChildItem -LiteralPath $root -ErrorAction SilentlyContinue)) {
+                    foreach ($inst in @(Get-ChildItem -LiteralPath $dev.PSPath -ErrorAction SilentlyContinue)) {
+                        $dpRaw = Join-Path $inst.PSPath 'Device Parameters'
+                        if (-not (Test-Path -LiteralPath $dpRaw)) { continue }
+                        $dp = $dpRaw -replace '^Microsoft\.PowerShell\.Core\\Registry::HKEY_LOCAL_MACHINE\\', 'HKLM:\'
+                        $it = Get-Item -LiteralPath $dp -ErrorAction SilentlyContinue
+                        if (-not $it) { continue }
+                        $vNames = @($it.GetValueNames())
+                        foreach ($vn in @('EnhancedPowerManagementEnabled', 'AllowIdleIrpInD3', 'DeviceSelectiveSuspended', 'SelectiveSuspendOn')) {
+                            $ex = ($vNames -contains $vn)
+                            if ($always -or $ex) {
+                                $cv = if ($ex) { $it.GetValue($vn) } else { $null }
+                                if ($cv -ne 0) {
+                                    [void](& $SetRegTracked $dp $vn 0 'DWord')
+                                }
                             }
                         }
                     }
                 }
             }
-        }
 
-        foreach ($wmiObj in @(Get-CimInstance -Namespace root\wmi -ClassName MSPower_DeviceEnable -ErrorAction SilentlyContinue)) {
-            if ($wmiObj.Enable -eq $true -and $wmiObj.InstanceName -match '^USB\\|^HID\\|^USBSTOR\\|ROOT_HUB') {
-                try {
-                    Set-CimInstance -InputObject $wmiObj -Property @{ Enable = $false } -ErrorAction Stop
-                    $manifest.WmiPowerEnabled += "$($wmiObj.InstanceName)"
-                } catch {}
+            foreach ($wmiObj in @(Get-CimInstance -Namespace root\wmi -ClassName MSPower_DeviceEnable -ErrorAction SilentlyContinue)) {
+                if ($wmiObj.Enable -eq $true -and $wmiObj.InstanceName -match '^USB\\|^HID\\|^USBSTOR\\|ROOT_HUB') {
+                    try {
+                        Set-CimInstance -InputObject $wmiObj -Property @{ Enable = $false } -ErrorAction Stop
+                        $manifest.WmiPowerEnabled += "$($wmiObj.InstanceName)"
+                    } catch {
+                        & $RecordSkippedOrProtected "WmiPower:$($wmiObj.InstanceName)" "$($_.Exception.Message)"
+                    }
+                }
             }
         }
+
+        & powercfg.exe /setactive SCHEME_CURRENT 2>$null | Out-Null
+
+        foreach ($rn in $nicsToRestart) {
+            Restart-NetAdapter -Name $rn -ErrorAction SilentlyContinue
+        }
+    } finally {
+        & $SaveManifest
+
+        $selfPath = $PSCommandPath
+        $rbContent = @(
+            '#Requires -RunAsAdministrator'
+            '<# Auto-generated SiliconForge 1-Click Rollback Wrapper (v1.0.1) #>'
+            'param([string]$ManifestPath = "")'
+            'if (-not $ManifestPath) {'
+            "    `$ManifestPath = '$manifestFile'"
+            '}'
+            "& powershell.exe -NoProfile -ExecutionPolicy Bypass -File '$selfPath' -Mode Rollback -BackupPath `$ManifestPath"
+        ) -join "`r`n"
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText($rollbackFile, $rbContent + "`r`n", $utf8NoBom)
+        $rbErrors = @(Test-PowerShellAstClean -ScriptFile $rollbackFile)
+        if ($rbErrors.Count -gt 0) {
+            Write-Warning "AST validation warning on Rollback-SiliconForge.ps1: $($rbErrors[0].Message)"
+        } else {
+            Write-Host "  Rollback Script : $rollbackFile (AST-verified)" -ForegroundColor Green
+        }
     }
 
-    & powercfg.exe /setactive SCHEME_CURRENT 2>$null | Out-Null
-    & $SaveManifest
-
-    # Auto-generate 1-click Rollback-SiliconForge.ps1 beside state_backup_<ts>.json
-    $selfPath = $PSCommandPath
-    $rbContent = @(
-        '#Requires -RunAsAdministrator'
-        '<# Auto-generated SiliconForge 1-Click Rollback Wrapper #>'
-        'param([string]$ManifestPath = "")'
-        'if (-not $ManifestPath) {'
-        "    `$ManifestPath = '$manifestFile'"
-        '}'
-        "& powershell.exe -NoProfile -ExecutionPolicy Bypass -File '$selfPath' -Mode Rollback -BackupPath `$ManifestPath"
-    ) -join "`r`n"
-    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-    [System.IO.File]::WriteAllText($rollbackFile, $rbContent + "`r`n", $utf8NoBom)
-    $rbErrors = @(Test-PowerShellAstClean -ScriptFile $rollbackFile)
-    if ($rbErrors.Count -gt 0) {
-        throw "AST validation failed on Rollback-SiliconForge.ps1: $($rbErrors[0].Message)"
-    }
-
-    Write-Host "  Rollback Script : $rollbackFile (AST-verified)" -ForegroundColor Green
     Write-Host 'Apply complete. Reboot once if PCI MSI flags or USB controller parameters changed.' -ForegroundColor Green
 }
 
@@ -1087,8 +2030,7 @@ function Invoke-RollbackOptimization {
 
     $resolvedFile = $InputBackupPath
     if (-not $resolvedFile) {
-        $defDir = Join-Path (Get-Location).Path 'siliconforge_backups'
-        $resolvedFile = $defDir
+        $resolvedFile = Join-Path (Get-Location).Path 'siliconforge_backups'
     }
     if (Test-Path -LiteralPath $resolvedFile -PathType Container) {
         $latest = Get-ChildItem -LiteralPath $resolvedFile -Filter 'state_backup_*.json' -File -ErrorAction SilentlyContinue |
@@ -1100,14 +2042,16 @@ function Invoke-RollbackOptimization {
         exit 1
     }
 
-    Write-Host "=== SiliconForge Rollback Mode ===" -ForegroundColor Cyan
+    Write-Host '=== SiliconForge Rollback Mode (v1.0.1) ===' -ForegroundColor Cyan
     Write-Host "  Restoring from: $resolvedFile"
     $state = Get-Content -LiteralPath $resolvedFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    $restartNics = $false
 
     # 1. Restore Registry Values in reverse order
     $regList = @($state.RegistryValues)
     for ($i = $regList.Count - 1; $i -ge 0; $i--) {
         $rv = $regList[$i]
+        if ($rv.Path -match '\{4d36e972-e325-11ce-bfc1-08002be10318\}|\\WDF$') { $restartNics = $true }
         if ($rv.HadValue) {
             if (-not (Test-Path -LiteralPath $rv.Path)) {
                 New-Item -Path $rv.Path -Force -ErrorAction SilentlyContinue | Out-Null
@@ -1145,24 +2089,32 @@ function Invoke-RollbackOptimization {
         else { Disable-MMAgent -ApplicationPreLaunch -ErrorAction SilentlyContinue | Out-Null }
     }
 
-    # 4. Restore Power Scheme & Subgroup Indices
-    if ($state.PriorActiveScheme) {
-        & powercfg.exe /setactive "$($state.PriorActiveScheme)" 2>$null | Out-Null
-    }
+    # 4. Restore Multi-Scheme Power Subgroup Indices & Active Power Scheme
     foreach ($ps in @($state.PowerSettings)) {
+        $schTarget = if ($ps.PSObject.Properties['SchemeGuid'] -and $ps.SchemeGuid) { "$($ps.SchemeGuid)" } else { 'SCHEME_CURRENT' }
         if ($null -ne $ps.PriorAC) {
-            & powercfg.exe /setacvalueindex SCHEME_CURRENT $ps.SubGroupGuid $ps.SettingGuid ([int]$ps.PriorAC) 2>$null | Out-Null
+            & powercfg.exe /setacvalueindex $schTarget $ps.SubGroupGuid $ps.SettingGuid ([int]$ps.PriorAC) 2>$null | Out-Null
         }
         if ($null -ne $ps.PriorDC) {
-            & powercfg.exe /setdcvalueindex SCHEME_CURRENT $ps.SubGroupGuid $ps.SettingGuid ([int]$ps.PriorDC) 2>$null | Out-Null
+            & powercfg.exe /setdcvalueindex $schTarget $ps.SubGroupGuid $ps.SettingGuid ([int]$ps.PriorDC) 2>$null | Out-Null
         }
     }
-    & powercfg.exe /setactive SCHEME_CURRENT 2>$null | Out-Null
+    if ($state.PriorActiveScheme) {
+        & powercfg.exe /setactive "$($state.PriorActiveScheme)" 2>$null | Out-Null
+    } else {
+        & powercfg.exe /setactive SCHEME_CURRENT 2>$null | Out-Null
+    }
 
-    # 5. Restore NTFS DisableLastAccess
+    # 5. Restore NTFS DisableLastAccess & Ntfs8dot3Prior
     if ($null -ne $state.NtfsLastAccessRaw) {
         $rawMode = ([int64]$state.NtfsLastAccessRaw) -band 0x7
         & fsutil.exe behavior set DisableLastAccess $rawMode 2>$null | Out-Null
+    }
+    if ($state.PSObject.Properties['Ntfs8dot3Prior'] -and $null -ne $state.Ntfs8dot3Prior) {
+        $p83 = [int]$state.Ntfs8dot3Prior
+        if ($p83 -ge 0 -and $p83 -le 3) {
+            & fsutil.exe 8dot3name set $p83 2>$null | Out-Null
+        }
     }
 
     # 6. Restore Dynamic Ports
@@ -1172,7 +2124,76 @@ function Invoke-RollbackOptimization {
         }
     }
 
-    # 7. Restore Defender settings
+    # 7. Restore Global TCP/NDIS Offloads, NIC Power Management, NIC Bindings & NetBIOS
+    if ($state.PSObject.Properties['TcpNdisPrior'] -and $null -ne $state.TcpNdisPrior) {
+        $tp = $state.TcpNdisPrior
+        if ($tp.GlobalRsc) {
+            $rscCmd = if ("$($tp.GlobalRsc)" -eq 'Enabled') { 'enabled' } else { 'disabled' }
+            & netsh.exe int tcp set global "rsc=$rscCmd" 2>$null | Out-Null
+            Set-NetOffloadGlobalSetting -ReceiveSegmentCoalescing "$($tp.GlobalRsc)" -ErrorAction SilentlyContinue | Out-Null
+        }
+        if ($tp.GlobalPcf) {
+            Set-NetOffloadGlobalSetting -PacketCoalescingFilter "$($tp.GlobalPcf)" -ErrorAction SilentlyContinue | Out-Null
+        }
+        if ($tp.GlobalRss) {
+            $rssCmd = if ("$($tp.GlobalRss)" -eq 'Enabled') { 'enabled' } else { 'disabled' }
+            & netsh.exe int tcp set global "rss=$rssCmd" 2>$null | Out-Null
+            Set-NetOffloadGlobalSetting -ReceiveSideScaling "$($tp.GlobalRss)" -ErrorAction SilentlyContinue | Out-Null
+        }
+        if ($tp.AutoTuningLevel) {
+            & netsh.exe int tcp set global "autotuninglevel=$($tp.AutoTuningLevel.ToLowerInvariant())" 2>$null | Out-Null
+        }
+        if ($tp.PSObject.Properties['AdapterRsc'] -and $tp.AdapterRsc) {
+            foreach ($ar in @($tp.AdapterRsc)) {
+                if ($ar.IPv4 -and $ar.IPv6) {
+                    Enable-NetAdapterRsc -Name $ar.Name -IPv4 -IPv6 -NoRestart -ErrorAction SilentlyContinue | Out-Null
+                } elseif ($ar.IPv4) {
+                    Enable-NetAdapterRsc -Name $ar.Name -IPv4 -NoRestart -ErrorAction SilentlyContinue | Out-Null
+                } elseif ($ar.IPv6) {
+                    Enable-NetAdapterRsc -Name $ar.Name -IPv6 -NoRestart -ErrorAction SilentlyContinue | Out-Null
+                }
+            }
+        }
+    }
+
+    if ($state.PSObject.Properties['NicPowerMgmt'] -and $state.NicPowerMgmt) {
+        foreach ($npm in @($state.NicPowerMgmt)) {
+            if ($npm.HadCmdletSnapshot) {
+                Enable-NetAdapterPowerManagement -Name $npm.Name -NoRestart -ErrorAction SilentlyContinue | Out-Null
+                $restartNics = $true
+            }
+        }
+    }
+
+    if ($state.PSObject.Properties['NicBindings'] -and $state.NicBindings) {
+        foreach ($nb in @($state.NicBindings)) {
+            if ($nb.PriorEnabled) {
+                Enable-NetAdapterBinding -Name $nb.AdapterName -ComponentID $nb.ComponentId -ErrorAction SilentlyContinue | Out-Null
+            } else {
+                Disable-NetAdapterBinding -Name $nb.AdapterName -ComponentID $nb.ComponentId -ErrorAction SilentlyContinue | Out-Null
+            }
+        }
+    }
+
+    if ($state.PSObject.Properties['NetbiosInterfaces'] -and $state.NetbiosInterfaces) {
+        foreach ($nbi in @($state.NetbiosInterfaces)) {
+            $nac = Get-CimInstance Win32_NetworkAdapterConfiguration -Filter "SettingID='$($nbi.Guid)'" -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($nac) {
+                Invoke-CimMethod -InputObject $nac -MethodName 'SetTcpipNetbios' -Arguments @{ TcpipNetbiosOptions = [uint32]$nbi.PriorNetbiosOption } -ErrorAction SilentlyContinue | Out-Null
+            }
+        }
+    }
+
+    # 8. Re-enable any Disabled dGPU PCI HDA PnP Devices
+    if ($state.PSObject.Properties['DisabledPnpDevices'] -and $state.DisabledPnpDevices) {
+        foreach ($devId in @($state.DisabledPnpDevices)) {
+            if ($devId) {
+                Enable-PnpDevice -InstanceId "$devId" -Confirm:$false -ErrorAction SilentlyContinue | Out-Null
+            }
+        }
+    }
+
+    # 9. Restore Defender settings
     if ($null -ne $state.DefenderScanCpu) {
         Set-MpPreference -ScanAvgCPULoadFactor ([int]$state.DefenderScanCpu) -ErrorAction SilentlyContinue
     }
@@ -1180,7 +2201,7 @@ function Invoke-RollbackOptimization {
         Remove-MpPreference -ExclusionPath $ep -ErrorAction SilentlyContinue
     }
 
-    # 8. Restore WMI USB PowerSave flags
+    # 10. Restore WMI USB PowerSave flags
     $wmiSet = @($state.WmiPowerEnabled)
     if ($wmiSet.Count -gt 0) {
         foreach ($w in @(Get-CimInstance -Namespace root\wmi -ClassName MSPower_DeviceEnable -ErrorAction SilentlyContinue)) {
@@ -1190,7 +2211,13 @@ function Invoke-RollbackOptimization {
         }
     }
 
-    Write-Host 'Rollback complete. Prior OS states have been restored.' -ForegroundColor Green
+    if ($restartNics) {
+        foreach ($phys in @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and $_.PhysicalMediaType -eq '802.3' })) {
+            Restart-NetAdapter -Name $phys.Name -ErrorAction SilentlyContinue
+        }
+    }
+
+    Write-Host 'Rollback complete. Prior OS and NIC states have been restored.' -ForegroundColor Green
 }
 
 # ==============================================================================
@@ -1215,12 +2242,17 @@ if ($Mode -eq 'GenerateModeSwitcher') {
         } | ConvertTo-Json -Depth 5
     } else {
         Write-Host "Generated zero-reboot mode switcher: $switcherPath" -ForegroundColor Green
-        Write-Host "  Usage: powershell -ExecutionPolicy Bypass -File `"$switcherPath`" -Action Status|Work|Gaming|Toggle"
+        Write-Host "  Usage: powershell -ExecutionPolicy Bypass -File `"$switcherPath`" -Action Status|Work|Trading|Gaming|Toggle"
     }
     exit 0
 }
 
-$planObj = Build-OptimizationPlan -Ctx $liveCtx -SelectedProfile $effectiveProfile
+$planObj = Build-OptimizationPlan `
+    -Ctx $liveCtx `
+    -SelectedProfile $effectiveProfile `
+    -SelectedNicItrMode $NicItrMode `
+    -OptInDisableGpuHda ([bool]$DisableUnusedGpuHda) `
+    -OptKeepWol ([bool]$PreserveWakeOnLan)
 
 if ($Mode -eq 'DryRun') {
     if ($Json) {
@@ -1229,12 +2261,12 @@ if ($Mode -eq 'DryRun') {
     }
 
     Write-Host '================================================================================' -ForegroundColor Cyan
-    Write-Host '  SILICONFORGE WINDOWS OPTIMIZER - READ-ONLY DRY RUN (ZERO SYSTEM MUTATIONS)' -ForegroundColor Cyan
+    Write-Host '  SILICONFORGE WINDOWS & NETWORK OPTIMIZER v1.0.1 - READ-ONLY DRY RUN' -ForegroundColor Cyan
     Write-Host '================================================================================' -ForegroundColor Cyan
     Write-Host ("  CPU Architecture : {0} [{1}] ({2}C/{3}T, SMT Intact={4})" -f $liveCtx.CpuName, $liveCtx.CpuClass, $liveCtx.Cores, $liveCtx.Logical, $liveCtx.SmtIntact)
-    Write-Host ("  Memory & Chassis : {0} GB RAM | Desktop AC={1} | Boot HDD={2}" -f $liveCtx.RamGB, $liveCtx.IsDesktop, $liveCtx.BootIsHdd)
+    Write-Host ("  Memory & Chassis : {0} GB RAM | Desktop AC={1} | Boot HDD={2} | Bluetooth={3}" -f $liveCtx.RamGB, $liveCtx.IsDesktop, $liveCtx.BootIsHdd, $liveCtx.BluetoothPresent)
     Write-Host ("  Active Workloads : WSL2/Docker={0} | Riot Vanguard={1} (hvci_locked={2}) | Wireless/8K HID={3}" -f $liveCtx.HasWslOrDocker, $liveCtx.VanguardPresent, $liveCtx.HvciLocked, $liveCtx.WirelessCount)
-    Write-Host ("  Selected Profile : {0} (Elevated={1})" -f $planObj.Profile, $liveCtx.IsAdmin)
+    Write-Host ("  Selected Profile : {0} | NicItrMode={1} | DisableUnusedGpuHda={2} | Elevated={3}" -f $planObj.Profile, $planObj.NicItrMode, $planObj.DisableUnusedHda, $liveCtx.IsAdmin)
     Write-Host '--------------------------------------------------------------------------------' -ForegroundColor DarkGray
 
     Write-Host "`n[1] PROPOSED OPTIMIZATION PLAN:" -ForegroundColor Yellow
@@ -1253,7 +2285,7 @@ if ($Mode -eq 'DryRun') {
         }
     }
 
-    Write-Host "`n[3] PROTECTED INVARIANTS & FORBIDDEN SNAKE-OIL GUARDS:" -ForegroundColor Magenta
+    Write-Host "`n[3] PROTECTED INVARIANTS & HARD ANTI-EXAMPLE GUARDS:" -ForegroundColor Magenta
     foreach ($pg in $planObj.ProtectedGuards) {
         Write-Host ("  [GUARD] {0}: {1}" -f $pg.Guard, $pg.Detail)
     }

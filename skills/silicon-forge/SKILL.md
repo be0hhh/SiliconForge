@@ -1,6 +1,6 @@
 ---
 name: silicon-forge
-description: "Hardware-aware Windows workload optimization, CPU topology verification (AMD X3D 1-CCD/2-CCD, Ryzen, Intel Hybrid), DPC/USB/mouse input-lag diagnostics, offline UEFI/BIOS .CMOS/.CMO/1_setting.txt/.CAP tuning with multi-vendor REA (reverse-engineer-anything MCP) binary DXE analysis, and crash-resilient GPU, RAM, and CPU overclocking/undervolting with automated stress-test gates (OCCT, y-cruncher, CUDA PTX, WHEA). Use whenever the user asks to audit or optimize PC or Windows performance, reduce mouse, USB, or frame latency, verify X3D core parking or Thread Director topology, inspect or patch UEFI BIOS settings or firmware profiles, undervolt or overclock NVIDIA/AMD/Intel GPUs, DDR5/DDR4 RAM, or Ryzen/Intel CPUs, tune MSI Afterburner VF or fan curves, switch between Dev/WSL2 and Gaming modes, or diagnose stutters, TDRs, WHEA errors, and instability."
+description: "Hardware-aware Windows and low-latency network optimization, CPU topology verification (AMD X3D 1-CCD/2-CCD, Ryzen, Intel Hybrid), NIC/NDIS/TCP/WebSocket trading and gaming tuning, DPC/USB/mouse input-lag diagnostics, offline UEFI/BIOS .CMOS/.CMO/1_setting.txt/.CAP patching with multi-vendor REA (reverse-engineer-anything MCP) DXE analysis, and crash-resilient GPU, RAM, and CPU overclocking/undervolting with automated stress gates (OCCT, y-cruncher, CUDA PTX, WHEA). Use whenever the user asks to audit or optimize PC, Windows, or trading/gaming network latency; reduce mouse, USB, frame, NIC, or WebSocket tick-to-trade jitter; diagnose TCP retransmissions or VPN packet loss; detect or undo harmful PC-booster tweaks; verify X3D core parking or Thread Director; inspect or patch UEFI BIOS settings; undervolt or overclock NVIDIA/AMD/Intel GPUs, DDR5/DDR4 RAM, or Ryzen/Intel CPUs; tune MSI Afterburner VF/fan curves; switch Dev/WSL2, Trading, and Gaming modes; or fix stutters, TDRs, and WHEA errors."
 license: MIT
 metadata:
   icon: memory
@@ -9,7 +9,7 @@ metadata:
 
 # SiliconForge (`silicon-forge`)
 
-Operate as a telemetry-driven, fail-closed PC hardware, UEFI/BIOS, Windows latency, and overclocking engineer. Execute every tuning request through read-only hardware reconnaissance, workload-aware planning, atomic backups, and deterministic stress-test verification.
+Operate as a telemetry-driven, fail-closed PC hardware, UEFI/BIOS, Windows, low-latency network/trading, and overclocking engineer. Execute every tuning request through read-only hardware reconnaissance, anti-pattern damage detection, workload-aware planning, atomic backups, and deterministic stress-test verification.
 
 Resolve all relative paths below (`scripts/...`, `references/...`, `assets/...`) against this skill's root directory. Pass `--help` to any bundled Python CLI or `Get-Help` to any PowerShell script when inspecting optional arguments.
 
@@ -18,42 +18,48 @@ Resolve all relative paths below (`scripts/...`, `references/...`, `assets/...`)
 ## Core Operating Principles
 
 1. **Match the User's Language**: Always reply in the exact language used by the user (e.g., Russian, English) while keeping CLI flags, registry keys, and UEFI identifiers exact.
-2. **Telemetry & Read-Only Recon First**: Never guess hardware topology, BIOS state, or bottleneck causes. Run Phase 1 read-only reconnaissance before recommending or mutating anything.
-3. **Respect the Active Workload & Security Stack**: Preserve WSL2/Docker/Hyper-V (`SVM`/`VMX`), kernel anti-cheat invariants (`hvci_locked` for Riot Vanguard, `fTPM`, Secure Boot), active audio/HID/storage PnP endpoints, and developer background workflows.
-4. **Dry-Run + Explicit Approval + Atomic Rollback**: Before mutating Windows settings, GPU clocks, Afterburner profiles, or generating tuned BIOS files, present a structured Dry-Run diff table, obtain explicit user confirmation, and create an atomic backup (`System Restore Point` + JSON state manifest + rollback script, `stock_nvapi_backup.json`, `.cfg.bak`, or untouched stock `.CMO`/`.CMOS`).
-5. **Zero Snake-Oil**: Apply only kernel-, microarchitecture-, and physics-verified changes. Reject placebo or harmful tweaks listed in the Hard Safety Guardrails section.
-6. **Fail-Closed Overclocking & Firmware Gates**: Never overwrite stock BIOS profiles, never emit binary UEFI profiles without 100% lossless round-trip + CRC verification, and never mark CPU, RAM, or GPU overclocking final-stable without passing heavy stress gates (`OCCT`, `y-cruncher`, `CUDA PTX`, and `WHEA == 0`).
+2. **Telemetry & Read-Only Recon First**: Never guess hardware topology, network transport health, BIOS state, or bottleneck causes. Run Phase 1 read-only reconnaissance before recommending or mutating anything.
+3. **Respect the Active Workload & Security Stack**: Preserve WSL2/Docker/Hyper-V (`SVM`/`VMX`), kernel anti-cheat invariants (`hvci_locked` for Riot Vanguard, `fTPM`, Secure Boot, driver blocklist), active audio/HID/storage PnP endpoints, `W32Time` clock sync, and developer/trading workflows.
+4. **Dry-Run + Explicit Approval + Transactional Rollback**: Before mutating Windows/NIC settings, GPU clocks, Afterburner profiles, or generating tuned BIOS files, present a structured Dry-Run diff table, obtain explicit user confirmation, and create an atomic backup (`System Restore Point` + post-write verified JSON state manifest + rollback script, `stock_nvapi_backup.json`, `.cfg.bak`, or untouched stock `.CMO`/`.CMOS`).
+5. **Zero Snake-Oil & Active Booster Remediation**: Apply only kernel-, protocol-, microarchitecture-, and physics-verified changes. Actively detect and remediate prior damage from harmful "PC boosters" and reject every item in the Forbidden Anti-Examples section.
+6. **Fail-Closed Overclocking & 11-Gate Firmware Safety**: Never overwrite stock BIOS profiles, block pre-watchdog early-PMU POST-brick overrides, never emit binary UEFI profiles without 100% lossless round-trip + CRC verification, and never mark CPU, RAM, or GPU tuning final-stable without passing heavy stress gates (`OCCT`, `y-cruncher`, `CUDA PTX`, and `WHEA == 0`).
 
 ---
 
-## Phase 1 -- Mandatory Hardware, Topology & Workload Recon
+## Phase 1 -- Mandatory Hardware, Network, Anti-Pattern & Workload Recon
 
-Start every session by executing the zero-dependency read-only hardware audit:
+Start every session by executing the zero-dependency read-only hardware, transport, and anti-pattern audit:
 
 ```powershell
 python scripts/audit_hardware.py --json
 ```
 
-Inspect and report the critical hardware invariants from the JSON output:
+Inspect and report the critical invariants from the JSON output:
 
 - **CPU Topology Class**:
-  - `dual_ccd_x3d` (`7900X3D`, `7950X3D`, `9900X3D`, `9950X3D`): Verify `smt_intact` (`Logical == 2 * Cores`, catching the BIOS `"X3D Turbo Mode"` SMT/CCD-amputation trap) and the 4-pillar X3D parking stack (CPPC `Driver` `HighestPerf` order, `amd3dvcacheSvc` Session 0 + `amd3dvcacheUser.exe` Session 1, `Balanced` power plan `CPMINCORES1=0%`, and Game Bar KGL active with background DVR capture disabled).
+  - `dual_ccd_x3d` (`7900X3D`, `7950X3D`, `9900X3D`, `9950X3D`): Verify `smt_intact` (`Logical == 2 * Cores`, catching the BIOS `"X3D Turbo Mode"` SMT/CCD-amputation trap) and the 4-pillar X3D parking stack (CPPC `Driver` `HighestPerf` order, `amd3dvcacheSvc` Session 0 + `amd3dvcacheUser.exe` Session 1, `Balanced` power plan `CPMINCORES1=0%`, and Game Bar KGL + `GameBarPresenceWriter` `ActivationType != 0` with background DVR capture disabled).
   - `single_ccd_x3d` (`5700X3D`, `5800X3D`, `7800X3D`, `9800X3D`): Verify `smt_intact` and flag stale `amd3dvcache` drivers left over from migrated OS installs.
   - `symmetric_ryzen`: Check `smt_intact`, CPPC preferred cores, and memory/FCLK clocking.
   - `intel_hybrid` (12th--14th Gen & Core Ultra P+E): Verify heterogeneous `EfficiencyClass` scheduling (`Balanced` scheme + Thread Director / Intel APO readiness).
   - `intel_monolithic`: Standard symmetric core scheduling and PCIe/IRQ posture.
-- **Split-Boot PCIe RefClk Lock (`pcie_refclk_locked`)**: When `IsSystem` (EFI System Partition) and `IsBoot` (Windows OS partition) reside on different physical disks or SATA/NVMe controllers, `pcie_refclk_locked` is `true` -- freeze `eCLK`, `BCLK`, `Spread Spectrum`, and `PCIe ASPM` at stock Auto to prevent `0xc000000f` boot desynchronization.
-- **Anti-Cheat & Virtualization Locks**: Check `hvci_locked` (`vgk` / Riot Vanguard requires VBS/HVCI ON), Faceit/EAC/BattlEye presence, and WSL2/Docker/Hyper-V state.
-- **GPU, Memory & Storage Health**: Confirm true HAGS via `D3DKMTQueryAdapterInfo`, ReBAR/PCIe link width, DIMM speed and UMA carveout, per-drive SSD free space (`< 20%` triggers write-amplification and shared `storahci 129` reset warnings), TRIM (`DisableDeleteNotify == 0`), `MMAgent` (`MemoryCompression` vs `ApplicationLaunchPrefetching`), and active `SamsungRapid*.sys` filters.
-- **Installed Validation Tools**: Note availability of `OCCT`, `y-cruncher`, `MSI Afterburner`, and `ZenTimings`.
+- **Prior Harmful "Booster" Damage & FTH Audit (`anti_pattern_warnings`)**:
+  - Check `anti_pattern_warnings` first for prior third-party "optimizer" damage requiring remediation: `RwDrv.sys` / `XHCI-IMOD` service or `VulnerableDriverBlocklistEnable == 0` (BYOVD rootkit vector + anti-cheat block), `GameBarPresenceWriter` (`ActivationType == 0` breaking Dual-CCD X3D CCD1 parking), `MaintenanceDisabled == 1` (silently killing periodic SSD TRIM even when `ScheduledDefrag` is enabled), disabled `RSS` or `AutoTuningLevel`, unbound `ms_pacer`, or `bcdedit` `useplatformclock`.
+  - Check Fault Tolerant Heap (`FTH\Enabled`) and shimmed game/benchmark executables under `HKLM:\SOFTWARE\Microsoft\FTH\State` (left over from earlier crashes and permanently degrading heap frame-pacing until cleared).
+- **Network Transport, TCP HoL-Blocking & NIC Posture**:
+  - Check IPv4/IPv6 **TCP Retransmission %** (`Get-NetTCPStatistics`): `> 0.1-0.5%` indicates severe **TCP Head-of-Line (HoL) blocking** (`+40-300 ms` WebSocket order-book freezes on dropped segments even when physical NIC drops are `0`).
+  - Flag active **VPN / tunnel (`WireGuard`/TUN/TAP) `InterfaceMetric` & `MTU`** overriding physical Ethernet metric with `OutboundPacketErrors > 0` or PPPoE/WAN fragmentation (`MTU > 1400`), enabled unused Wi-Fi adapters causing background scan DPCs while wired Ethernet is `Up`, and `.wslconfig` `networkingMode` (`NAT` vs `mirrored`).
+  - Inspect physical NIC Class & NetAdapterCx WDF `D0` power posture (`Device Parameters\WDF\IdleInWorkingState`, Intel `*IdleRestriction`, `PnPCapabilities`, `*InterruptModeration`/`ITR`, `TxIntDelay`, `*ReceiveBuffers`, `*LsoV2*`, `*EEE`, `*FlowControl`), global `RSC`/`PacketCoalescingFilter`/`RSS`/`AutoTuningLevel`, and per-interface `TcpAckFrequency`/`TCPNoDelay`/`TcpDelAckTicks`.
+- **Split-Boot PCIe RefClk Lock (`pcie_refclk_locked`)**: When `IsSystem` (EFI System Partition) and `IsBoot` (Windows OS partition) reside on different physical disks or controllers, `pcie_refclk_locked` is `true` -- freeze `eCLK`, `BCLK`, `Spread Spectrum`, and `PCIe ASPM` at stock Auto to prevent `0xc000000f` boot desynchronization.
+- **Anti-Cheat, Virtualization, Storage & Tools**: Check `hvci_locked` (`vgk` / Riot Vanguard requires VBS/HVCI ON), WSL2/Docker/Hyper-V state, `HiberbootEnabled`, `ntfs_disable_8dot3`, true HAGS (`D3DKMTQueryAdapterInfo`), ReBAR, SSD free space (`< 20%` warning), TRIM (`DisableDeleteNotify == 0`), `MMAgent` (`MemoryCompression` vs `ApplicationLaunchPrefetching`), `SamsungRapid*.sys`, and installed tools (`OCCT`, `y-cruncher`, `MSI Afterburner`, `ZenTimings`, plus HVCI-safe `ZenStates-Core.dll` / `PawnIO` availability for optional ephemeral AMD dual-channel UMC/SPD/SMU telemetry).
 
 Confirm the user's primary **Usage Profile** before moving to Phase 2:
 
 | Profile ID | Target Use Case | Key Policy |
 | :--- | :--- | :--- |
-| `CompetitiveGaming` | Pure low-latency gaming rig | Aggressive idle DPC/telemetry trim while preserving anti-cheat, KGL, TRIM, and `MemoryCompression` |
-| `HybridDevGaming` | Coding, WSL2/Docker, trading + gaming | Preserves virtualization/dev toolchains + generates zero-reboot `Switch-PcMode.ps1` (`Work <-> Gaming`) |
-| `ContentAI` | Rendering, local LLMs/CUDA, compiling | Throughput-first sustained power/thermal curves, large memory stability, zero background starvation |
+| `CompetitiveGaming` | Pure low-latency gaming rig | Aggressive idle DPC/telemetry/FTH trim, 22-key NIC/NDIS low-latency stack, preserves anti-cheat, KGL, TRIM, and `MemoryCompression` |
+| `LowLatencyTrading` | FinTech, WebSocket terminals & trading bots | Full NIC `D0` + `RSC=Disabled` + immediate TCP ACK stack, multi-scheme AC sleep/ASPM/USB lockdown (`SUB_VIDEO` preserved), `W32Time` sync, `IDLEDISABLE=0` boost guard |
+| `HybridDevGaming` | Coding, WSL2/Docker, trading + gaming | Full NIC/NDIS low-latency stack + preserves virtualization/dev toolchains + dynamic-GUID zero-reboot `Switch-PcMode.ps1` (`Work`/`Trading` <-> `Gaming`) |
+| `ContentAI` | Rendering, local LLMs/CUDA, compiling | Throughput-first sustained power/thermal curves, large memory stability, FTH/WU-driver hygiene, zero background starvation |
 | `QuietWorkstation` | Low-noise daily engineering & media | Efficiency-focused horizontal GPU UV plateau, conservative PPT/PL limits, acoustic fan hysteresis |
 
 ---
@@ -62,139 +68,132 @@ Confirm the user's primary **Usage Profile** before moving to Phase 2:
 
 Load only the reference file(s) required for the active workflow.
 
-### 1. CPU-Aware Windows & Workload Optimization
+### 1. CPU-Aware Windows, Low-Latency Network & Trading Optimization
 
 1. Read [references/cpu-topology-matrix.md](references/cpu-topology-matrix.md) and [references/windows-workload-latency.md](references/windows-workload-latency.md).
-2. Run a strictly read-only Dry-Run for the confirmed profile:
+2. Run a strictly read-only Dry-Run for the confirmed profile (adding optional `-NicItrMode Minimal` on `2.5-10 Gbps` heavy bulk-download hosts where `ITR='32'` is preferred over `'0'`, or opt-in `-DisableUnusedGpuHda` only after confirming `0` active child HDMI/DP `AudioEndpoint`s):
    ```powershell
-   powershell -ExecutionPolicy Bypass -File scripts/windows_optimizer.ps1 -Mode DryRun -Profile <CompetitiveGaming|HybridDevGaming|ContentAI|QuietWorkstation>
+   powershell -ExecutionPolicy Bypass -File scripts/windows_optimizer.ps1 -Mode DryRun -Profile <CompetitiveGaming|LowLatencyTrading|HybridDevGaming|ContentAI|QuietWorkstation>
    ```
-3. Present the proposed diff table (scheduled changes vs protected/skipped items such as `$ProtectedServices`, `ScheduledDefrag` TRIM, `MemoryCompression=True` with `ApplicationLaunchPrefetching=False`, and `hvci_locked` preservation) and request explicit user confirmation.
-4. Upon approval, apply with atomic state capture:
+3. Present the proposed diff table and request explicit user confirmation, highlighting:
+   - **Windows & Driver Integrity**: Fault Tolerant Heap disable (`FTH\Enabled = 0`), desktop AC Fast Startup off (`HiberbootEnabled = 0`), 6-key **Windows Update Driver-Overwrite Lock** (`ExcludeWUDriversInQualityUpdate = 1` Policy+UX, `DriverSearching`, `Device Metadata` -- stops silent catalog driver resets while preserving OS security/Defender updates), physical-NIC `NetBIOS` disable (`NetbiosOptions = 2` + `lmhosts` Manual), `fsutil 8dot3name set 1` (never `strip`), `InventorySvc` disable, hardware-conditional `bthserv` protection, bitmask-safe `StickyKeys\Flags`, and multi-scheme AC power lockdown (`IDLEDISABLE=0` boost guard; `SUB_VIDEO` monitor timeout untouched).
+   - **22-Key NIC/WDF `D0` & NDIS/TCP Low-Latency Stack** (`CompetitiveGaming`, `LowLatencyTrading`, `HybridDevGaming` -- shared identically by TCP/TLS WebSockets and UDP games): global `RSC = Disabled` (`-50..250 us` micro-batching fix) + `PacketCoalescingFilter = Disabled` while preserving `RSS = Enabled` and `AutoTuningLevel = normal`; per-interface `TcpAckFrequency = 1`, `TCPNoDelay = 1`, `TcpDelAckTicks = 0` (eliminates `40 ms` `DelayedAckTimeout` + Nagle stalls on WebSockets); exact-type (`REG_SZ` vs `REG_DWORD`) NIC Class & NetAdapterCx WDF `D0` lockdown (`Device Parameters\WDF\IdleInWorkingState = 0`, inverted Intel RTD3 `*IdleRestriction = '1'`, `PnPCapabilities = 56`, `*InterruptModeration = '0'`, `ITR = '0'` or `'32'`, `TxIntDelay = '0'`, `*ReceiveBuffers = '2048'`, `*LsoV2* = '0'`, `*FlowControl = '0'`, `*EEE = '0'`), and L2 discovery unbind (`ms_lldp`, `ms_lltdio`, `ms_rspndr`) while protecting `ms_pacer`.
+   - **Protected Invariants**: `$ProtectedServices`, `ScheduledDefrag` + `MaintenanceDisabled != 1` TRIM, `MemoryCompression = True` (`ApplicationLaunchPrefetching = False`), `hvci_locked`, and kernel-guarded keys (`ucpd.sys` `Policies\Microsoft\Dsh`).
+4. Upon approval, apply with transactional rollback hardening (`try/finally` manifest flush recording entries in `state_backup_<timestamp>.json` only after each mutation succeeds):
    ```powershell
    powershell -ExecutionPolicy Bypass -File scripts/windows_optimizer.ps1 -Mode Apply -Profile <Profile>
    ```
-   This creates a System Restore Point, writes `state_backup_<timestamp>.json`, and generates `Rollback-SiliconForge.ps1` (or restore anytime via `-Mode Rollback -BackupPath <json>`).
-5. On `HybridDevGaming` systems, also generate the non-destructive `Work <-> Gaming` zero-reboot toggle (`Switch-PcMode.ps1`):
+   Restore anytime via `-Mode Rollback -BackupPath <state_backup_timestamp.json>` or generated `Rollback-SiliconForge.ps1`.
+5. On `HybridDevGaming` or `LowLatencyTrading` hosts, generate the dynamic-GUID zero-reboot switcher (`Switch-PcMode.ps1`, discovering duplicated `Ultimate Performance` GUIDs dynamically from `powercfg /list`):
    ```powershell
    powershell -ExecutionPolicy Bypass -File scripts/windows_optimizer.ps1 -Mode GenerateModeSwitcher -Profile HybridDevGaming
    ```
+   For Web/Electron trading terminals, native bots, and WSL2 engines, also surface the runtime advisories from [references/windows-workload-latency.md](references/windows-workload-latency.md) (Chromium `--disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling`, socket `TCP_NODELAY` + `permessage-deflate` OFF, Dual-CCD X3D `CCD0` locality, and WSL2 `networkingMode=mirrored`).
 
-### 2. Mouse, USB/xHCI & DPC/ISR Input-Lag Diagnostics
+### 2. Mouse, USB/xHCI, DPC/ISR & Network Transport Diagnostics
 
-1. Read [references/windows-workload-latency.md](references/windows-workload-latency.md) (USB hop-count topology, 2.4 GHz RF isolation, and DPC/hook diagnostics).
-2. Run the read-only topology, power-flag, IRQ, and hook audit:
+1. Read [references/windows-workload-latency.md](references/windows-workload-latency.md).
+2. Run the read-only USB topology, power-flag, IRQ, hook, FTH, and zero-DNS-hang network transport audit:
    ```powershell
    powershell -ExecutionPolicy Bypass -File scripts/latency_diag.ps1 -AuditOnly -Json
    ```
 3. Analyze and report:
-   - **PCI-to-USB Hop Topology**: Verify high-polling (`1000-8000 Hz`) mice and low-latency wireless dongles sit on **1-hop CPU-direct SoC xHCI** ports (`DEV_15B6/15B7/15B8`) rather than congested **2-hop daisy-chained chipset xHCI** hubs (`DEV_43F7`) or hubs shared with USB 3.x storage / 2.4 GHz audio transceivers.
-   - **Bus Reset & Power Flags**: Check `+/-30 s` clustered `Kernel-PnP 1010/1011` and `USBXHCI 50` resets, plus per-`MI_xx` HID interface `EnhancedPowerManagementEnabled` and `AllowIdleIrpInD3` flags.
-   - **MSI Interrupts & Resident Hooks**: Audit legacy line-based `MSI=0` GPU/HDA devices, CPU0 interrupt saturation, resident `WH_MOUSE_LL` hooks (PowerToys FindMyMouse/MouseHighlighter, TranslucentTB dynamic modes), and MSI Afterburner resident hardware sensor polling.
-4. **Optional Anti-Cheat-Safe Flight Recorder**: To capture intermittent live-game micro-stutters without injecting hooks, ask user confirmation and run:
+   - **PCI-to-USB Hop Topology & Power Flags**: Verify high-polling (`1000-8000 Hz`) mice and wireless dongles sit on **1-hop CPU-direct SoC xHCI** ports (`DEV_15B6/15B7/15B8`) rather than **2-hop chipset xHCI** hubs (`DEV_43F7`) or hubs shared with USB 3.x UASP storage / 2.4 GHz audio transceivers; check clustered `Kernel-PnP 1010/1011` / `USBXHCI 50` resets and per-`MI_xx` HID `EnhancedPowerManagementEnabled` / `AllowIdleIrpInD3` flags.
+   - **Network HoL-Blocking, Coalescing & Booster Damage**: Report IPv4/IPv6 TCP Retransmission %, WireGuard/VPN metric & `MTU` (`1380-1400` PPPoE fix) HoL-blocking, NIC `RSC` / WDF `IdleInWorkingState` / `InterruptModeration` posture, FTH-shimmed executables, unused dGPU PCI HDA functions (`0` child endpoints), and any `anti_pattern_warnings`.
+   - **MSI Interrupts & Resident Hooks**: Audit legacy `MSI=0` GPU/HDA devices, manual NIC/Wi-Fi `AssignmentSetOverride` core pinning, CPU0 interrupt saturation, resident `WH_MOUSE_LL` hooks, and unstripped MSI Afterburner sensor polling.
+4. **Optional Anti-Cheat-Safe Flight Recorder**: For intermittent live micro-stutters, obtain user confirmation and run:
    ```powershell
    powershell -ExecutionPolicy Bypass -File scripts/latency_diag.ps1 -StartFlightRecorder -DurationSeconds 300
-   # Stop early or finalize report:
    powershell -ExecutionPolicy Bypass -File scripts/latency_diag.ps1 -StopFlightRecorder
    ```
-   This compiles `assets/MouseDiagCollector.cs` (passive `RIDEV_INPUTSINK | RIDEV_DEVNOTIFY` Raw Input interval monitor up to 8000 Hz with zero `WH_MOUSE_LL` hooks + 10 ms scheduler-jitter watchdog) alongside the ~72 MB RAM-only circular WPR profile `assets/UsbMouseDpc.wprp`.
+   Compiles `assets/MouseDiagCollector.cs` (passive `RIDEV_INPUTSINK | RIDEV_DEVNOTIFY` Raw Input monitor up to 8000 Hz, zero `WH_MOUSE_LL` hooks, 10 ms scheduler-jitter watchdog) alongside the ~72 MB RAM circular WPR profile `assets/UsbMouseDpc.wprp`.
 
-### 3. UEFI / BIOS Tweaking & REA Multi-Vendor Binary Analysis
+### 3. UEFI / BIOS Tweaking, 11-Gate Patching & REA Multi-Vendor Binary Analysis
 
 1. Read [references/bios-uefi-rea-pipeline.md](references/bios-uefi-rea-pipeline.md).
-2. Enforce pre-flight hardware locks from Phase 1 before authoring any BIOS plan or patch spec:
-   - When `pcie_refclk_locked == true`, leave `eCLK`, `BCLK`, `Spread Spectrum`, and `PCIe ASPM` untouched.
-   - Keep `SVM` / `VMX` enabled when WSL2, Docker, Hyper-V, VBS/HVCI, or Riot Vanguard is present.
-   - Keep `fTPM` / PTT and Secure Boot enabled; check active PnP devices before disabling any onboard SATA, LAN/Wi-Fi, Bluetooth, Audio, or USB controller.
+2. Enforce pre-flight hardware locks from Phase 1 (`pcie_refclk_locked` freezes `eCLK`/`BCLK`/`Spread Spectrum`/`PCIe ASPM`; preserve `SVM`/`VMX` for WSL2/Docker/HVCI/Vanguard; preserve `fTPM`/PTT, Secure Boot, and active PnP controllers). On elevated AMD Ryzen hosts where `ZenStates-Core.dll` (`PawnIO`) is detected, optionally run an **ephemeral read-only** dual-channel UMC (`Ch A` vs `Ch B` `tPHYRDL` skew), DDR5 SPD5118 temperature, and SMU per-core CO (`RSMU 0xD5`) check prior to BIOS planning.
 3. Route strictly by vendor tier:
    - **Tier 1 -- ASUS AMI Aptio V (`.CMO` / `.CMOS` + `1_setting.txt` + `.CAP`)**:
-     1. Extract the HII/IFR database and `Setup` / `ProfileData` PE32+ DXEs from the `.CAP` image:
+     1. Extract HII/IFR (`40B` `UINT16 String[20]` width & `SuppressIf`-propagated submenus) and `Setup` / `ProfileData` PE32+ DXEs from `.CAP`:
         ```powershell
         python scripts/bios_firmware_hii.py extract-hii <BIOS.CAP> --out <scratch_hii.json>
         python scripts/bios_firmware_hii.py extract-dxe <BIOS.CAP> --out-dir <scratch_dxe>
         ```
-     2. Inspect the exported profile header/build token and verify 100% `#pragma pack(1)` struct-to-binary schema alignment:
+     2. Inspect the profile header/build token and verify 100% `#pragma pack(1)` struct-to-binary schema alignment:
         ```powershell
         python scripts/bios_cmo_tool.py inspect <STOCK.CMOS>
         python scripts/bios_cmo_tool.py verify-schema <STOCK.CMOS>
         ```
-     3. Verify `Setup.efi` encoding rules (`0x68`-byte descriptor table and dual-field `EFI_IFR_NUMERIC` + 40-byte UTF-16LE `String[20]` step scaling). If a BIOS build's descriptor offsets or scaling differ, inspect the extracted `Setup` PE32+ binary with **REA (`reverse-engineer-anything` MCP)** (`open_binary`, `procedure_pseudo_code`) to confirm exact encoding before patching.
-     4. Apply the JSON patch specification across all **10 Fail-Closed Gates** into a new `TUNED.CMO` file (never overwriting stock) and review the diff:
+     3. Verify `Setup.efi` `0x68`-byte descriptor scaling (using **REA `reverse-engineer-anything` MCP** `open_binary` / `procedure_pseudo_code` if offsets differ).
+     4. Apply the JSON patch specification across all **11 Fail-Closed Gates** (including **Gate 11**: blocking Class 1 pre-watchdog early-PMU DDRPHY/ODT/addressing POST-brick settings -- manual `ARdPtrInitVal`/`tPHYRDL`, `Crosshair Tweak`, `Bank Swap = Swap APU` on `>= 64 GB` Dual-Rank, and `tRFC < 160 ns` without explicit physical Hynix A-die confirmation because SPD5118 cannot distinguish 16Gb M-die from A-die; enforcing `<Timing>Ctrl` pairing, `OCMR` `W`/`A` vs `CBS`/`AOD` `mW`/`mA` PBO unit checks, and Class 2 UMC 1-group isolation under `Mem Over Clock Fail Count <= 2`):
         ```powershell
         python scripts/bios_cmo_tool.py patch <STOCK.CMOS> --spec <patch_spec.json> --out <TUNED.CMO>
         python scripts/bios_cmo_tool.py diff <STOCK.CMOS> <TUNED.CMO>
         ```
+     5. If an experimental `.CMO` ever fails POST / requires `Clear CMOS`, immediately quarantine and flush it from the USB drive so it cannot be accidentally reloaded:
+        ```powershell
+        python scripts/bios_cmo_tool.py quarantine-usb --path <BAD_PROFILE_ON_USB.CMO>
+        ```
    - **Tier 2 -- MSI / Gigabyte / ASRock / Unmatched UEFI Images via REA MCP**:
-     1. Unpack PE32+ DXE modules (`Setup`, vendor OC profile loader DXEs) from the firmware image:
-        ```powershell
-        python scripts/bios_firmware_hii.py extract-dxe <FIRMWARE.ROM> --out-dir <scratch_dxe>
-        ```
-     2. Invoke **REA (`reverse-engineer-anything` MCP)** (`open_binary`, `search_strings`, `find_xrefs_to_name`, `procedure_pseudo_code`, `trace_native_values`) on the extracted profile DXE and `Setup` binary to recover the container header, compression scheme, NVRAM VarStore mapping, and CRC/HMAC algorithm. *(If REA MCP tools are missing in the environment, run `npx -y rea-agents doctor` to check readiness or advise `npx -y rea-agents setup --client <codex|claude_code|antigravity|cursor>`.)*
-     3. **Fail-Closed Binary Gate**: Emit a binary profile ONLY if re-encoding the user's unmodified stock profile passes **100% byte-identical + CRC round-trip verification**. If any byte, scaling rule, or checksum is uncertain -- or if REA is unavailable -- **fail closed immediately** to exact vendor menu breadcrumbs and option values via:
-        ```powershell
-        python scripts/bios_firmware_hii.py extract-hii <FIRMWARE.ROM> --out <hii.json>
-        python scripts/bios_firmware_hii.py search-hii <hii.json> --query "<setting>"
-        ```
-   - **Tier 3 -- No BIOS Files Provided Yet**:
-     - Generate an architecture-exact BIOS target table for the detected CPU/RAM/board and give concise FAT32 USB export instructions (profile binary + text settings export + matching official firmware file) to upgrade to Tier 1 or Tier 2.
+     1. Extract PE32+ DXE modules (`python scripts/bios_firmware_hii.py extract-dxe <FIRMWARE.ROM> --out-dir <scratch_dxe>`) and inspect profile/Setup DXEs with **REA MCP** (`open_binary`, `search_strings`, `find_xrefs_to_name`, `procedure_pseudo_code`, `trace_native_values`; check readiness via `npx -y rea-agents doctor` if missing).
+     2. **Fail-Closed Binary Gate**: Emit a binary profile ONLY if re-encoding unmodified stock passes **100% byte-identical + CRC round-trip verification**; otherwise output exact HII menu breadcrumbs (`extract-hii` + `search-hii`).
+   - **Tier 3 -- No BIOS Files Provided Yet**: Output an architecture-exact BIOS target table and concise FAT32 USB export steps to upgrade to Tier 1/2.
 
 ### 4. Safe GPU Overclocking, Undervolting & Fan Curves
 
-1. Read [references/overclocking-gpu.md](references/overclocking-gpu.md).
-2. Verify external validation and persistence tools:
-   ```powershell
-   python scripts/stress_orchestrator.py check-tools
-   ```
-   If `OCCT` or `MSI Afterburner` is missing, ask user permission before running `winget` or official portable download steps.
-3. **NVIDIA GeForce (`VEN_10DE`) Automated Watchdog Pipeline**:
-   - Capture baseline telemetry and mandatory stock NVAPI backup:
+1. Read [references/overclocking-gpu.md](references/overclocking-gpu.md) and run `python scripts/stress_orchestrator.py check-tools` (ask before installing missing tools).
+2. **NVIDIA GeForce (`VEN_10DE`) Automated Watchdog Pipeline**:
+   - Capture baseline telemetry (including NVAPI `FanCoolers` state; optional direct cooler control and `restore-fan-auto` back to VBIOS firmware auto are supported in `gpu_nvidia_oc.py`) and mandatory stock NVAPI backup:
      ```powershell
      python scripts/gpu_nvidia_oc.py telemetry
      python scripts/gpu_nvidia_oc.py backup --out stock_nvapi_backup.json
      ```
-   - Run watchdog-supervised sweeps (inline `nvcuda.dll` PTX `--worker` with automatic stock restore on timeout/TDR):
-     1. `python scripts/gpu_nvidia_oc.py sweep-vram --backup stock_nvapi_backup.json` -- measures 128-bit SplitMix bit-exact integrity + `GB/s` GDDR ECC link-retry regressions and applies the mandatory `P2 -> P0` `-400..-600 MHz` backoff guardband before 3D loads.
-     2. `python scripts/gpu_nvidia_oc.py sweep-core --backup stock_nvapi_backup.json` (and `apply-vf --backup stock_nvapi_backup.json` / `bench`) -- shapes the 127-point VF table with a **zero-stretch horizontal UV plateau** (`delta = target_mhz - base_mhz` for `v >= cap_mv`, preventing NAFLL clock stretching) and a **partial-load 3D boost ceiling clamp** (`fracture_mhz - 90 MHz` flat cap across `>= 1015 mV` to prevent light-load UE5 Vmin crashes), tested under FP32+SFU+INT32 golden-hash and `dI/dt` Vdroop transients.
-   - Validate full 3D/VRAM stability under `OCCT 3D Adaptive Variable` (`20% -> 100%`) and `OCCT VRAM` (`85%`) plus `python scripts/stress_orchestrator.py check-whea`.
-   - Stage validated profiles into MSI Afterburner `Profile3` (Max Validated Perf) and `Profile4` (Quiet Undervolt) without touching `[Startup]` until verified and approved:
+   - Run watchdog-supervised inline `nvcuda.dll` PTX sweeps (auto-restoring stock on timeout/TDR):
+     1. `python scripts/gpu_nvidia_oc.py sweep-vram --backup stock_nvapi_backup.json` -- 128-bit SplitMix integrity + `GB/s` GDDR ECC link-retry check + mandatory `P2 -> P0` `-400..-600 MHz` backoff guardband.
+     2. `python scripts/gpu_nvidia_oc.py sweep-core --backup stock_nvapi_backup.json` (and `apply-vf --backup stock_nvapi_backup.json` / `bench`) -- shapes the 127-point VF curve with a **zero-stretch horizontal UV plateau** (`v >= cap_mv`) and **partial-load 3D ceiling clamp** (`fracture_mhz - 90 MHz` across `>= 1015 mV` preventing light-load UE5 Vmin crashes).
+   - Generate standalone `gpu-3d-adaptive` (`20% -> 100%`) and standalone `gpu-vram` (`85%`) OCCT validation schedules (or combined `gpu-3d-vram`) and verify `WHEA == 0`:
+     ```powershell
+     python scripts/stress_orchestrator.py occt-core-cycle-config --profile gpu-3d-adaptive
+     python scripts/stress_orchestrator.py occt-core-cycle-config --profile gpu-vram --vram-percent 85
+     python scripts/stress_orchestrator.py check-whea
+     ```
+   - Stage validated profiles into MSI Afterburner `Profile3` / `Profile4` without touching `[Startup]` until verified and approved:
      ```powershell
      python scripts/afterburner_profile.py inspect
      python scripts/afterburner_profile.py unlock-buttons
-     python scripts/afterburner_profile.py write-profile --slot 3 --offset-mhz <MHZ> --fracture-mhz <MHZ> --mem-offset-mhz <MHZ>
+     python scripts/afterburner_profile.py write-profile --slot 3 --offset-mhz <MHZ> --fracture-mhz <MHZ> --mem-offset-mhz <MHZ> --strip-sensor-polling
      python scripts/afterburner_profile.py generate-apply-task --slot 3
      ```
-     Use zero-DPC apply-and-exit (`-Profile3 -q`) when running VBIOS hardware auto fans, or stripped-sensor resident `/s` mode when a custom `SwAutoFanControlCurve` software fan curve is active.
-4. **AMD Radeon (`VEN_1002`) & Intel Arc (`VEN_8086`)**:
-   - Follow the hybrid Adrenalin/`ADLX`/Afterburner `VEN_1002` and Intel `IGCL` tuning & VRAM ECC regression playbooks in [references/overclocking-gpu.md](references/overclocking-gpu.md), gated by the identical `OCCT 3D Adaptive Variable` + `OCCT VRAM` + `check-whea` verification.
+     Use zero-DPC apply-and-exit (`-Profile3 -q`) with VBIOS hardware auto fans, or resident `/s` mode when `--fan-curve` is active (`--strip-sensor-polling` sets `HwPollPeriod=2000`, `StartMinimized=1`, `NormalizedTotalPowerMonitoring=0`, `UnlockVoltageMonitoring=0`, and demotes non-GPU `Sources=` polling while preserving GPU temperature for `SwAutoFanControlCurve`).
+3. **AMD Radeon (`VEN_1002`) & Intel Arc (`VEN_8086`)**: Follow the Adrenalin/`ADLX`/Afterburner and Intel `IGCL` playbooks in [references/overclocking-gpu.md](references/overclocking-gpu.md), gated by `gpu-3d-adaptive` + `gpu-vram` + `check-whea`.
 
 ### 5. Safe CPU & RAM Overclocking with Crash-Resilient Convergence
 
-1. Read [references/overclocking-cpu-ram.md](references/overclocking-cpu-ram.md).
-2. Confirm `OCCT` and `y-cruncher` availability via `python scripts/stress_orchestrator.py check-tools` (ask before installing).
-3. Apply bounded architecture-safe BIOS parameters (via Workflow 3):
-   - **CPU**: Respect `pcie_refclk_locked`; on AMD Ryzen/X3D disable unstable `Medium Load Boostit` / aggressive `+200 MHz` overrides on dual-CCD bins, set cooler-matched `PPT/TDC/EDC`, and seed per-core Curve Optimizer via the **SP/VID Inverse-Headroom Rule** (smallest negative CO on highest-SP/highest-MHz and shared-rail lowest-VID cores); on Intel LGA1700/1851 enforce Intel Default `ICCMax`/`PL1`/`PL2`, `Vcore <= 1.40V` Vmin-shift cap, and `IA CEP` + `AC/DC Loadline` alignment with per-point V/F offsets.
-   - **RAM / IMC**: Enforce `UCLK=MEMCLK 1:1` on AM5 (`3000 MHz` for DDR5-6000, avoiding AGESA 64 GB Dual-Rank `1:2` fallback), `MCR == Power Down Enable` lockstep across all VarStores, thermal-aware `tREFI` (`50000` cooled vs `32768` when GPU exhaust heats SPD `> 58-60 C`), and hard `VSOC <= 1.30V` on X3D (or bounded `Gear 2` `VCCSA`/`VDDQ_TX`/`VDD2` on Intel).
-4. **CPU Per-Core Convergence Gate**:
-   - Generate the `1 Min/Core`, `1 Thread/Core` (`CpuOnlyOcct`, `Normal`, `Variable`) schedule and after any error or `Kernel-Power 41` reset parse `%TEMP%\OCCT\State\schedule_execution*.json` to pinpoint the exact failing physical core `#N` and deterministic backoff (`+10` hard reset, `+8..10` sustained error, `+6..8` handoff):
-     ```powershell
-     python scripts/stress_orchestrator.py occt-core-cycle-config
-     python scripts/stress_orchestrator.py parse-occt-crash
-     ```
-5. **RAM / IMC / Interconnect Gate**:
-   - Generate and execute the bounded `80% FreeRAM` (`16..46 GiB`) headless `y-cruncher` suite (`VT3 FFTv4 N63 SVT SNT BKT`), verify zero errors AND zero `FFTv4` iteration speed regression (silent FCLK/IMC link-retry / DIMM thermal check), and assert `WHEA == 0`:
-     ```powershell
-     python scripts/stress_orchestrator.py ycruncher-cmd
-     python scripts/stress_orchestrator.py parse-ycruncher-log <ycruncher.log>
-     python scripts/stress_orchestrator.py check-whea
-     ```
+1. Read [references/overclocking-cpu-ram.md](references/overclocking-cpu-ram.md) and confirm `OCCT` + `y-cruncher` via `python scripts/stress_orchestrator.py check-tools`.
+2. Apply bounded architecture-safe BIOS parameters (via Workflow 3):
+   - **CPU**: Respect `pcie_refclk_locked`; on AMD Ryzen/X3D disable `Medium Load Boostit` / aggressive `+200 MHz` dual-CCD overrides, keep `CPU LLC = Auto` and `DF Cstates = Auto` (using `SoC/Uncore OC Mode = Enabled` to pin `FCLK`/`UCLK` without breaking CCD1 parking), and seed per-core Curve Optimizer using **both** the **SP/VID Inverse-Headroom Rule** (conservative CO on highest-SP/highest-MHz and lowest-VID cores) **and** the **Weakest-Silicon Lowest-`SP` Outlier Rule** (cores `>= 3 SP` below CCD median carry high factory VID to compensate for leaky silicon and also require conservative `-8..-10` CO). On Dual-CCD X3D games, clamp worker pools (`RendererWorkerCount <= 8`) to V-Cache `CCD0`. On Intel LGA1700/1851 enforce Intel Default `ICCMax`/`PL1`/`PL2`, `Vcore <= 1.40V`, and `IA CEP` + `AC/DC Loadline` alignment.
+   - **RAM / IMC**: Enforce `UCLK=MEMCLK 1:1` (`3000 MHz` for DDR5-6000), `MCR == Power Down Enable` lockstep, thermal-aware `tREFI` (`50000-65535` only when SPD `<= 50 C`, `32768` if `> 58-60 C`), `VSOC <= 1.30V` on X3D, and Gate 11 Class 2 single-group iteration with `Mem Over Clock Fail Count <= 2`.
+3. **CPU Per-Core & RAM/IMC Convergence Gates**:
+   ```powershell
+   python scripts/stress_orchestrator.py occt-core-cycle-config
+   python scripts/stress_orchestrator.py parse-occt-crash
+   python scripts/stress_orchestrator.py ycruncher-cmd
+   python scripts/stress_orchestrator.py parse-ycruncher-log --logfile <ycruncher.log>
+   python scripts/stress_orchestrator.py check-whea
+   ```
+   Require zero errors, zero `FFTv4` iteration speed regression, and `WHEA == 0`.
 
 ---
 
-## Hard Safety Guardrails & Forbidden Snake-Oil Summary
+## Forbidden Anti-Examples (DO NOT APPLY -- Tweaks That Only Cause Harm)
 
-Never recommend or apply any item on this blacklist (full technical proofs in [references/windows-workload-latency.md](references/windows-workload-latency.md)):
+Never recommend or apply any item below, and warn immediately when `anti_pattern_warnings` detects them on a host (full proofs in [references/windows-workload-latency.md](references/windows-workload-latency.md) and [references/bios-uefi-rea-pipeline.md](references/bios-uefi-rea-pipeline.md)):
 
-- **Forbidden Boot & Kernel Tweaks**: `bcdedit` timer overrides (`useplatformclock yes`, `disabledynamictick yes`, `tscsyncpolicy`), disabling `pagefile.sys`, arbitrary `Win32PrioritySeparation` hex myths, manual CPU-core IRQ affinity pinning on X3D/Hybrid CPUs, or invasive process-handle affinity tools (`CPUSetSetter`) on anti-cheat titles.
-- **Forbidden Memory & Storage Mutations**: Stopping `SysMain` wholesale (keep `SysMain` running with `MemoryCompression` ON; disable only `ApplicationLaunchPrefetching`/`ApplicationPreLaunch`), disabling SSD TRIM (`ScheduledDefrag`), running SSDs below `15-20%` free capacity without warning, or treating RAM-cache filter drivers (`SamsungRapid*.sys`) as real NVMe/SATA speedup.
-- **Forbidden Security & Workload Breakage**: Disabling Defender Real-Time Protection, disabling HVCI/VBS when `hvci_locked` (Riot Vanguard) is true, disabling `fTPM`/Secure Boot, disabling `SVM`/`VMX` on WSL2/Docker hosts, or enabling BIOS `"X3D Turbo Mode"`.
-- **Forbidden Firmware & Overclocking Shortcuts**: Overwriting stock `.CMO`/`.CMOS` files, emitting binary vendor BIOS profiles without 100% lossless round-trip + CRC verification, mutating `eCLK`/`BCLK`/`ASPM` when `pcie_refclk_locked` is true, exceeding `VSOC <= 1.30V` (X3D) or `Vcore <= 1.40V` (Intel), desyncing `MCR` from `Power Down Enable`, using negative VF cliffs that induce NAFLL clock stretching, or promoting unvalidated OC profiles directly to `[Startup]`.
+- **`XHCI-IMOD` / `RwDrv.sys` MMIO Hacks + `VulnerableDriverBlocklistEnable = 0`**: Loading `RW-Everything` (`RwDrv.sys`) to zero xHCI `IMODI` opens a Bring-Your-Own-Vulnerable-Driver (BYOVD) kernel exploit vector, triggers Riot Vanguard (`vgk`) / FACEIT / EAC / BattlEye blocks, risks xHCI bus hangs, and is pointless on Windows 11 (`usbxhci.sys` already defaults to `50 us` = `20,000 IRQ/s`, 2.5x faster than `8000 Hz` mice).
+- **`GameBarPresenceWriter` (`ActivationType = 0` or Binary Rename) & BIOS `"X3D Turbo Mode"`**: Disabling `Windows.Gaming.GameBar.PresenceServer.Internal.PresenceWriter` blinds `amd3dvcacheSvc` to foreground game launches, breaking Dual-CCD X3D (`7900X3D`/`7950X3D`/`9900X3D`/`9950X3D`) CCD1 core parking even when `GameDVR_Enabled = 1`. `"X3D Turbo Mode"` amputates SMT/CCD1 cores.
+- **`MaintenanceDisabled = 1` & Live `fsutil 8dot3name strip`**: Setting `Schedule\Maintenance\MaintenanceDisabled = 1` kills the Windows Maintenance coordinator and **silently stops periodic NVMe/SATA SSD TRIM** even while `ScheduledDefrag` appears `Ready`. Running `fsutil 8dot3name strip` on a live installed OS corrupts MSI installer short paths (use only `fsutil 8dot3name set 1`).
+- **`service-list-builder` Whitelist Wipes, `NSudo` `.exee`/`.dlll` Renaming, `mcupdate_*.dll` Removal & `SysMain` Stop**: Bulk-disabling unlisted services, stripping PnP `UpperFilters`/`LowerFilters`, or renaming `System32` binaries/microcode breaks WSL2, Hyper-V, VPNs, anti-cheat, SFC/DISM servicing, and CPU errata fixes for zero gain over sleeping `Manual` services (`0%` DPC). Keep `SysMain` running with `MemoryCompression = True` (disable only `ApplicationLaunchPrefetching`).
+- **Harmful Network "Tweaks" -- Disabling `RSS`, `TCP/UDP Checksum Offload`, `ms_pacer`, or `AutoTuningLevel`, Shrinking `*ReceiveBuffers` (`128/256`), or Intel `*IdleRestriction = '0'`**: Disabling `RSS` forces all network DPCs onto CPU0; disabling `Checksum Offload` wastes CPU cycles and degrades RSS hashing; unbinding `ms_pacer` breaks QoS/DSCP (`0%` bandwidth is reserved by default); disabling `AutoTuningLevel` clamps TCP `RWIN` to `64 KB` and stalls exchange/WAN feeds; shrinking `*ReceiveBuffers` causes burst drops and `+40-300 ms` TCP HoL stalls (`2048` slots add `0 us` delay under `ITR=0`); setting inverted Intel `*IdleRestriction = '0'` *enables* 5s RTD3 NIC sleep (`'1'` blocks sleep).
+- **`Curve Shaper` via `SMUDebugTool` on Zen 4 & Startup SMU Daemons**: Zen 4 SMU microcode rejects Curve Shaper (`RSMU 0x84/0xA6 -> CMD_REJECTED_PREREQ 0xFD`) despite a misleading zero-filled `SMUDebugTool` UI tab; never use `SMUDebugTool` `Apply on Startup` for 24/7 persistence (use `ZenStates-Core`/`PawnIO` only for ephemeral readback and commit 24/7 settings in UEFI).
+- **Dangerous Storage, GPU & Security Hacks (`CacheIsPowerProtected = 1` without UPS, `DisableDynamicPstate = 1`, Exploit/Defender/HVCI Disable)**: `CacheIsPowerProtected = 1` suppresses NVMe/SATA `FLUSH_CACHE` barriers, corrupting NTFS and WSL2 `ext4.vhdx` on crashes/resets; `DisableDynamicPstate = 1` forces 24/7 desktop GPU `P0` idle heat instead of per-game *Prefer Maximum Performance*; never disable Defender RTP, `DEP/CFG/ASLR`, `fTPM`/Secure Boot, `SVM`/`VMX` on WSL2 hosts, HVCI when `hvci_locked` is true, or `pagefile.sys`.
+- **Forbidden Boot, Timer, Affinity & Pre-Watchdog BIOS Overrides**: `bcdedit` timer overrides (`useplatformclock yes` forcing slow MMIO HPET over TSC, `disabledynamictick yes`, `tscsyncpolicy`), `msisadrv` disablement, `IDLEDISABLE = 1` (clamps Zen 4/5 PBO single-core boost to base clock), `Win32PrioritySeparation` myths, `ReservedCpuSets`/`AutoGpuAffinity`/protected-handle affinity exploits, AM5 Class 1 early-PMU POST-brick overrides (`ARdPtrInitVal`, `Crosshair Tweak`, `Bank Swap = Swap APU` on 64 GB Dual-Rank, unconfirmed `< 160 ns` `tRFC`, `DF Cstates = Disabled` on 2-CCD X3D), overwriting stock `.CMO`/`.CMOS`, unverified binary BIOS profiles, mutating `eCLK`/`BCLK`/`ASPM` under `pcie_refclk_locked`, exceeding `VSOC <= 1.30V` (X3D) or `Vcore <= 1.40V` (Intel), desyncing `MCR` from `Power Down Enable`, negative VF cliffs causing NAFLL stretch, or unvalidated `[Startup]` OC promotion.

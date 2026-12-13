@@ -8,7 +8,9 @@ Zero-C-dependency Python 3 stdlib CLI implementing:
 - 72-byte $ProfileData v4 header decoding (board model @0x0F, BIOS build token @0x38).
 - Embedded #pragma pack(1) C typedef struct schema parser and 100% section size verifier.
 - Setup.efi 0x68-byte OCMR numeric textbox descriptor scanner and 0x22240 dual-field math.
-- Declarative JSON patch engine enforcing all 10 Fail-Closed BIOS Safety Gates.
+- Declarative JSON patch engine enforcing all 11 Fail-Closed BIOS Safety Gates (including
+  Gate 11 AM5 Pre-Watchdog Early-PMU POST-Brick & SPD5118 M-Die/A-Die Ambiguity protection)
+  plus `quarantine-usb` post-brick USB profile quarantine.
 """
 
 from __future__ import annotations
@@ -21,10 +23,11 @@ import os
 import pathlib
 import re
 import struct
+import subprocess
 import sys
 import tempfile
 import uuid
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 
 # ---------------------------------------------------------------------------
@@ -690,6 +693,11 @@ def select_cmo_stream(raw: bytes, slot: Optional[str] = None) -> Tuple[bytes, st
 
 def parse_profile_header(dec: bytes) -> Dict[str, Any]:
     """Parse the $ProfileData binary header (v4 72-byte or legacy v<4 65-byte)."""
+    if not isinstance(dec, (bytes, bytearray, memoryview)):
+        raise TypeError(
+            f"parse_profile_header() expected decompressed bytes/bytearray, got {type(dec).__name__}"
+        )
+    dec = bytes(dec)
     if len(dec) < 0x48 or dec[:12] != PROFILE_MAGIC:
         raise ValueError("Decompressed payload does not start with '$ProfileData' magic")
     fmt_ver = dec[0x0C]
@@ -826,11 +834,56 @@ def format_hex_like_template(raw_bytes: bytes, template_str: str) -> str:
     return "".join(out_chars)
 
 
-def parse_decompressed_cmo(dec: bytes) -> Dict[str, Any]:
-    """Decode header, C schema, and $ProfileData(...) hex sections from decompressed .CMO."""
-    hdr = parse_profile_header(dec)
+def _coerce_cmo_decompressed_stream(
+    raw_or_tuple: Any,
+    slot: Optional[str] = None,
+    allow_path: bool = False,
+) -> Tuple[bytes, str, Optional[bytes]]:
+    """Resolve raw/compressed/decompressed .CMO/.CMOS bytes or select_cmo_stream() tuple into (dec_bytes, label, comp_bytes)."""
+    src_label = "CMO"
+    if allow_path and isinstance(raw_or_tuple, (str, os.PathLike)):
+        p = pathlib.Path(raw_or_tuple)
+        raw_b = p.read_bytes()
+        src_label = p.name
+    elif (
+        isinstance(raw_or_tuple, tuple)
+        and len(raw_or_tuple) == 2
+        and isinstance(raw_or_tuple[0], (bytes, bytearray, memoryview))
+    ):
+        raw_b = bytes(raw_or_tuple[0])
+        src_label = str(raw_or_tuple[1])
+    elif isinstance(raw_or_tuple, (bytes, bytearray, memoryview)):
+        raw_b = bytes(raw_or_tuple)
+    else:
+        expected = "path, bytes/bytearray, or (bytes, label) tuple" if allow_path else "bytes/bytearray or (bytes, label) tuple"
+        raise TypeError(f"Expected {expected} from select_cmo_stream(), got {type(raw_or_tuple).__name__}")
+
+    if raw_b[:16] == CMOS_BMC_MAGIC:
+        cmo_comp, cmos_lbl = select_cmo_stream(raw_b, slot=slot)
+        dec_b = efi_decompress(cmo_comp, tiano=False)
+        return dec_b, cmos_lbl, cmo_comp
+
+    if raw_b[:12] == PROFILE_MAGIC:
+        return raw_b, src_label, None
+
+    if len(raw_b) >= 8:
+        comp_sz, orig_sz = struct.unpack_from("<II", raw_b, 0)
+        if 0 < comp_sz <= len(raw_b) - 8 and 0x48 <= orig_sz <= 64 * 1024 * 1024:
+            dec_b = efi_decompress(raw_b, tiano=False)
+            return dec_b, src_label, raw_b
+
+    return raw_b, src_label, None
+
+
+def parse_decompressed_cmo(
+    dec: Union[bytes, bytearray, memoryview, Tuple[bytes, str]],
+    slot: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Decode header, C schema, and $ProfileData(...) hex sections (transparently decompresses .CMO/.CMOS or select_cmo_stream() tuples)."""
+    dec_b, src_label, comp_b = _coerce_cmo_decompressed_stream(dec, slot=slot, allow_path=False)
+    hdr = parse_profile_header(dec_b)
     hdr_len = hdr["header_len"]
-    txt = dec[hdr_len:].decode("ascii")
+    txt = dec_b[hdr_len:].decode("ascii")
     first_sec = txt.find("$ProfileData(")
     if first_sec == -1:
         raise ValueError("No $ProfileData(<STRUCT>) sections found in payload")
@@ -848,9 +901,11 @@ def parse_decompressed_cmo(dec: bytes) -> Dict[str, Any]:
         tmpl = m.group(3)
         raw_sec = bytes.fromhex(tmpl)
         calc_sz = struct_defs[sname]["size"] if sname in struct_defs else None
+        sec_buf = bytearray(raw_sec)
         sections[sname] = {
             "name": sname,
-            "bytes": bytearray(raw_sec),
+            "bytes": sec_buf,
+            "data": sec_buf,
             "template": tmpl,
             "actual_size": len(raw_sec),
             "schema_size": calc_sz,
@@ -859,8 +914,11 @@ def parse_decompressed_cmo(dec: bytes) -> Dict[str, Any]:
         section_order.append(sname)
 
     return {
+        "source_label": src_label,
+        "compressed_stream": comp_b,
+        "decompressed_bytes": dec_b,
         "header": hdr,
-        "header_bytes": dec[:hdr_len],
+        "header_bytes": dec_b[:hdr_len],
         "body_text": txt,
         "matches": matches,
         "struct_defs": struct_defs,
@@ -868,6 +926,18 @@ def parse_decompressed_cmo(dec: bytes) -> Dict[str, Any]:
         "sections": sections,
         "section_order": section_order,
     }
+
+
+def load_cmo_profile(
+    source: Union[str, os.PathLike, bytes, bytearray, memoryview, Tuple[bytes, str]],
+    slot: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Convenience loader accepting a .CMO/.CMOS file path, raw/compressed/decompressed bytes, or select_cmo_stream() tuple."""
+    dec_b, src_label, comp_b = _coerce_cmo_decompressed_stream(source, slot=slot, allow_path=True)
+    parsed = parse_decompressed_cmo(dec_b)
+    parsed["source_label"] = src_label
+    parsed["compressed_stream"] = comp_b
+    return parsed
 
 
 def rebuild_decompressed_cmo(parsed: Dict[str, Any]) -> bytes:
@@ -1204,6 +1274,218 @@ def _find_companion_value_field(
     return None
 
 
+CLASS2_UMC_SUBTIMING_STEMS = {
+    "tref",
+    "trefi",
+    "trfc",
+    "trfc1",
+    "trfc2",
+    "trfcsb",
+    "tccd",
+    "tccd_l",
+    "tccdl",
+    "tccd_l_wr",
+    "tccdl_wr",
+    "tccd_l_wr2",
+    "tccdl_wr2",
+    "trdrdscl",
+    "twrwrscl",
+    "trdrdsc_l",
+    "twrwrsc_l",
+    "trdrdsd",
+    "trdrddd",
+    "twrwrsd",
+    "twrwrdd",
+    "trdrdsc",
+    "twrwrsc",
+    "trrd",
+    "trrds",
+    "trrdl",
+    "trrd_s",
+    "trrd_l",
+    "tfaw",
+    "twtr",
+    "twtrs",
+    "twtrl",
+    "twtr_s",
+    "twtr_l",
+    "trtp",
+    "twr",
+    "trdwr",
+    "twrrd",
+    "trc",
+}
+
+
+def _normalize_timing_stem(field_name: str) -> str:
+    s = field_name.strip()
+    for prefix in ("CbsCmnMemTiming", "AodMemTiming", "CbsCmnMem", "AodMem"):
+        if s.startswith(prefix) and len(s) > len(prefix):
+            s = s[len(prefix) :]
+            break
+    for suffix in ("_String", "String", "CtrlDdr", "CtlDdr", "Ddr", "Ctrl", "Ctl"):
+        if s.endswith(suffix) and len(s) > len(suffix):
+            s = s[: -len(suffix)]
+            break
+    return s.rstrip("_").lower()
+
+
+def _find_companion_ctrl_field(
+    fields_map: Dict[str, Dict[str, Any]], val_field: str
+) -> Optional[str]:
+    if val_field.endswith(("CtrlDdr", "CtlDdr", "Ctrl", "Ctl")):
+        return None
+    cands: List[str] = []
+    if val_field.endswith("Ddr") and len(val_field) > 3:
+        stem = val_field[:-3]
+        cands.extend([f"{stem}CtrlDdr", f"{stem}CtlDdr"])
+    cands.extend([f"{val_field}Ctrl", f"{val_field}Ctl"])
+    for cand in cands:
+        if cand in fields_map and fields_map[cand]["size"] == 1:
+            return cand
+    return None
+
+
+def _find_companion_ctrl_target_field(
+    fields_map: Dict[str, Dict[str, Any]], ctrl_field: str
+) -> Optional[str]:
+    for suffix, repl in (("CtrlDdr", "Ddr"), ("CtlDdr", "Ddr"), ("Ctrl", ""), ("Ctl", "")):
+        if ctrl_field.endswith(suffix) and len(ctrl_field) > len(suffix):
+            cand = ctrl_field[: -len(suffix)] + repl
+            if cand in fields_map:
+                return cand
+    return None
+
+
+def _read_effective_mem_fail_count(
+    parsed: Dict[str, Any], spec: Dict[str, Any]
+) -> Tuple[bool, Optional[int]]:
+    """Inspect MemOverClockFailCnt / MemOverClockFailCount across VarStores (or explicit spec key)."""
+    for sec_name in ("VARSTORE_OCMR_SETTINGS", "CBS_CONFIG", "AOD_CONFIG_RPL"):
+        if sec_name not in parsed["sections"]:
+            continue
+        sec_buf = bytes(parsed["sections"][sec_name]["bytes"])
+        fmap = parsed["struct_defs"][sec_name]["fields"]
+        for fn, finfo in fmap.items():
+            low = fn.lower()
+            if ("memoverclockfail" in low or "memocfail" in low) and not _is_string20_field(finfo):
+                comp_s = _find_companion_string_field(fmap, fn)
+                if comp_s:
+                    sinfo = fmap[comp_s]
+                    s_val = _decode_utf16_str(sec_buf[sinfo["offset"] : sinfo["offset"] + 40]).strip()
+                    if s_val:
+                        if s_val.lower().startswith("a"):
+                            return True, None
+                        try:
+                            return True, int(float(s_val))
+                        except ValueError:
+                            return True, None
+                sz = finfo["elem_size"]
+                if sz in (1, 2, 4):
+                    fmt = {1: "<B", 2: "<H", 4: "<I"}[sz]
+                    ival = struct.unpack_from(fmt, sec_buf, finfo["offset"])[0]
+                    if ival in (0, (1 << (sz * 8)) - 1):
+                        return True, None
+                    return True, ival
+    if "mem_overclock_fail_count" in spec:
+        raw_fc = spec["mem_overclock_fail_count"]
+        if raw_fc is None or str(raw_fc).strip().lower().startswith("a"):
+            return True, None
+        return True, int(raw_fc)
+    return False, None
+
+
+def quarantine_usb_profile(
+    target_path: pathlib.Path,
+    mode: str = "rename",
+    force: bool = False,
+    dry_run: bool = False,
+    flush_volume_cache: bool = True,
+) -> Dict[str, Any]:
+    """Quarantine (rename to .quarantined_bad or delete) a failed .CMO/.CMOS profile and flush OS/USB buffers."""
+    resolved = target_path.resolve()
+    if not resolved.is_file():
+        raise FileNotFoundError(f"Target profile not found: {resolved}")
+
+    name_low = resolved.name.lower()
+    if not name_low.endswith((".cmo", ".cmos")):
+        raise ValueError(
+            f"Refusing to quarantine non-.CMO/.CMOS file {resolved.name!r} (pass a .CMO or .CMOS path)"
+        )
+
+    protected_tokens = ("stock", "backup", "orig", "default", "123.cmo")
+    if not force and any(tok in name_low for tok in protected_tokens):
+        raise ValueError(
+            f"Safety lock: {resolved.name!r} looks like a protected stock backup profile "
+            "(pass --force only if you intentionally want to quarantine it)"
+        )
+
+    if mode not in ("rename", "delete"):
+        raise ValueError(f"Unsupported quarantine mode: {mode!r}")
+
+    quarantined_path = resolved.with_name(resolved.name + ".quarantined_bad")
+    orig_size = resolved.stat().st_size
+    orig_sha = hashlib.sha256(resolved.read_bytes()).hexdigest()
+    fsync_ok = False
+    vol_flushed = False
+
+    if not dry_run:
+        with open(resolved, "r+b") as fh:
+            fh.flush()
+            os.fsync(fh.fileno())
+            fsync_ok = True
+
+        if mode == "rename":
+            if quarantined_path.exists():
+                idx = 1
+                while True:
+                    cand = resolved.with_name(f"{resolved.name}.quarantined_bad.{idx}")
+                    if not cand.exists():
+                        quarantined_path = cand
+                        break
+                    idx += 1
+            os.replace(resolved, quarantined_path)
+            with open(quarantined_path, "r+b") as qfh:
+                qfh.flush()
+                os.fsync(qfh.fileno())
+        else:
+            resolved.unlink()
+
+        drive = resolved.drive
+        if flush_volume_cache and sys.platform == "win32" and len(drive) == 2 and drive[1] == ":":
+            letter = drive[0].upper()
+            if letter.isalpha():
+                try:
+                    proc = subprocess.run(
+                        [
+                            "powershell",
+                            "-NoProfile",
+                            "-NonInteractive",
+                            "-Command",
+                            f"Write-VolumeCache -DriveLetter {letter} -ErrorAction Stop",
+                        ],
+                        capture_output=True,
+                        text=True,
+                        timeout=5,
+                        check=False,
+                    )
+                    vol_flushed = proc.returncode == 0
+                except Exception:
+                    vol_flushed = False
+
+    return {
+        "status": "ok",
+        "dry_run": dry_run,
+        "mode": mode,
+        "original_path": str(resolved),
+        "quarantined_path": str(quarantined_path) if mode == "rename" else None,
+        "bytes": orig_size,
+        "sha256": orig_sha,
+        "fsync_flushed": fsync_ok,
+        "volume_cache_flushed": vol_flushed,
+    }
+
+
 def _infer_voltage_rail(field_name: str, explicit_rail: Optional[str]) -> Optional[str]:
     if explicit_rail:
         return explicit_rail.upper()
@@ -1227,7 +1509,7 @@ def apply_patch_spec(
     setup_efi_path: Optional[pathlib.Path] = None,
     dry_run: bool = False,
 ) -> Dict[str, Any]:
-    """Execute declarative JSON patch spec across all 10 Fail-Closed Safety Gates."""
+    """Execute declarative JSON patch spec across all 11 Fail-Closed Safety Gates."""
     gates: List[Dict[str, Any]] = []
 
     def _pass_gate(num: int, name: str, detail: str) -> None:
@@ -1254,10 +1536,9 @@ def apply_patch_spec(
     else:
         _pass_gate(1, "Immutable Stock & Output Isolation", f"Dry-run on {in_resolved.name} (0 disk writes)")
 
-    raw_in = in_resolved.read_bytes()
-    cmo_bytes, src_label = select_cmo_stream(raw_in, slot=slot)
-    orig_dec = efi_decompress(cmo_bytes, tiano=False)
-    parsed = parse_decompressed_cmo(orig_dec)
+    parsed = load_cmo_profile(in_resolved, slot=slot)
+    src_label = parsed["source_label"]
+    orig_dec = parsed["decompressed_bytes"]
     hdr = parsed["header"]
 
     # --- Gate 2: $ProfileData v4 Header & BIOS Build-Token Provenance ---
@@ -1742,6 +2023,129 @@ def apply_patch_spec(
         f"MCR={list(set(mcr_vals.values()))}, PowerDown={list(set(pde_vals.values()))}, UCLK={list(set(uclk_vals.values()))}",
     )
 
+    # --- Gate 11 (Validated Pre-Write): AM5 Pre-Watchdog PMU, SPD M-Die/A-Die & Unit Guardrails ---
+    confirm_physical_adie = bool(
+        spec.get("confirm_physical_adie")
+        or spec.get("--confirm-physical-adie")
+        or spec.get("confirmed_hynix_adie")
+    )
+    allow_class1_phy = bool(spec.get("allow_class1_phy_override", False))
+    dram_mts = float(spec.get("dram_mts", 6000.0)) or 6000.0
+    mclk_mhz = dram_mts / 2.0
+    dram_total_gb = int(spec.get("dram_total_gb", 64))
+    dram_dual_rank = bool(spec.get("dram_dual_rank", dram_total_gb >= 48))
+
+    class2_touched: set = set()
+    for idx_p, p in enumerate(patches):
+        sec_name = p["varstore"]
+        fn = str(p["field"])
+        low_fn = fn.lower()
+        raw_target = p.get("human_value") if "human_value" in p else p.get("value")
+        s_target = str(raw_target).strip() if raw_target is not None else ""
+        is_auto_str = s_target.lower().startswith("a")
+        num_target: Optional[float] = None
+        if not is_auto_str and s_target != "":
+            try:
+                num_target = float(int(s_target, 0)) if s_target.lower().startswith("0x") else float(s_target)
+            except ValueError:
+                num_target = None
+
+        # 11.1 Class 1 Pre-Watchdog Early-PMU DDRPHY / ODT / Addressing Overrides
+        if not allow_class1_phy:
+            if "ardptr" in low_fn or "phyrdl" in low_fn:
+                if not (is_auto_str or num_target == 255.0):
+                    raise ValueError(
+                        f"[Gate 11 FAIL] Class 1 pre-watchdog DDRPHY override blocked on {sec_name}.{fn}: "
+                        "manual ARdPtrInitVal / tPHYRDL hangs AM5 PMU training before Mem Over Clock Fail Count arms (Clear CMOS hazard)"
+                    )
+            if "tweakprofile" in low_fn or "crosshairtweak" in low_fn:
+                if not (is_auto_str or num_target in (0.0, 255.0)):
+                    raise ValueError(
+                        f"[Gate 11 FAIL] Class 1 pre-watchdog ODT/PHY preset blocked on {sec_name}.{fn}: "
+                        "Crosshair Tweak overrides hidden ODT/CA/CS tables and hangs DDRPHY training before watchdog arms"
+                    )
+            if "bankswapmode" in low_fn and (dram_dual_rank or dram_total_gb >= 64):
+                if num_target == 2.0 or s_target.lower() == "swap apu":
+                    raise ValueError(
+                        f"[Gate 11 FAIL] Class 1 pre-watchdog addressing override blocked on {sec_name}.{fn}: "
+                        "Bank Swap Mode = Swap APU (2) on >=64 GB Dual-Rank hangs AM5 POST at Q-Code 15 before auto-recovery arms"
+                    )
+
+        # 11.2 SPD5118 16Gb M-Die vs A-Die Ambiguity (< 160 ns tRFC floor without physical IC confirmation)
+        stem = _normalize_timing_stem(fn)
+        if stem in ("trfc", "trfc1", "trfc2", "trfcsb") and num_target is not None and num_target > 0:
+            trfc_ns = (num_target * 1000.0) / mclk_mhz
+            floor_ns = 160.0 if stem in ("trfc", "trfc1") else (130.0 if stem == "trfc2" else 110.0)
+            if trfc_ns < floor_ns - 1e-6 and not confirm_physical_adie:
+                raise ValueError(
+                    f"[Gate 11 FAIL] SPD5118 16Gb M-die/A-die ambiguity guardrail on {sec_name}.{fn}={int(num_target)} "
+                    f"({trfc_ns:.1f} ns @ DDR5-{int(dram_mts)} < {floor_ns:.0f} ns floor): "
+                    "pass --confirm-physical-adie only after verifying physical '042...20A' IC sticker "
+                    "(SPD5118 DramStepping=0 / 295-160-130ns cannot distinguish 16Gb Hynix M-die from A-die)"
+                )
+
+        # 11.3 OCMR (W/A) vs CBS/AOD (mW/mA) PBO Unit-Mismatch Guardrail
+        pbo_tokens = ("pptlimit", "tdclimit", "tdcvddlimit", "edclimit", "edcvddlimit", "spptlimit")
+        if any(tok in low_fn for tok in pbo_tokens) and num_target is not None and num_target > 0:
+            if sec_name in ("CBS_CONFIG", "AOD_CONFIG_RPL") and num_target < 10000.0:
+                raise ValueError(
+                    f"[Gate 11 FAIL] PBO unit mismatch on {sec_name}.{fn}={int(num_target)}: "
+                    f"CBS/AOD PBO limits use mW/mA (not W/A; {int(num_target)} throttles CPU to {num_target / 1000.0:.3f} W/A — "
+                    "keep CBS/AOD PBO=0 Auto and drive via OCMR, or scale x1000)"
+                )
+            if sec_name == "VARSTORE_OCMR_SETTINGS" and num_target >= 2000.0:
+                raise ValueError(
+                    f"[Gate 11 FAIL] PBO unit mismatch on {sec_name}.{fn}={int(num_target)}: "
+                    "OCMR PBO limits use W/A (not mW/mA)"
+                )
+
+        # Track Class 2 UMC subtimings (excluding *Ctrl enable bytes and Auto resets)
+        if (
+            stem in CLASS2_UMC_SUBTIMING_STEMS
+            and not fn.endswith(("CtrlDdr", "CtlDdr", "Ctrl", "Ctl"))
+            and not is_auto_str
+            and num_target not in (None, 0.0)
+        ):
+            class2_touched.add(f"{sec_name}.{fn}")
+
+    # 11.4 <Timing>Ctrl Manual-Enable Pairing Check across CBS_CONFIG & AOD_CONFIG_RPL
+    for sec_name, touched_set in touched_fields_by_sec.items():
+        fmap = parsed["struct_defs"][sec_name]["fields"]
+        for fn in touched_set:
+            ctrl_fn = _find_companion_ctrl_field(fmap, fn)
+            if ctrl_fn:
+                ctrl_val = _read_u8_field(sec_name, ctrl_fn)
+                if ctrl_val != 1:
+                    raise ValueError(
+                        f"[Gate 11 FAIL] <Timing>Ctrl manual-enable pairing violation: {sec_name}.{fn} was patched "
+                        f"while companion {sec_name}.{ctrl_fn}={ctrl_val} (must set {ctrl_fn}=1 Manual, or keep Ctrl=0 Auto and tune via OCMR)"
+                    )
+            target_fn = _find_companion_ctrl_target_field(fmap, fn)
+            if target_fn:
+                ctrl_val = _read_u8_field(sec_name, fn)
+                if ctrl_val == 1 and target_fn not in touched_set:
+                    raise ValueError(
+                        f"[Gate 11 FAIL] <Timing>Ctrl manual-enable pairing violation: {sec_name}.{fn}=1 (Manual) "
+                        f"enabled without patching companion {sec_name}.{target_fn} (would apply uninitialized placeholder timing)"
+                    )
+
+    # 11.5 Require Mem Over Clock Fail Count <= 2 when patching Class 2 UMC subtimings
+    has_fc, eff_fc = _read_effective_mem_fail_count(parsed, spec)
+    if class2_touched and not bool(spec.get("skip_fail_count_check", False)):
+        if has_fc and (eff_fc is None or not (1 <= eff_fc <= 2)):
+            raise ValueError(
+                f"[Gate 11 FAIL] Patching Class 2 UMC subtimings ({', '.join(sorted(class2_touched))}) "
+                f"requires Mem Over Clock Fail Count <= 2 (1 or 2) so AM5 watchdog auto-recovers without Clear CMOS "
+                f"(current={eff_fc if eff_fc is not None else 'Auto'})"
+            )
+
+    gate11_detail = (
+        f"Class1_PHY={'override_allowed' if allow_class1_phy else 'blocked'}, "
+        f"physical_adie={confirm_physical_adie}, "
+        f"Class2_subtimings={len(class2_touched)}, "
+        f"MemFailCnt={eff_fc if eff_fc is not None else ('Auto' if has_fc else 'n/a')}"
+    )
+
     # --- Gate 10: Re-Serialize, EfiCompress & Disk Read-Back SHA-256 Round-Trip ---
     tuned_dec = rebuild_decompressed_cmo(parsed)
     if len(tuned_dec) != len(orig_dec):
@@ -1788,6 +2192,12 @@ def apply_patch_spec(
             f"Compressed {len(tuned_comp)}B (SHA256={tuned_comp_sha[:16]}), 0 disk writes",
         )
 
+    _pass_gate(
+        11,
+        "AM5 Pre-Watchdog PMU, SPD M-Die/A-Die & Unit Guardrails",
+        gate11_detail,
+    )
+
     return {
         "status": "ok",
         "dry_run": dry_run,
@@ -1829,6 +2239,13 @@ def _build_synthetic_profile_dec(
         "  UINT16 VddsocVoltageManual;\r\n"
         "  UINT16 VddioVoltageManual;\r\n"
         "  UINT16 Trcd;\r\n"
+        "  UINT16 Trfc1;\r\n"
+        "  UINT16 Tref;\r\n"
+        "  UINT8  TweakProfile;\r\n"
+        "  UINT8  BankSwapModeDdr;\r\n"
+        "  UINT8  AodMemTimingARdPtrMp0CtlDdr;\r\n"
+        "  UINT8  AodMemTimingARdPtrMp0Ddr;\r\n"
+        "  UINT16 MemOverClockFailCnt;\r\n"
         "  UINT8  PowerDownEn;\r\n"
         "  UINT8  MemContextRestoreDdr;\r\n"
         "  UINT8  UclkDiv1Mode;\r\n"
@@ -1839,6 +2256,9 @@ def _build_synthetic_profile_dec(
         "  UINT16 VddsocVoltageManualString[20];\r\n"
         "  UINT16 VddioVoltageManualString[20];\r\n"
         "  UINT16 TrcdString[20];\r\n"
+        "  UINT16 Trfc1String[20];\r\n"
+        "  UINT16 TrefString[20];\r\n"
+        "  UINT16 MemOverClockFailCntString[20];\r\n"
         "} VARSTORE_OCMR_SETTINGS;\r\n"
         "\r\n"
         "typedef struct {\r\n"
@@ -1846,11 +2266,14 @@ def _build_synthetic_profile_dec(
         "  UINT8  CbsCmnMemCtrllerPowerDownEnDdr;\r\n"
         "  UINT8  CbsCmnMemContextRestoreDdr;\r\n"
         "  UINT8  CbsCmnGnbCppcDynamicPreferredCores;\r\n"
+        "  UINT8  CbsCmnMemTimingTrfc1CtrlDdr;\r\n"
+        "  UINT16 CbsCmnMemTimingTrfc1Ddr;\r\n"
         "} CBS_CONFIG;\r\n"
         "\r\n"
         "typedef struct {\r\n"
         "  UINT8  AodMemCtrllerPowerDownEnDdr;\r\n"
         "  UINT8  AodUclkDiv1Mode;\r\n"
+        "  UINT32 AodNbioSocketPPTLimit;\r\n"
         "} AOD_CONFIG_RPL;\r\n"
         "\r\n"
         "typedef struct {\r\n"
@@ -1878,6 +2301,13 @@ def _build_synthetic_profile_dec(
     struct.pack_into("<H", ocmr, f["VddsocVoltageManual"]["offset"], 0)
     struct.pack_into("<H", ocmr, f["VddioVoltageManual"]["offset"], 0)
     struct.pack_into("<H", ocmr, f["Trcd"]["offset"], 40)
+    struct.pack_into("<H", ocmr, f["Trfc1"]["offset"], 0)
+    struct.pack_into("<H", ocmr, f["Tref"]["offset"], 0)
+    ocmr[f["TweakProfile"]["offset"]] = 255
+    ocmr[f["BankSwapModeDdr"]["offset"]] = 255
+    ocmr[f["AodMemTimingARdPtrMp0CtlDdr"]["offset"]] = 255
+    ocmr[f["AodMemTimingARdPtrMp0Ddr"]["offset"]] = 0
+    struct.pack_into("<H", ocmr, f["MemOverClockFailCnt"]["offset"], 0)
     ocmr[f["PowerDownEn"]["offset"]] = 255
     ocmr[f["MemContextRestoreDdr"]["offset"]] = 255
     ocmr[f["UclkDiv1Mode"]["offset"]] = 255
@@ -1885,9 +2315,27 @@ def _build_synthetic_profile_dec(
     _put_str20(ocmr, f["VddsocVoltageManualString"]["offset"], "Auto")
     _put_str20(ocmr, f["VddioVoltageManualString"]["offset"], "Auto")
     _put_str20(ocmr, f["TrcdString"]["offset"], "40")
+    _put_str20(ocmr, f["Trfc1String"]["offset"], "Auto")
+    _put_str20(ocmr, f["TrefString"]["offset"], "Auto")
+    _put_str20(ocmr, f["MemOverClockFailCntString"]["offset"], "Auto")
 
-    cbs = bytearray([3, 255, 255, 255])
-    aod = bytearray([255, 255])
+    cbs_def = struct_defs["CBS_CONFIG"]
+    cbs = bytearray(cbs_def["size"])
+    fcbs = cbs_def["fields"]
+    cbs[fcbs["CbsCmnCpuGlobalCstateCtrl"]["offset"]] = 3
+    cbs[fcbs["CbsCmnMemCtrllerPowerDownEnDdr"]["offset"]] = 255
+    cbs[fcbs["CbsCmnMemContextRestoreDdr"]["offset"]] = 255
+    cbs[fcbs["CbsCmnGnbCppcDynamicPreferredCores"]["offset"]] = 255
+    cbs[fcbs["CbsCmnMemTimingTrfc1CtrlDdr"]["offset"]] = 0
+    struct.pack_into("<H", cbs, fcbs["CbsCmnMemTimingTrfc1Ddr"]["offset"], 50)
+
+    aod_def = struct_defs["AOD_CONFIG_RPL"]
+    aod = bytearray(aod_def["size"])
+    faod = aod_def["fields"]
+    aod[faod["AodMemCtrllerPowerDownEnDdr"]["offset"]] = 255
+    aod[faod["AodUclkDiv1Mode"]["offset"]] = 255
+    struct.pack_into("<I", aod, faod["AodNbioSocketPPTLimit"]["offset"], 0)
+
     setup = bytearray([1, 2, 1])
 
     def _fmt_sec(name: str, data: bytes) -> str:
@@ -1932,8 +2380,22 @@ def run_self_test() -> int:
     sel_bytes, sel_lbl = select_cmo_stream(cmos_blob)
     assert sel_bytes == comp_cmo and "Current" in sel_lbl
 
+    # Test transparent decompression + tuple support + type guard in parse_decompressed_cmo & load_cmo_profile
     parsed = parse_decompressed_cmo(dec_orig)
+    parsed_from_comp = parse_decompressed_cmo(comp_cmo)
+    parsed_from_tuple = parse_decompressed_cmo(select_cmo_stream(cmos_blob))
+    parsed_from_cmos = load_cmo_profile(cmos_blob, slot="1")
+    assert parsed_from_comp["header"] == parsed["header"] == parsed_from_tuple["header"] == parsed_from_cmos["header"]
+    assert parsed["sections"]["VARSTORE_OCMR_SETTINGS"]["bytes"] is parsed["sections"]["VARSTORE_OCMR_SETTINGS"]["data"]
+    try:
+        parse_decompressed_cmo(12345)  # type: ignore[arg-type]
+        raise AssertionError("parse_decompressed_cmo() failed to raise TypeError on invalid type")
+    except TypeError:
+        pass
+
     f_ocmr = parsed["struct_defs"]["VARSTORE_OCMR_SETTINGS"]["fields"]
+    f_cbs = parsed["struct_defs"]["CBS_CONFIG"]["fields"]
+    f_aod = parsed["struct_defs"]["AOD_CONFIG_RPL"]["fields"]
     assert all(s["size_match"] for s in parsed["sections"].values())
     assert rebuild_decompressed_cmo(parsed) == dec_orig
 
@@ -2211,14 +2673,198 @@ def run_self_test() -> int:
         except ValueError as e:
             assert "Gate 9" in str(e)
 
+        # 7) Gate 11 negative checks: Class 1 PHY (ARdPtr / Crosshair Tweak / Swap APU),
+        #    unconfirmed <160 ns tRFC, PBO mW unit mismatch, <Timing>Ctrl desync, and Class 2 FailCnt > 2
+        for g11_label, g11_patches in (
+            (
+                "Class 1 ARdPtrInitVal override",
+                [
+                    {
+                        "kind": "int",
+                        "varstore": "VARSTORE_OCMR_SETTINGS",
+                        "field": "AodMemTimingARdPtrMp0CtlDdr",
+                        "offset": f_ocmr["AodMemTimingARdPtrMp0CtlDdr"]["offset"],
+                        "width": 1,
+                        "expected_current": 255,
+                        "value": 1,
+                    }
+                ],
+            ),
+            (
+                "Class 1 Crosshair Tweak Mode 2",
+                [
+                    {
+                        "kind": "int",
+                        "varstore": "VARSTORE_OCMR_SETTINGS",
+                        "field": "TweakProfile",
+                        "offset": f_ocmr["TweakProfile"]["offset"],
+                        "width": 1,
+                        "expected_current": 255,
+                        "value": 2,
+                    }
+                ],
+            ),
+            (
+                "Class 1 Bank Swap Mode = Swap APU on 64 GB Dual-Rank",
+                [
+                    {
+                        "kind": "int",
+                        "varstore": "VARSTORE_OCMR_SETTINGS",
+                        "field": "BankSwapModeDdr",
+                        "offset": f_ocmr["BankSwapModeDdr"]["offset"],
+                        "width": 1,
+                        "expected_current": 255,
+                        "value": 2,
+                    }
+                ],
+            ),
+            (
+                "Unconfirmed <160 ns tRFC (420 @ DDR5-6000 = 140 ns)",
+                [
+                    {
+                        "kind": "dual_textbox",
+                        "varstore": "VARSTORE_OCMR_SETTINGS",
+                        "field": "MemOverClockFailCnt",
+                        "val_offset": f_ocmr["MemOverClockFailCnt"]["offset"],
+                        "width": 2,
+                        "str_field": "MemOverClockFailCntString",
+                        "str_offset": f_ocmr["MemOverClockFailCntString"]["offset"],
+                        "expected_current_int": 0,
+                        "expected_current_str": "Auto",
+                        "human_value": "2",
+                        "formula": {"min": 1, "max": 10, "step": 1, "scale": 1, "base2": 1, "step2": 1},
+                    },
+                    {
+                        "kind": "dual_textbox",
+                        "varstore": "VARSTORE_OCMR_SETTINGS",
+                        "field": "Trfc1",
+                        "val_offset": f_ocmr["Trfc1"]["offset"],
+                        "width": 2,
+                        "str_field": "Trfc1String",
+                        "str_offset": f_ocmr["Trfc1String"]["offset"],
+                        "expected_current_int": 0,
+                        "expected_current_str": "Auto",
+                        "human_value": "420",
+                        "formula": {"min": 1, "max": 4095, "step": 1, "scale": 1, "base2": 1, "step2": 1},
+                    },
+                ],
+            ),
+            (
+                "AOD PBO mW unit mismatch (180 instead of 180000 mW)",
+                [
+                    {
+                        "kind": "int",
+                        "varstore": "AOD_CONFIG_RPL",
+                        "field": "AodNbioSocketPPTLimit",
+                        "offset": f_aod["AodNbioSocketPPTLimit"]["offset"],
+                        "width": 4,
+                        "expected_current": 0,
+                        "value": 180,
+                    }
+                ],
+            ),
+            (
+                "<Timing>Ctrl manual-enable pairing mismatch",
+                [
+                    {
+                        "kind": "int",
+                        "varstore": "CBS_CONFIG",
+                        "field": "CbsCmnMemTimingTrfc1Ddr",
+                        "offset": f_cbs["CbsCmnMemTimingTrfc1Ddr"]["offset"],
+                        "width": 2,
+                        "expected_current": 50,
+                        "value": 500,
+                    }
+                ],
+            ),
+            (
+                "Class 2 UMC subtiming (tREFI=65535) while MemOverClockFailCnt=Auto",
+                [
+                    {
+                        "kind": "dual_textbox",
+                        "varstore": "VARSTORE_OCMR_SETTINGS",
+                        "field": "Tref",
+                        "val_offset": f_ocmr["Tref"]["offset"],
+                        "width": 2,
+                        "str_field": "TrefString",
+                        "str_offset": f_ocmr["TrefString"]["offset"],
+                        "expected_current_int": 0,
+                        "expected_current_str": "Auto",
+                        "human_value": "65535",
+                        "formula": {"min": 1, "max": 65535, "step": 1, "scale": 1, "base2": 1, "step2": 1},
+                    }
+                ],
+            ),
+        ):
+            bad_g11 = dict(valid_spec, patches=g11_patches)
+            try:
+                apply_patch_spec(stock_cmo, None, bad_g11, dry_run=True)
+                raise AssertionError(f"Gate 11 failed to reject {g11_label}")
+            except ValueError as e:
+                assert "Gate 11" in str(e), f"Expected Gate 11 error on {g11_label}, got: {e}"
+
+        # Verify <160 ns tRFC passes Gate 11 ONLY when confirm_physical_adie=True AND MemOverClockFailCnt <= 2
+        adie_ok_spec = dict(
+            valid_spec,
+            confirm_physical_adie=True,
+            patches=[
+                {
+                    "kind": "dual_textbox",
+                    "varstore": "VARSTORE_OCMR_SETTINGS",
+                    "field": "MemOverClockFailCnt",
+                    "val_offset": f_ocmr["MemOverClockFailCnt"]["offset"],
+                    "width": 2,
+                    "str_field": "MemOverClockFailCntString",
+                    "str_offset": f_ocmr["MemOverClockFailCntString"]["offset"],
+                    "expected_current_int": 0,
+                    "expected_current_str": "Auto",
+                    "human_value": "2",
+                    "formula": {"min": 1, "max": 10, "step": 1, "scale": 1, "base2": 1, "step2": 1},
+                },
+                {
+                    "kind": "dual_textbox",
+                    "varstore": "VARSTORE_OCMR_SETTINGS",
+                    "field": "Trfc1",
+                    "val_offset": f_ocmr["Trfc1"]["offset"],
+                    "width": 2,
+                    "str_field": "Trfc1String",
+                    "str_offset": f_ocmr["Trfc1String"]["offset"],
+                    "expected_current_int": 0,
+                    "expected_current_str": "Auto",
+                    "human_value": "420",
+                    "formula": {"min": 1, "max": 4095, "step": 1, "scale": 1, "base2": 1, "step2": 1},
+                },
+            ],
+        )
+        res_adie = apply_patch_spec(stock_cmo, None, adie_ok_spec, dry_run=True)
+        assert res_adie["status"] == "ok" and len(res_adie["gates"]) == 11
+
         # Full positive patch & disk read-back round-trip
         res = apply_patch_spec(stock_cmo, tuned_cmo, valid_spec, dry_run=False)
-        assert res["status"] == "ok" and len(res["gates"]) == 10
+        assert res["status"] == "ok" and len(res["gates"]) == 11
         assert all(g["passed"] for g in res["gates"])
 
-        parsed_tuned = parse_decompressed_cmo(efi_decompress(tuned_cmo.read_bytes(), tiano=False))
+        parsed_tuned = load_cmo_profile(tuned_cmo)
         diff_res = diff_parsed_profiles(parsed, parsed_tuned)
         assert diff_res["changed_count"] == 18  # 4 dual-fields (8) + 2 arrays (2) + 8 single ints = 18
+
+        # Test quarantine-usb (protects stock 123.CMO, quarantines experimental TUNED_V2.CMO with fsync)
+        try:
+            quarantine_usb_profile(stock_cmo, flush_volume_cache=False)
+            raise AssertionError("quarantine_usb_profile() failed to protect stock 123.CMO")
+        except ValueError as e:
+            assert "protected stock backup" in str(e)
+
+        bad_exp = tmp_dir / "TUNED_V2.CMO"
+        bad_exp.write_bytes(comp_cmo)
+        q_ren = quarantine_usb_profile(bad_exp, mode="rename", flush_volume_cache=False)
+        assert not bad_exp.exists() and q_ren["fsync_flushed"] is True
+        assert pathlib.Path(q_ren["quarantined_path"]).is_file()
+
+        bad_del = tmp_dir / "TUNED_V3.CMO"
+        bad_del.write_bytes(comp_cmo)
+        q_del = quarantine_usb_profile(bad_del, mode="delete", flush_volume_cache=False)
+        assert not bad_del.exists() and q_del["fsync_flushed"] is True
 
     print(
         json.dumps(
@@ -2226,8 +2872,11 @@ def run_self_test() -> int:
                 "self_test": "PASSED",
                 "efi_compress_roundtrip": True,
                 "cmos_multi_slot": True,
+                "load_cmo_profile_helper": True,
                 "packed_schema_100pct": True,
-                "gates_verified": 10,
+                "gates_verified": 11,
+                "gate11_pre_watchdog_guardrails": True,
+                "quarantine_usb_verified": True,
                 "diff_fields_verified": diff_res["changed_count"],
             },
             indent=2,
@@ -2275,9 +2924,12 @@ def cmd_inspect(args: argparse.Namespace) -> int:
 
     reports: List[Dict[str, Any]] = []
     for lbl, cmo_b in slot_entries:
-        comp_sz, orig_sz = struct.unpack_from("<II", cmo_b, 0)
-        dec = efi_decompress(cmo_b, tiano=False)
-        parsed = parse_decompressed_cmo(dec)
+        parsed = parse_decompressed_cmo(cmo_b)
+        dec = parsed["decompressed_bytes"]
+        if cmo_b[:12] == PROFILE_MAGIC:
+            comp_sz, orig_sz = len(cmo_b), len(dec)
+        else:
+            comp_sz, orig_sz = struct.unpack_from("<II", cmo_b, 0)
         sec_summary = [
             {
                 "varstore": sn,
@@ -2358,10 +3010,9 @@ def cmd_inspect(args: argparse.Namespace) -> int:
 
 def cmd_verify_schema(args: argparse.Namespace) -> int:
     in_path = _resolve_file_arg(args.file, args.input, "--input")
-    raw = in_path.read_bytes()
-    cmo_b, lbl = select_cmo_stream(raw, slot=args.slot)
-    dec = efi_decompress(cmo_b, tiano=False)
-    parsed = parse_decompressed_cmo(dec)
+    parsed = load_cmo_profile(in_path, slot=args.slot)
+    lbl = parsed["source_label"]
+    dec = parsed["decompressed_bytes"]
     hdr = parsed["header"]
 
     errors: List[str] = []
@@ -2432,13 +3083,11 @@ def cmd_verify_schema(args: argparse.Namespace) -> int:
 def cmd_diff(args: argparse.Namespace) -> int:
     path_a = _resolve_file_arg(args.file_a, args.a, "--a")
     path_b = _resolve_file_arg(args.file_b, args.b, "--b")
-    cmo_a, lbl_a = select_cmo_stream(path_a.read_bytes(), slot=args.slot_a)
-    cmo_b, lbl_b = select_cmo_stream(path_b.read_bytes(), slot=args.slot_b)
-    parsed_a = parse_decompressed_cmo(efi_decompress(cmo_a, tiano=False))
-    parsed_b = parse_decompressed_cmo(efi_decompress(cmo_b, tiano=False))
+    parsed_a = load_cmo_profile(path_a, slot=args.slot_a)
+    parsed_b = load_cmo_profile(path_b, slot=args.slot_b)
     res = diff_parsed_profiles(parsed_a, parsed_b)
-    res["source_a"] = f"{path_a.name} ({lbl_a})"
-    res["source_b"] = f"{path_b.name} ({lbl_b})"
+    res["source_a"] = f"{path_a.name} ({parsed_a['source_label']})"
+    res["source_b"] = f"{path_b.name} ({parsed_b['source_label']})"
     if args.json:
         print(json.dumps(res, indent=2))
     else:
@@ -2462,6 +3111,8 @@ def cmd_patch(args: argparse.Namespace) -> int:
         spec["pcie_refclk_locked"] = args.pcie_refclk_locked
     if args.cpu_is_x3d is not None:
         spec["cpu_is_x3d"] = args.cpu_is_x3d
+    if args.confirm_physical_adie:
+        spec["confirm_physical_adie"] = True
     out_path = pathlib.Path(args.output) if args.output else None
     setup_p = pathlib.Path(args.setup_efi) if args.setup_efi else None
     try:
@@ -2496,18 +3147,48 @@ def cmd_patch(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_quarantine_usb(args: argparse.Namespace) -> int:
+    target = _resolve_file_arg(args.file, args.path, "--path")
+    mode = "delete" if args.delete else args.mode
+    try:
+        res = quarantine_usb_profile(
+            target_path=target,
+            mode=mode,
+            force=args.force,
+            dry_run=args.dry_run,
+            flush_volume_cache=not args.no_volume_flush,
+        )
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        if args.json:
+            print(json.dumps({"status": "failed", "error": str(exc)}, indent=2))
+        else:
+            print(f"QUARANTINE ABORT: {exc}", file=sys.stderr)
+        return 2
+
+    if args.json:
+        print(json.dumps(res, indent=2))
+    else:
+        action = "DRY-RUN" if res["dry_run"] else res["mode"].upper()
+        dest = f" -> {res['quarantined_path']}" if res["quarantined_path"] else " (unlinked)"
+        print(
+            f"[QUARANTINE {action}] {res['original_path']}{dest} | "
+            f"fsync={res['fsync_flushed']} | volume_cache_flushed={res['volume_cache_flushed']}"
+        )
+    return 0
+
+
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="bios_cmo_tool.py",
         description=(
             "SiliconForge ASUS UEFI .CMO / .CMOS offline profile inspector, schema verifier, "
-            "differ, and 10-gate fail-closed patch engine."
+            "differ, 11-gate fail-closed patch engine, and USB quarantine utility."
         ),
     )
     parser.add_argument(
         "--self-test",
         action="store_true",
-        help="Run offline synthetic $ProfileData + #pragma pack(1) + EfiCompress + 10-gate patch self-test.",
+        help="Run offline synthetic $ProfileData + #pragma pack(1) + EfiCompress + 11-gate patch self-test.",
     )
     sub = parser.add_subparsers(dest="subcommand")
 
@@ -2544,7 +3225,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p_dif.add_argument("--slot-b", help="Slot name/index in target .CMOS.")
     p_dif.add_argument("--json", action="store_true", help="Output structured JSON.")
 
-    p_pat = sub.add_parser("patch", help="Apply a JSON patch spec enforcing all 10 Fail-Closed BIOS Safety Gates.")
+    p_pat = sub.add_parser("patch", help="Apply a JSON patch spec enforcing all 11 Fail-Closed BIOS Safety Gates.")
     p_pat.add_argument("file", nargs="?", help="Stock input .CMO/.CMOS path (never overwritten).")
     p_pat.add_argument("-i", "--input", help="Stock input .CMO/.CMOS path (never overwritten).")
     p_pat.add_argument("-s", "--spec", required=True, help="Path to declarative JSON patch specification.")
@@ -2566,7 +3247,30 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default=None,
         help="Enforce strict 1.30000V X3D VSOC ceiling.",
     )
+    p_pat.add_argument(
+        "--confirm-physical-adie",
+        action="store_true",
+        help="Explicitly confirm physical SK Hynix A-die ('042...20A' sticker) before permitting tRFC < 160 ns.",
+    )
     p_pat.add_argument("--json", action="store_true", help="Output structured JSON.")
+
+    p_qua = sub.add_parser(
+        "quarantine-usb",
+        help="Rename (.quarantined_bad) or delete a failed .CMO/.CMOS profile on USB and flush buffers (os.fsync).",
+    )
+    p_qua.add_argument("file", nargs="?", help="Path to failed .CMO/.CMOS profile on USB.")
+    p_qua.add_argument("-p", "--path", "-i", "--input", dest="path", help="Path to failed .CMO/.CMOS profile on USB.")
+    p_qua.add_argument(
+        "--mode",
+        choices=("rename", "delete"),
+        default="rename",
+        help="Quarantine action: rename to .quarantined_bad (default, hides from BIOS UI) or delete.",
+    )
+    p_qua.add_argument("--delete", action="store_true", help="Shortcut for --mode delete.")
+    p_qua.add_argument("--force", action="store_true", help="Override stock-backup filename protection guard.")
+    p_qua.add_argument("--no-volume-flush", action="store_true", help="Skip PowerShell Write-VolumeCache drive flush.")
+    p_qua.add_argument("--dry-run", action="store_true", help="Preview quarantine action without modifying disk.")
+    p_qua.add_argument("--json", action="store_true", help="Output structured JSON.")
 
     return parser
 
@@ -2584,6 +3288,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         return cmd_diff(args)
     if args.subcommand == "patch":
         return cmd_patch(args)
+    if args.subcommand == "quarantine-usb":
+        return cmd_quarantine_usb(args)
     parser.print_help()
     return 1
 

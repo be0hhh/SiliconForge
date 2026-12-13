@@ -40,7 +40,9 @@ Consumer GeForce cards reject NVML clock-offset writes (`NVML_ERROR_NOT_SUPPORTE
 | `CoreVoltageBoostGet` / `Set` | `0x9DF23CA1` / `0xB9306D9B` | `v1 / 40 B` | Any / **Admin** | `int32` `%` voltage slider (`0..100`) at `@+4`; locked to **`0%`** by `gpu_nvidia_oc.py`. |
 | `ClientPowerPoliciesGetInfo/Status/Set` | `0x34206D86` / `0x70916171` / `0xAD95F5ED` | `v1 / 184, 72 B` | Any / **Admin** | Power limit in millipercent (`100000` = `100.0%`, `105556` = `105.56%`) at `Status + 16` (`count = 1` at `+4`), clamped to hardware `GetInfo` bounds. |
 | `GetCurrentVoltage` | `0x465F9BCF` | `v1 / 76 B` | Any | Live core voltage in **microvolts (`uV`)** as `u32` at `@+40` (`mV = uV / 1000.0`). |
-| `ClientFanCoolersGetStatus` | `0x35AED5E8` | `v1 / 1704 B` | Any | Live tachometer `u32` RPM at `@+44`; paired with NVML `nvmlDeviceGetCurrentClocksEventReasons` throttle flags. |
+| `ClientFanCoolersGetInfo` | `0xFB85B01E` | `v1 / 1580 B` | Any | `44 B` header (`count` `u32` at `@+8`) + `32 × 48 B` cooler entries (`cooler_id` at `44 + i * 48`, controller/policy flags, max RPM). |
+| `ClientFanCoolersGetStatus` | `0x35AED5E8` | `v1 / 1704 B` | Any | `40 B` header (`count` `u32` at `@+4`) + `32 × 52 B` cooler entries (`cooler_id` at `40 + i * 52`, live `u32` RPM at `44 + i * 52`, min/max/current duty `%`). |
+| `ClientFanCoolersGet/SetControl` | `0x814B209F` / `0xA58971A5` | `v1 / 1452 B` | Any / **Admin** | `44 B` header (`count` `u32` at `@+8`) + `32 × 44 B` cooler entries (`cooler_id` `@+0`, `level_pct` `@+4`, `control_mode` `@+8`: **`0` = Auto / VBIOS Firmware Control**, **`1` = Manual Software Duty `%`** with `>= 25%` thermal safety floor). |
 
 ---
 
@@ -82,10 +84,12 @@ All live NVAPI sweeps run hardware mutations in the parent supervisor while exec
    ```powershell
    python scripts/gpu_nvidia_oc.py sweep-core --backup nvapi_stock_backup.json --mem-offset-mhz <P0_SAFE_MHZ> --out core_sweep.json
    ```
-4. **Dry-Run / Direct Curve Application or Instant Stock Rollback**:
+4. **Dry-Run / Direct Curve Application, Direct NVAPI Cooler Control, or Instant Stock Rollback**:
    ```powershell
    python scripts/gpu_nvidia_oc.py apply-vf --offset-mhz 330 --fracture-mhz 3330 --cuda-p2-max-mhz 3000 --p0-guardband-mhz 500 --dry-run
-   python scripts/gpu_nvidia_oc.py restore --backup nvapi_stock_backup.json
+   python scripts/gpu_nvidia_oc.py fan-control --duty-pct 72 --dry-run
+   python scripts/gpu_nvidia_oc.py restore-fan-auto
+   python scripts/gpu_nvidia_oc.py restore --backup nvapi_stock_backup.json --restore-fan-auto
    ```
 
 ---
@@ -95,11 +99,19 @@ All live NVAPI sweeps run hardware mutations in the parent supervisor while exec
 MSI Afterburner `Profiles\VEN_*.cfg` files require **`latin1` encoding, `\r\n` CRLF line endings, and zero blank lines between `[Section]` headers** (`MSIAfterburner.exe` must be terminated before writing `.cfg` files so tray exit does not overwrite edits):
 
 - **`VFCurve` (`3224 B` = `6448` uppercase hex chars)**: `<3I` header `(0x00020000, 127, 0)` + `127 * <3f` float32 triples `(voltage_mv, default_base_mhz, delta_mhz)` + zero padding; set `CoreClkBoost=-502296` whenever `VFCurve` is non-uniform.
-- **`SwAutoFanControlCurve` (`256 B` = `512` uppercase hex chars in `MSIAfterburner.cfg`)**: `<3I` header `(0x00010000, N, 0)` + `N * <2f` `(temp_c, speed_pct)` pairs + zero padding, paired with `SwAutoFanControl=1` and `SwAutoFanControlFlags=00000005h` (`0x01` periodic update + `0x04` firmware mode, `0x02` zero-override kept `0` to prevent GDDR/VRM Zero-RPM heat soak; use **3 nodes** e.g. `35:42,55:72,68:100` for 100% NVIDIA VBIOS table compatibility).
+- **`SwAutoFanControlCurve` (`256 B` = `512` uppercase hex chars in `MSIAfterburner.cfg`)**: `<3I` header `(0x00010000, N, 0)` + `N * <2f` `(temp_c, speed_pct)` pairs + zero padding, paired with `SwAutoFanControl=1` and `SwAutoFanControlFlags=00000005h` (`0x01` periodic update + `0x04` VBIOS Firmware Control Mode, `0x02` zero-override kept `0` to prevent GDDR/VRM Zero-RPM heat soak; use **3 nodes** e.g. `35:42,55:72,68:100` so NVIDIA VBIOS hardware LUT tables and resident `/s` software fan control both accept the curve cleanly).
+- **Complete Zero-DPC Sensor-Strip Specification (`--strip-sensor-polling` / `strip-sensor-polling`)**:
+  Whenever resident `/s` fan persistence is used, `afterburner_profile.py` automatically creates an immutable `MSIAfterburner.cfg.bak` backup and strips MMIO/SMBus/MSR polling overhead inside `Profiles\MSIAfterburner.cfg`:
+  - `HwPollPeriod=2000` (`2000 ms` interval instead of `100–1000 ms`);
+  - `StartMinimized=1` (`StartWithWindows=1` added only when `--promote-startup` is explicitly passed);
+  - `UnlockVoltageMonitoring=0` (strictly preserving `UnlockVoltageControl=1`);
+  - `NormalizedTotalPowerMonitoring=0` in `[NVAPIHAL]` (and `[Settings]`);
+  - Demoting every non-GPU-temperature entry in `Sources=` (`+Sensor` / `Sensor` -> `-Sensor`) while explicitly preserving `+GPU temperature` required by `SwAutoFanControlCurve`, and clearing `ShowInOSD=0` / `ShowInLCD=0` / `ShowInTray=0` on demoted `[Source ...]` sections.
 - **Stage First (`Profile3` / `Profile4`), Promote `[Startup]` Last**:
   ```powershell
   python scripts/afterburner_profile.py unlock-buttons --slots 3,4
-  python scripts/afterburner_profile.py write-profile --slot Profile3 --offset-mhz 330 --fracture-mhz 3330 --mem-offset-mhz 2400 --power-limit-pct 105 --dry-run
+  python scripts/afterburner_profile.py write-profile --slot Profile3 --offset-mhz 330 --fracture-mhz 3330 --mem-offset-mhz 2400 --power-limit-pct 105 --fan-curve "35:42,55:72,68:100" --strip-sensor-polling --dry-run
+  python scripts/afterburner_profile.py strip-sensor-polling --dry-run
   ```
   Pass `--promote-startup` **only** after the staged slot passes full `OCCT 3D Adaptive Variable` + `OCCT VRAM` validation.
 
@@ -142,14 +154,23 @@ On RDNA 2/3/4 GPUs, `Voltage Offset (mV)` shifts the entire boost curve upward i
 ## 5. Universal 3D Engine & VRAM Gate (`OCCT`) + Optional REA DLL Analysis
 
 ### Final 3D & Full-Allocation VRAM Certification (All GPU Vendors)
-Compute kernels alone cannot test rasterizers, RT cores, Vulkan descriptor pipelines, or `P0` 3D power states. Certify every NVIDIA, AMD, or Intel GPU profile with `OCCT`:
+Compute kernels alone cannot test rasterizers, RT cores, Vulkan descriptor pipelines, or `P0` 3D power states. Certify every NVIDIA, AMD, or Intel GPU profile with `OCCT` using isolated standalone gates followed by combined thermal soak:
 ```powershell
+# 1. Standalone 3D Adaptive Variable (TestType="GpuUnreal", 20% -> 100%) — isolates shader/VF partial-load stability
+python scripts/stress_orchestrator.py occt-core-cycle-config --profile gpu-3d-adaptive
+
+# 2. Standalone VRAM (TestType="Vram", 80-90% allocation) — isolates full-framebuffer P0 GDDR6X/GDDR7 bit & thermal stability
+python scripts/stress_orchestrator.py occt-core-cycle-config --profile gpu-vram --vram-percent 85
+
+# 3. Combined 3D Adaptive + VRAM (TestType="Combined") — simultaneous core + framebuffer thermal/power soak
 python scripts/stress_orchestrator.py occt-core-cycle-config --profile gpu-3d-vram --vram-percent 85
+
 python scripts/stress_orchestrator.py parse-occt-crash
 python scripts/stress_orchestrator.py check-whea
 ```
-- **`OCCT 3D Adaptive` (`GpuUnreal`, Unreal Engine 5 Vulkan `Variable 20% -> 100%`)**: Sweeps every partial-load (`20–50%`) cool-chip VF bin up to `100%` power saturation, catching light-load boost overshoots within cycles.
-- **`OCCT VRAM` (`85%` physical VRAM)**: Exercises nearly the entire framebuffer in true `P0` clock state alongside 3D heat dump.
+- **Standalone `gpu-3d-adaptive` (`TestType="GpuUnreal"`, Unreal Engine 5 Vulkan `Variable 20% -> 100%`)**: Sweeps every partial-load (`20–50%`) cool-chip VF bin up to `100%` power saturation without VRAM error ambiguity, catching light-load boost overshoots cleanly.
+- **Standalone `gpu-vram` (`TestType="Vram"`, `80–90%` physical VRAM)**: Exercises nearly the entire framebuffer in true 3D `P0` clock state so any memory error is unambiguously attributed to VRAM rather than core VF.
+- **Combined `gpu-3d-vram` (`TestType="Combined"`)**: Certifies final 24/7 stability under simultaneous GPU core + GDDR heat dump inside board power limits.
 
 ### Optional REA (`reverse-engineer-anything` MCP) Vendor DLL Inspection
 When custom CLI automation is needed for undocumented driver generations or non-NVIDIA vendor DLLs (`nvapi64.dll` new `nvapi_QueryInterface` IDs, AMD `amdadlx64.dll` / `amdadlxx.dll`, or Intel `ControlLib.dll` `IGCL` structs):

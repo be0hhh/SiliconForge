@@ -1,157 +1,195 @@
-# Windows Workload Adaptation, Storage Health, USB/xHCI Latency & Snake-Oil Blacklist
+# Windows Workload Adaptation, Low-Latency Trading/Gaming Network Stack, OS Hygiene & Harmful Anti-Examples
 
 ## Table of Contents
-1. [Workload Profiles & Zero-Reboot `Work <-> Gaming` Switching](#1-workload-profiles--zero-reboot-work---gaming-switching)
+1. [Workload Profiles, Transactional Engine & Zero-Reboot Mode Switching](#1-workload-profiles-transactional-engine--zero-reboot-mode-switching)
 2. [`SysMain` Decoupling (`MemoryCompression` vs Disk Prefetch) & Pagefile Invariant](#2-sysmain-decoupling-memorycompression-vs-disk-prefetch--pagefile-invariant)
-3. [Storage Health, Shared `RaidPort0` Bus Resets, TRIM & Samsung RAPID](#3-storage-health-shared-raidport0-bus-resets-trim--samsung-rapid)
+3. [Storage Health, NTFS `8dot3`, `FTH`, Driver-Overwrite Lock & Win11 Hygiene](#3-storage-health-ntfs-8dot3-fth-driver-overwrite-lock--win11-hygiene)
 4. [USB/xHCI Hop Topology, 2.4 GHz RF Isolation & 4-Layer Power Lockdown](#4-usbxhci-hop-topology-24-ghz-rf-isolation--4-layer-power-lockdown)
 5. [DPC/ISR Triage, Resident Hooks, MSI Afterburner Residency & Flight Recorder](#5-dpcisr-triage-resident-hooks-msi-afterburner-residency--flight-recorder)
 6. [Riot Vanguard, VBS/HVCI, HAGS `D3DKMT` & Boot Diagnostics](#6-riot-vanguard-vbshvci-hags-d3dkmt--boot-diagnostics)
-7. [Complete Snake-Oil Blacklist with Technical Proofs](#7-complete-snake-oil-blacklist-with-technical-proofs)
+7. [Low-Latency Trading & Gaming Network Stack](#7-low-latency-trading--gaming-network-stack)
+8. [Harmful Anti-Examples (DO NOT APPLY — Tweaks That Only Cause Harm)](#8-harmful-anti-examples-do-not-apply--tweaks-that-only-cause-harm)
 
 ---
 
-## 1. Workload Profiles & Zero-Reboot `Work <-> Gaming` Switching
+## 1. Workload Profiles, Transactional Engine & Zero-Reboot Mode Switching
 
-Generic "gaming debloat" scripts assume a single-purpose offline PC and routinely break WSL2/Docker builds, kernel anti-cheats, trading terminals, and wireless headsets. `scripts/windows_optimizer.ps1` adapts every rule to one of four explicit profiles:
+Generic "gaming debloat" scripts assume a single-purpose offline PC and routinely break WSL2/Docker builds, kernel anti-cheats, WebSocket trading terminals, and wireless headsets. `scripts/windows_optimizer.ps1` adapts every rule to one of five explicit profiles:
 
-| Profile | Target Use Case | Power & Core Parking | WSL2 / Hyper-V / Anti-Cheat | USB / PCIe ASPM / Network |
+| Profile | Target Use Case | Power & Core Parking | WSL2 / Hyper-V / Anti-Cheat | USB / PCIe ASPM / Low-Latency Network |
 | :--- | :--- | :--- | :--- | :--- |
-| **`CompetitiveGaming`** | Dedicated low-latency esports & AAA gaming | `Balanced` (`381b4222-...`), overlay cleared, `CPMINCORES=100%`, X3D `CPMINCORES1=0%`, Game Bar KGL ON + DVR Capture OFF | Preserves VBS/HVCI when Riot Vanguard (`vgk`) is installed (`hvci_locked=true`) | Desktop AC `ASPM=Off`, 4-layer USB/HID idle-D3 lockdown, PCI `MSI=1` on GPU/HDA, ports `32768-65535`, MMCSS `Resp=10` |
-| **`HybridDevGaming`** | Dual-purpose WSL2 / Docker / IDE / Trading + Gaming workstation | `Balanced` default + generates **`Switch-PcMode.ps1`** for zero-reboot `Work <-> Gaming` toggling | Keeps `WslService`, `vmcompute`, `vmms`, `hns` intact; preserves HVCI for Vanguard; excludes `.cargo`, `.rustup`, and WSL2 `.vhdx` dirs in Defender | Same low-latency desktop AC USB/ASPM/MSI rules; dynamic ports start at `32768` so `1024-32767` dev/trading proxies (`18080`) & Steam (`27000-27050`) never collide |
-| **`ContentAI`** | 3D rendering, local LLM/CUDA inference, video production, compilation | `High Performance` on symmetric CPUs; `Balanced` (or `Switch-PcMode.ps1 -Action Work`) on Dual-CCD X3D / Intel Hybrid | Full Hyper-V/WSL2 active; `SysMain` `MemoryCompression=True` absorbs large commit spikes | Desktop AC `ASPM=Off`, 4-layer USB storage/UASP power-save lockdown, Defender scoped cache/build exclusions |
-| **`QuietWorkstation`** | Low-noise desktop/laptop productivity & acoustic efficiency | `Balanced` (`CPMINCORES=5%`), full ACPI LPI C-state residency | Preserves all virtualization, VBS/HVCI, and background indexing services | Skips aggressive `ASPM=Off` and full USB sleep lockdown to minimize idle package power and fan noise (`MMCSS Resp=20`) |
+| **`CompetitiveGaming`** | Dedicated low-latency esports & AAA gaming | `Balanced` (`381b4222-...`), overlay cleared, `CPMINCORES=100%`, X3D `CPMINCORES1=0%`, `IDLEDISABLE=0`, Game Bar KGL ON + DVR OFF | Preserves VBS/HVCI when Riot Vanguard (`vgk`) is installed (`hvci_locked=true`) | Multi-scheme AC lockdown (`SUB_VIDEO` untouched), 4-layer USB/HID idle-D3 lock, `RSC=Disabled`, `TcpAckFrequency=1`/`TCPNoDelay=1`, 22-key NIC `D0` (`ITR='0'`) |
+| **`LowLatencyTrading`** | Multi-monitor FinTech / WebSocket order-book workstation & HFT execution | Discovered `Ultimate` / `High Performance` on symmetric CPUs; `Balanced` (`CPMINCORES=100%`, `IDLEDISABLE=0`) on X3D/Hybrid (`Switch-PcMode.ps1 -Action Trading` for all-core unparked) | Protects `W32Time` (exchange API `recvWindow` clock sync), Defender RTP ON + workspace exclusions, HVCI intact | Full NIC `D0` + `RSC=Disabled` + `PacketCoalescingFilter=Disabled` + per-NIC/VPN `TcpAckFrequency=1`/`TCPNoDelay=1` + Standby/Disk/USB/PCIe AC sleep `= 0` across all non-Power-Saver plans |
+| **`HybridDevGaming`** | Dual-purpose WSL2 / Docker / IDE / Trading + Gaming workstation | `Balanced` default + generates **`Switch-PcMode.ps1`** for zero-reboot `Work / Trading <-> Gaming` toggling | Keeps `WslService`, `vmcompute`, `vmms`, `hns` intact; preserves HVCI for Vanguard; excludes `.cargo`, `.rustup`, and WSL2 `.vhdx` dirs in Defender | Identical zero-conflict NIC/TCP/NDIS low-latency stack + ephemeral ports `32768-65535` (keeping `1024-32767` collision-free for local proxies `18080` & Steam `27000-27050`) |
+| **`ContentAI`** | 3D rendering, local LLM/CUDA inference, video production, compilation | `High Performance` on symmetric CPUs; `Balanced` (or `Switch-PcMode.ps1 -Action Work`) on Dual-CCD X3D / Intel Hybrid | Full Hyper-V/WSL2 active; `SysMain` `MemoryCompression=True` absorbs large commit spikes | Multi-scheme AC `ASPM=Off`, 4-layer USB UASP power-save lockdown, `FTH=0`, WU Driver-Overwrite Lock, `8dot3name set 1` |
+| **`QuietWorkstation`** | Low-noise desktop/laptop productivity & acoustic efficiency | `Balanced` (`CPMINCORES=5%`), full ACPI LPI C-state residency | Preserves all virtualization, VBS/HVCI, and background indexing services | Skips aggressive `ASPM=Off`, NIC `ITR=0`, and full USB sleep lockdown to minimize idle package power and fan noise (`MMCSS Resp=20`) |
+
+### Transactional Manifest & Multi-Scheme Desktop AC Hardening (`windows_optimizer.ps1` v1.0.1)
+1. **Post-Success Rollback Recording (`try/finally` Manifest Flush)**: `Invoke-ApplyOptimization` wraps all mutations inside `try { ... } finally { & $SaveManifest }` and records rollback entries in `$manifest` **only after** each `-ErrorAction Stop` mutation succeeds. Kernel-protected keys — such as Windows 11 24H2/26300+ `ucpd.sys` (User Choice Protection Driver) blocking direct writes to `HKLM:\SOFTWARE\Policies\Microsoft\Dsh\AllowNewsAndInterests` — are cleanly skipped or logged in `$manifest.SkippedOrProtected` without creating phantom backup entries.
+2. **Multi-Scheme Desktop AC Power Lockdown**: Desktop AC performance profiles lock down `PCIe ASPM = 0`, `USB Selective Suspend / USB3 LPM / Hub Timeout = 0`, `Disk Idle = 0`, `Standby / Hybrid Sleep / Hibernate = 0`, `Wireless Power Save = 0`, and **`SUB_PROCESSOR\IDLEDISABLE = 0`** (Idle Enabled guard preserving Zen 4/5 PBO & Intel Turbo single-core boost) across **all non-Power-Saver plans** (`SUB_VIDEO` display turn-off timeout is deliberately left untouched to prevent OLED/monitor burn-in). Switching schemes via `Switch-PcMode.ps1` never re-introduces USB, NIC, PCIe, or system sleep.
 
 ### Zero-Reboot `Switch-PcMode.ps1` (`-Mode GenerateModeSwitcher`)
-A hybrid developer + gaming rig has conflicting optimal states: compiling Rust/C++ inside WSL2 wants all physical cores unparked and `48 GB` allocated to `vmmemWSL`, whereas gaming on a Dual-CCD X3D wants `vmmemWSL` at `0 MB` and CCD1 parked under `Balanced`.
-- **`Work` Mode**: Starts `vmcompute` and `WslService`, and activates `Ultimate` / `High Performance` so all cores stay unparked for parallel compilation.
-- **`Gaming` Mode**: Runs `wsl --shutdown` until `vmmemWSL` exits completely (reclaiming tens of GBs of RAM), sets `WslService` / `vmcompute` / `com.docker.service` to `Manual` (so background agents cannot respawn `vmmemWSL` mid-match), restores **`Balanced`** (clearing any `Best Performance` overlay), and verifies `amd3dvcacheSvc` is running — **without touching `bcdedit` or VBS/HVCI, requiring zero reboot and remaining 100% Riot Vanguard compliant**.
+On Windows 10/11, `powercfg -duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61` assigns a random instance GUID rather than keeping `e9a42b02-...`. `Switch-PcMode.ps1` dynamically discovers any existing `Ultimate Performance` GUID from `powercfg /list` (duplicating the template only when absent, with fallback to `High Performance` `8c5e7fda-...`):
+- **`Work` Mode**: Starts `vmcompute` and `WslService`, enforces `IDLEDISABLE = 0`, and activates the discovered `Ultimate` / `High Performance` scheme so all cores stay unparked for compilation.
+- **`Trading` Mode**: Activates the unparked `Ultimate` / `High Performance` scheme (`IDLEDISABLE = 0`) for multi-chart trading terminals without needlessly booting `vmmemWSL`.
+- **`Gaming` Mode**: Runs `wsl --shutdown` until `vmmemWSL` exits, sets `WslService` / `vmcompute` / `com.docker.service` to `Manual`, restores **`Balanced`** (`381b4222-...`) with any `Best Performance` overlay cleared, and verifies `amd3dvcacheSvc` is running — **zero `bcdedit` edits, zero reboot, 100% Riot Vanguard compliant**.
 
 ---
 
 ## 2. `SysMain` Decoupling (`MemoryCompression` vs Disk Prefetch) & Pagefile Invariant
 
 ### Why Disabling `SysMain` Kills Windows Memory Compression
-In Windows 10/11, the kernel `Memory Compression` (`MemCompression`) store is managed by **`SysMain`**. Setting `SysMain` to `Disabled` stops background disk prefetching, **but also terminates `Memory Compression`**.
-- On `<= 16 GB` RAM systems (or `32–64 GB` hybrid machines running WSL2 + browsers + games), killing `Memory Compression` forces premature pagefile swapping to SSD and causes severe in-game stutters.
-- **Diagnostic Traps**:
-  1. `Get-MMAgent` throws `Access is denied` in non-elevated shells -> check `Get-Service SysMain` + `Get-Process -Name 'Memory Compression'` when non-elevated.
-  2. PDH counters like `Get-Counter '\Memory\Compressed Page Count'` fail on non-English localized Windows builds because PDH paths are translated.
-
-### Surgical "Memory-Compression-Only" Configuration (SSDs)
-On NVMe/SATA SSD boot drives (`MediaType != HDD`), `windows_optimizer.ps1` keeps `SysMain` `Automatic` (`Running`) while decoupling disk prefetching:
-```powershell
-Set-Service -Name SysMain -StartupType Automatic
-Start-Service -Name SysMain
-Enable-MMAgent -MemoryCompression
-Disable-MMAgent -ApplicationLaunchPrefetching -ApplicationPreLaunch
-```
-*(On mechanical `HDD` boot drives, `ApplicationLaunchPrefetching` is kept `True` because sequential prefetch hides mechanical seek latency.)*
+In Windows 10/11, the kernel `Memory Compression` (`MemCompression`) store is managed by **`SysMain`**. Setting `SysMain` to `Disabled` stops background disk prefetching, **but also terminates `Memory Compression`**, forcing premature SSD pagefile swapping under heavy multi-app or WSL2 + game commit loads.
+- **Diagnostic Traps**: `Get-MMAgent` throws `Access is denied` in non-elevated shells (check `Get-Service SysMain` + `Get-Process -Name 'Memory Compression'` when non-elevated), and PDH counters like `\Memory\Compressed Page Count` fail on localized non-English Windows builds.
+- **Surgical SSD Configuration**: Keep `SysMain` `Automatic` (`Running`) with `Enable-MMAgent -MemoryCompression` and `Disable-MMAgent -ApplicationLaunchPrefetching -ApplicationPreLaunch` (retaining prefetch only on mechanical `HDD` boot drives).
 
 ### Virtual Memory (`pagefile.sys`) Commit Invariant
-**Never disable `pagefile.sys`**, even with `64–128 GB` physical RAM. Windows memory management enforces virtual **commit-charge** limits (`Physical RAM + Pagefile`). DirectX 12 games, CUDA/LLM runtimes, `rustc`/`lld` linkers, and stress tools reserve large virtual commit blocks even when physical RAM is free; running without a pagefile triggers `Resource-Exhaustion-Detector` (`Event ID 2004`) and instant process crashes. Keep `AutomaticManagedPagefile = True` or a fixed `16–32 GB` pagefile on fast NVMe.
+**Never disable `pagefile.sys`**, even with `64–128 GB` physical RAM. Windows enforces virtual **commit-charge** limits (`Physical RAM + Pagefile`). DirectX 12 games, CUDA/LLM runtimes, `rustc`/`lld` linkers, and stress tools reserve large virtual commit blocks even when physical RAM is free; running without a pagefile triggers `Resource-Exhaustion-Detector` (`Event ID 2004`) and instant process crashes.
 
 ---
 
-## 3. Storage Health, Shared `RaidPort0` Bus Resets, TRIM & Samsung RAPID
+## 3. Storage Health, NTFS `8dot3`, `FTH`, Driver-Overwrite Lock & Win11 Hygiene
 
-### 1. The `>= 15–20%` SSD Free-Space Rule & Shared SATA Controller Stutters
-Every internal SSD (not just `C:` or the primary game drive) must maintain **`>= 15–20%` free space**:
-- **Forensic Mechanism**: When a secondary DRAM-less SATA SSD drops below ~5–10% free space, background writes exhaust its pseudo-SLC cache and stall long enough for Windows to issue **`storahci` Event ID `129` (*Reset to device `\Device\RaidPort0`*)** paired with **`disk` Event ID `153` (*I/O retry*)**.
-- Because all SATA ports on a chipset controller share `\Device\RaidPort0` (`Scsi Port 0`), a bus reset caused by a nearly full secondary content drive **freezes active game I/O on a completely separate, healthy gaming SATA SSD sharing the same controller**.
+### 1. The `>= 15–20%` SSD Free-Space Rule, TRIM & Samsung RAPID
+- **Shared `RaidPort0` Bus Resets**: Every internal SSD must maintain **`>= 15–20%` free space**. When a secondary DRAM-less SATA SSD drops below ~5–10% free space, pseudo-SLC cache exhaustion triggers `storahci` Event ID `129` (*Reset to device `\Device\RaidPort0`*) and `disk` Event ID `153`, freezing game I/O on healthy drives sharing the same controller.
+- **TRIM & Maintenance Invariants**: `DisableDeleteNotify` must equal **`0`**, `\Microsoft\Windows\Defrag\ScheduledDefrag` must remain enabled, and `HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\Maintenance\MaintenanceDisabled` must **never** be set to `1` (`MaintenanceDisabled = 1` silently stops `ScheduledDefrag` periodic SSD TRIM even when the task itself shows `Ready`).
+- **Samsung RAPID Mode**: Active only when Ring-0 `SamsungRapidDiskFltr.sys` / `SamsungRapidFSFltr.sys` filters are loaded (restricted to 1 internal SATA SSD; unsupported on NVMe and USB SSDs). When active and user-retained, `SamsungRapidSvc` and `SamsungMagicianSVC` are protected while the heavy `SamsungMagician.exe` tray UI can be closed.
 
-### 2. TRIM, `ScheduledDefrag`, NTFS `DisableLastAccess`, and Inbox Drivers
-- **TRIM Verification**: `DisableDeleteNotify` under `HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem` (`fsutil behavior query DisableDeleteNotify`) must equal **`0`**.
-- **Hard Guard — `\Microsoft\Windows\Defrag\ScheduledDefrag`**: **NEVER** disable `ScheduledDefrag`. Windows Storage Optimizer detects `MediaType == SSD` and executes periodic **SSD TRIM / Retrim** via this scheduled task, not mechanical defragmentation.
-- **NTFS Metadata Write Reduction**: `fsutil behavior set DisableLastAccess 1` (`0x80000001`, User-Managed Disabled) eliminates redundant last-access timestamp writes across large game and compiler trees.
-- **Storage Drivers**: Prefer Microsoft inbox **`stornvme`** (NVMe) and **`storahci`** (SATA) for lowest DPC latency. Never blindly toggle UEFI Intel VMD / IRST RAID modes on an installed OS without driver staging (`INACCESSIBLE_BOOT_DEVICE` BSOD risk).
+### 2. NTFS Metadata (`DisableLastAccess` & `fsutil 8dot3name set 1` vs Live-Strip Danger)
+- **Last-Access Writes**: `fsutil behavior set DisableLastAccess 1` (`0x80000001`) eliminates redundant timestamp writes on game asset and compiler trees.
+- **Disable New DOS `8dot3` Short Names (`fsutil 8dot3name set 1` ONLY)**: Disables *new* 8.3 short-name generation (`NtfsDisable8dot3NameCreation = 1`, backed up in `$manifest.Ntfs8dot3Prior`), eliminating directory hash-collision metadata overhead when unpacking shader caches, Rust `target/`, or `node_modules/`.
+- **HARD GUARD — Never Run `fsutil 8dot3name strip` on a Live Installed OS**: Stripping *existing* short names (`C:\PROGRA~1\...`) on a booted Windows installation breaks registered MSI installer caches, `UninstallString` paths, and legacy toolchains. `windows_optimizer.ps1` enforces a code-level block against `8dot3name strip`.
 
-### 3. Samsung RAPID Mode Reality & Boundaries
-- **True Detection**: Having `SamsungMagician.exe` or `SamsungMagicianSVC` running does **not** mean RAPID Mode is active. RAPID Mode is active only when Ring-0 filter drivers `SamsungRapidDiskFltr.sys` / `SamsungRapidFSFltr.sys` are loaded and registered in DiskDrive/Volume `UpperFilters`/`LowerFilters`.
-- **Hardware & OS Limits**:
-  - Samsung restricts RAPID Mode strictly to compatible **internal SATA** SSDs (e.g., `860/870 EVO`), max 1 drive; **NVMe SSDs (`970 EVO Plus`, `980 PRO`, `990 PRO`) and external USB SSDs (`T5/T7/T9`) are unsupported**.
-  - Injecting storage filter drivers under **HVCI (Memory Integrity)** carries driver-block/stability and power-loss write-back risks while offering minimal gaming benefit over Windows' native multi-gigabyte RAM Standby Cache.
-  - **User Preference Rule**: When `audit_hardware.py` detects active RAPID filter drivers and the user wants RAPID retained, `SamsungRapidSvc` and `SamsungMagicianSVC` are automatically protected. Note that once RAPID is active in Ring 0, closing the `SamsungMagician.exe` Electron tray UI (~440 MB RAM + periodic USB/SMART polling) leaves the kernel cache active.
+### 3. Fault Tolerant Heap (`FTH`), Desktop `HiberbootEnabled = 0` & 6-Key WU Driver-Overwrite Lock
+1. **Disable Fault Tolerant Heap (`HKLM:\SOFTWARE\Microsoft\FTH\Enabled = 0`)**: When an executable crashes repeatedly (common while dialing CPU Curve Optimizer, DDR5 subtimings, or GPU VF curves), Windows silently attaches the `AcXtrnal.dll` Fault Tolerant Heap shim under `HKLM:\SOFTWARE\Microsoft\FTH\State`. FTH adds heap validation padding and lock serialization that permanently degrades 1% low FPS until `FTH\Enabled = 0` is set and stale `FTH\State` entries are cleared (`rundll32.exe fthsvc.dll,FthSysprepSpecialize`).
+2. **Desktop Fast Startup Off (`HiberbootEnabled = 0`)**: Even when `HibernateEnabled = 0` and `hiberfil.sys` is absent, Windows often leaves `HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power\HiberbootEnabled = 1`. Setting `HiberbootEnabled = 0` on desktop AC rigs guarantees clean `S5` cold shutdowns and eliminates false-positive `Kernel-Power 41 (BugcheckCode=0)` events after UEFI visits.
+3. **Block Silent Windows Update Driver Overwrites (6-Key Pack)**: Keeps `UsoSvc`, cumulative OS security patches, Store, and Defender updates 100% active while preventing Windows Update from pushing older WHQL catalog drivers over curated AMD Chipset (`amd3dvcache.sys`), Intel `I225/I226` Ethernet, or NVIDIA drivers (which otherwise wipes PCI `MSISupported = 1`, NDIS Class properties, and USB `EnhancedPowerManagementEnabled = 0` flags):
+   - `HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\ExcludeWUDriversInQualityUpdate = 1`
+   - `HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings\ExcludeWUDriversInQualityUpdate = 1`
+   - `HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\DriverSearching\SearchOrderConfig = 0`
+   - `HKLM:\SOFTWARE\Policies\Microsoft\Windows\DriverSearching\SearchOrderConfig = 0`
+   - `HKLM:\SOFTWARE\Policies\Microsoft\Windows\DriverSearching\DontSearchWindowsUpdate = 1`
+   - `HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Device Metadata\PreventDeviceMetadataFromNetwork = 1`
+
+### 4. Curated Win11 Hygiene, `StickyKeys` Bitmask, `ucpd.sys` `Dsh` Guard & Service/PnP Hygiene
+- **Background Noise Policies**: `PushNotifications\NoCloudApplicationNotification = 1`, `Input\Settings\InsightsEnabled = 0`, `Policies\Explorer\AllowOnlineTips = 0`, `Policies\System\DisableAutomaticRestartSignOn = 1`, AutoPlay off (`NoDriveTypeAutoRun = 255`, `NoAutorun = 1`, `NoAutoplayfornonVolume = 1`), `Policies\Microsoft\WindowsStore\AutoDownload = 2` (stops mid-match Store update spikes), `Policies\Microsoft\MRT\DontOfferThroughWUAU = 1`, and `Multimedia\Audio\UserDuckingPreference = 3` (stops 80% VoIP game-audio attenuation).
+- **Bitmask-Safe `StickyKeys\Flags` (`-band -bnot 0x0C`)**: Never hardcode `"Flags"="506"` (which re-enables `0x08` `SKF_CONFIRMHOTKEY` on systems already at `"498"` / `0x1F2`). Parse `[int]$curFlags` and clear only bits `0x04 | 0x08` (`0x0C`) when non-zero.
+- **Win11 24H2/26300+ `ucpd.sys` Guard on `Policies\Microsoft\Dsh`**: Direct script writes to `AllowNewsAndInterests` are intercepted by `ucpd.sys` even under `Administrator`. When `MicrosoftWindows.Client.WebExperience` is absent or `TaskbarDa == 0`, skip `Policies\Microsoft\Dsh` cleanly (and never tamper with `ucpd.sys`).
+- **Dependency-Verified Services & Conditional `bthserv`**:
+  - `InventorySvc` (`invagent.dll` compatibility telemetry, `DependedBy = []`): safe to stop and set `Disabled`.
+  - `lmhosts` (*TCP/IP NetBIOS Helper*, `DependedBy = []`): set `Manual` / stopped alongside physical-NIC `NetbiosOptions = 2`.
+  - `bthserv`: protected whenever Bluetooth radio PnP hardware exists (`Get-PnpDevice -PresentOnly -Class 'Bluetooth'`); optional reclaim only when Bluetooth is disabled in UEFI (`0` BT radios).
+  - Optional LAN Discovery (`SSDPSRV`, `fdPHost`, `FDResPub`, `NcdAutoSetup`): never auto-disable without explicit user opt-in (required for UPnP/DLNA TV casting and network printers).
+- **Opt-In Unused dGPU PCI HDA Disablement (`-DisableUnusedGpuHda`)**: Discrete GPUs expose a secondary PCI High Definition Audio function (`PCI\VEN_10DE&DEV_22E9*` / AMD/Intel equivalent). `windows_optimizer.ps1` traverses `DEVPKEY_Device_Children` via BFS and disables the dGPU HDA controller **only** when `-DisableUnusedGpuHda` is passed and **`0` active child `AudioEndpoint`s** exist, recording the `InstanceId` in `$manifest.DisabledPnpDevices` for `Enable-PnpDevice` rollback.
+- **Conditional Audio, Timer & NVIDIA Nuances**:
+  - **Audio Enhancements (`Disable_SysFx`)**: Never blindly disable `FxProperties` APOs — doing so breaks **Dolby Atmos for Headphones (`Dolby Access`)**, Windows Sonic, and Equalizer APO on spatial headsets (`Audeze Maxwell`).
+  - **Timer Resolution & `RawMouseThrottleDuration`**: Keep Windows 11 default per-process timer resolution (`GlobalTimerResolutionRequests` unset/`0`). Note that Win11 22H2+ `HKCU:\Control Panel\Mouse\RawMouseThrottleDuration` defaults to `8` (`125 Hz` `WM_INPUT` throttle on *unfocused background windows* — always keep `MouseTester` focused during polling tests).
+  - **NVIDIA Profile Inspector & Containers**: `Enable Ansel = Off` safely removes per-game Ansel hook injection. Note that setting `CUDA - Force P2 State = Off` runs CUDA workloads at full `P0` VRAM clocks (affecting `gpu_nvidia_oc.py`'s `-400..-600 MHz` `P2 -> P0` VRAM guardband calibration). Distinguish `NvContainerLocalSystem` (optional overlay/telemetry) from **`NVDisplay.ContainerLocalSystem`** (core display/NVAPI service — strictly protected).
 
 ---
 
 ## 4. USB/xHCI Hop Topology, 2.4 GHz RF Isolation & 4-Layer Power Lockdown
 
-### 1. 1-Hop CPU-Direct SoC xHCI vs 2-Hop Daisy-Chained Chipset xHCI
-High-polling peripherals (`4000–8000 Hz` = `125–250 µs` USB microframe interval) and isochronous 2.4 GHz wireless audio dongles are acutely sensitive to PCI bridge depth and sibling bulk URB traffic:
-- **1-Hop CPU-Direct SoC xHCI (`CPU_DIRECT_1HOP`, `<= 2` `#PCI(...)` segments — e.g., AMD AM5 `PCI\VEN_1022&DEV_15B6`, `DEV_15B7`, `DEV_15B8`)**: Integrated directly inside the CPU I/O die. **Always place 4K/8K mice, low-latency keyboards, and primary 2.4 GHz wireless audio dongles here.**
-- **2-Hop Chipset xHCI (`CHIPSET_DAISY_2HOP`, `>= 3` `#PCI(...)` segments — e.g., AMD Promontory `PCI\VEN_1022&DEV_43F7`)**: Traverses Infinity Fabric + PCIe chipset link (and a second daisy-chained chipset hop on X670E/X870E). Sensitive to borderline `FCLK / VSOC / VDDG` timings even when `WHEA == 0`, and prone to URB scheduling jitter when shared with bulk storage.
-
-### 2. Post-Mortem: Wireless Audio (`Audeze Maxwell`), 8K Dongles & USB 3.x RF Noise
-1. **Controller Crowding & USB 3.x Broadband 2.4 GHz Interference**: Plugging an 8K mouse dongle and a 2.4 GHz wireless headset dongle (`Audeze Maxwell`) into the same chipset xHCI block alongside a USB 3.1 Gen 2 UASP SSD (`Samsung Portable SSD T5`) combines **bulk UAS bus contention** with **USB 3.x 5/10 Gbps broadband 2.4 GHz RF noise**, causing `Kernel-PnP` Event `1010/1011` surprise removals and audio/cursor dropouts. Move latency-critical dongles to CPU-direct rear ports and place 2.4 GHz receivers on a **shielded USB 2.0 desk extension cable** away from USB 3.x drives and Wi-Fi antennas.
-2. **Privacy Policy Overreach**: Never set `ConsentStore\radios = Deny`, `DisableSensors = 1`, or `LetAppsSyncWithDevices = 2`. Those "privacy debloat" keys break wireless headset dongles, Bluetooth multipoint profiles, and peripheral companion tools.
-
-### 3. The 4-Layer Desktop USB/HID Power-Saving Lockdown
-Setting `USB Selective Suspend = Disabled` in the Windows Power Plan alone does **not** stop USB/HID idle sleep — Windows leaves per-interface composite (`&MI_xx`) D3 idle flags enabled. On desktop AC profiles, `windows_optimizer.ps1` locks down all four layers:
-1. **Power Plan (`SUB_USB` `2a737441-1930-4402-8d77-b2bebba308a3`)**: `USB Selective Suspend` (`48e6b7a6-...`) = `0`, **`USB 3 Link Power Management`** (`d4e98f31-...`) = `0` (critical for UASP USB SSDs), and `Hub Selective Suspend Timeout` (`0853a681-...`) = `0`.
-2. **Global USB Driver Parameters**: `HKLM:\SYSTEM\CurrentControlSet\Services\USB\DisableSelectiveSuspend = 1` and `USBHUB3\Parameters\DisableSelectiveSuspend = 1`.
-3. **Per-Node `Device Parameters` (`Enum\USB`, `Enum\HID`, `Enum\USBSTOR`)**: `EnhancedPowerManagementEnabled = 0`, `AllowIdleIrpInD3 = 0`, `DeviceSelectiveSuspended = 0`, `SelectiveSuspendOn = 0` (checking `GetValueKind()` on `SelectiveSuspendEnabled` because drivers vary between `REG_BINARY` `[byte[]]@(0)` and `REG_DWORD` `0`).
-4. **WMI Power Management**: `root\wmi:MSPower_DeviceEnable` -> `Enable = $false` on `USB\`, `HID\`, `USBSTOR\`, and `ROOT_HUB` instances.
-*(Note: Chipset driver updates or USB port swaps re-enumerate nodes and reset `EnhancedPowerManagementEnabled = 1`; re-run `latency_diag.ps1 -AuditOnly` to detect drift.)*
+1. **1-Hop CPU-Direct SoC xHCI vs 2-Hop Daisy-Chained Chipset xHCI**:
+   - **1-Hop CPU-Direct (`CPU_DIRECT_1HOP`, `<= 2` `#PCI(...)` segments — e.g., AMD AM5 `DEV_15B6/15B7/15B8`)**: Place 4K/8K mice, low-latency keyboards, and primary 2.4 GHz wireless audio dongles here.
+   - **2-Hop Chipset (`CHIPSET_DAISY_2HOP`, `>= 3` `#PCI(...)` segments — e.g., Promontory `DEV_43F7`)**: Separate bulk USB 3.x UASP SSDs (`Samsung T5`) from 8K/audio dongles and place 2.4 GHz receivers on a shielded USB 2.0 extension away from USB 3.x broadband 2.4 GHz RF noise.
+2. **4-Layer Desktop USB/HID Power Lockdown**: Locks `SUB_USB` (`Selective Suspend = 0`, `USB 3 LPM = 0`, `Hub Timeout = 0`), `USB` / `USBHUB3` `DisableSelectiveSuspend = 1`, per-node `Enum\USB|HID|USBSTOR` `Device Parameters` (`EnhancedPowerManagementEnabled = 0`, `AllowIdleIrpInD3 = 0`, `DeviceSelectiveSuspended = 0`, `SelectiveSuspendOn = 0`), and `MSPower_DeviceEnable` (`Enable = $false`).
 
 ---
 
 ## 5. DPC/ISR Triage, Resident Hooks, MSI Afterburner Residency & Flight Recorder
 
-### 1. Static DPC/ISR, PCI MSI, Global Hooks & Network Port Checks
-- **Idle DPC/ISR & CPU0 Saturation**: Sampled via locale-independent `Win32_PerfFormattedData_PerfOS_Processor`. Healthy desktop idle sits at `< 0.5%` Interrupt Time and `< 0.3%` DPC Time without extreme `Core 0` IRQ skew.
-- **PCI MSI Mode (`MSISupported = 1`)**: Legacy line-based IRQs (`MSISupported = 0`, frequently found on PCI High Definition Audio controllers sharing a GPU root complex) cause shared-IRQ contention. Enable `MSISupported = 1` on legacy `MSI = 0` GPU/HDA PCI nodes — **never manually pin `AssignmentSetOverride` IRQ affinity onto CCD1 cores on Dual-CCD X3D**, because parked CCD1 cores incur deep C-state wake and cross-CCD IPI penalties.
-- **Global `WH_MOUSE_LL` & `SetWinEventHook` Injectors**:
-  - **PowerToys**: `FindMyMouse` (shake detector) and `MouseHighlighter` install global `WH_MOUSE_LL` hooks inspecting every cursor packet -> disable both for high-polling 4K/8K mice.
-  - **TranslucentTB**: Dynamic window watchers (`visible_window`, `maximized_window`, `search_opened`, `task_view_opened`) install global `SetWinEventHook` callbacks; switching to static `clear` drops background hook CPU to `0.00%`.
-  - **`SearchHost.exe` WebView2 Bloat**: Setting `DisableSearchBoxSuggestions = 1` stops 6 background `msedgewebview2.exe` processes (~500 MB RAM) without disabling local `WSearch` file indexing.
-- **Ephemeral TCP/UDP Port Pool (`32768–65535`)**: Expanding dynamic ports via `start=32768 num=32768` (and removing restrictive legacy `MaxUserPort = 15000`) prevents `Tcpip` Event `4231/4266` exhaustion while keeping `1024–32767` 100% free from Hyper-V/WinNAT port-reservation collisions with local proxies (`18080`) and game ports (`27000–27050`).
-
-### 2. MSI Afterburner Residency: Zero-DPC `-q` vs Stripped-Sensor `/s`
-Leaving `MSIAfterburner.exe` resident with default settings polls 100–150+ `+` hardware sensors over PCIe/MMIO every 1000 ms, causing periodic GPU DPC spikes:
-- **Case A — Firmware GPU Fan Control (`SwAutoFanControl = 0`)**: Apply the validated VF curve / memory offset at logon & wake-from-sleep and immediately exit (`MSIAfterburner.exe -Profile3 -q`) -> **zero resident process, zero MMIO polling, zero RTSS hooks**.
-- **Case B — Custom Software Fan Curve Required (`SwAutoFanControl > 0`)**: Afterburner must remain resident (`/s`), so strip monitoring overhead inside `MSIAfterburner.cfg` and `Profiles\MSIAfterburner.cfg`: set `NormalizedTotalPowerMonitoring = 0`, `UnlockVoltageMonitoring = 0` (keeping `UnlockVoltageControl = 1`), flip unused `+` entries in `Sources=` to `-` (retaining only `GPU temperature`), clear `ShowInOSD`/`ShowInTray` flags, and disable `RTSS` autostart when OSD is unused.
-
-### 3. Anti-Cheat-Safe Passive Flight Recorder (`MouseDiagCollector.cs` + `UsbMouseDpc.wprp`)
-For intermittent in-game stutters, `latency_diag.ps1 -StartFlightRecorder` launches a zero-hook `HWND_MESSAGE` `RIDEV_INPUTSINK | RIDEV_DEVNOTIFY` Raw Input monitor + 10.0 ms `CreateWaitableTimerEx(CREATE_WAITABLE_TIMER_HIGH_RESOLUTION)` scheduler watchdog alongside `UsbMouseDpc.wprp` (72 MB WPR profile). Isolate root causes across four orthogonal signatures:
-
-| Raw Input Gap (`>=80 ms`) | Keyboard Alive During Gap | Timer Watchdog Jitter | PnP / `USBXHCI` Event | Root-Cause Layer |
-| :--- | :--- | :--- | :--- | :--- |
-| **Yes** | **Yes** | `< 2 ms` (Normal) | `0` events | **2.4 GHz RF interference / wireless dongle link / mouse sensor stall** |
-| **Yes** | Yes or No | Normal or Elevated | **`PNP_REMOVAL` / `1010` / `USBXHCI 50`** | **Physical USB port/hub dropout, idle-D3 suspend, or sibling USB device reset** |
-| Yes or No | Delayed | **`>= 40 ms` (`TIMER_STALL`)** | `0` events | **Kernel driver DPC/ISR stall** -> inspect `.etl` (`xperf -a dpcisr`) for exact `.sys` module |
-| **No** (Continuous 1K–8K Hz packets) | Yes | `< 2 ms` (Normal) | `0` events | **Bottleneck above Raw Input**: game thread stall, `WH_MOUSE_LL` hook, overlay, or SSD `storahci 129` freeze |
+- **Idle DPC/ISR & PCI MSI (`MSISupported = 1`)**: Healthy desktop idle sits at `< 0.5%` Interrupt Time and `< 0.3%` DPC Time. Switch legacy line-IRQ (`MSISupported = 0`) GPU/HDA PCI nodes to `MSISupported = 1` without manual `AssignmentSetOverride` core pinning.
+- **Resident Hooks & Polling**: Disable PowerToys `FindMyMouse` / `MouseHighlighter` (`WH_MOUSE_LL`), set TranslucentTB to static `clear` (`SetWinEventHook`), set `DisableSearchBoxSuggestions = 1` (`msedgewebview2.exe`), and use MSI Afterburner apply-and-exit (`-Profile3 -q`) or `--strip-sensor-polling` in resident `/s` software fan-curve mode.
+- **Passive Flight Recorder (`latency_diag.ps1 -StartFlightRecorder`)**: Combines zero-hook `HWND_MESSAGE` Raw Input gap detection (`MouseDiagCollector.cs`) + 10.0 ms high-resolution waitable timer watchdog + `UsbMouseDpc.wprp` kernel ETL to separate 2.4 GHz RF dropouts, xHCI port resets, kernel DPC stalls, and user-mode hook/SSD freezes.
 
 ---
 
 ## 6. Riot Vanguard, VBS/HVCI, HAGS `D3DKMT` & Boot Diagnostics
 
-1. **VBS / HVCI (`Win32_DeviceGuard`) 3-Case Rule**:
-   - **Riot Vanguard Installed (`vgk.sys` -> `hvci_locked: true`)**: **HARD INVARIANT — NEVER DISABLE VBS OR HVCI.** Vanguard On-Demand mode on modern Windows 11 enforces VBS + HVCI + TPM 2.0 + Secure Boot (`VAN: RESTRICTION` if disabled).
-   - **WSL2 / Docker Without Vanguard**: Keep `VirtualMachinePlatform` / Hypervisor ON; present HVCI (Memory Integrity, ~3–7% CPU-bound 1% low FPS cost) strictly as an explicit user security vs FPS choice.
-   - **Offline Single-Player Only (No WSL2, No Vanguard)**: Optional user-approved HVCI toggle with clear kernel code-integrity explanation.
-2. **True Kernel HAGS Verification (`D3DKMTQueryAdapterInfo`)**:
-   - Clean Windows 11 installs enable Hardware-Accelerated GPU Scheduling (HAGS, required for DLSS 3/4 Frame Generation) **without** creating `HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers\HwSchMode`. Always verify live `dxgkrnl.sys` state via `gdi32.dll!D3DKMTQueryAdapterInfo` (`KMTQAITYPE_WDDM_2_7_CAPS = 70`, bit 0 `HwSchSupported`, bit 1 `HwSchEnabled`).
-3. **False-Positive `Kernel-Power 41` & Device Manager `Code 22`**:
-   - A `Kernel-Power` Event `41` with `BugcheckCode == 0` and zero minidumps after entering UEFI or cutting AC power is caused by Windows **Fast Startup (`HiberbootEnabled = 1`)** invalidating `hiberfil.sys`, not hardware OC instability.
-   - In `Win32_PnPEntity`, `ConfigManagerErrorCode == 22` means **intentionally disabled by user** (e.g., disabled virtual audio/display adapters like `Parsec Virtual Display` or `NVIDIA Broadcast`) — never misreport `Code 22` as driver corruption.
+1. **VBS / HVCI 3-Case Rule**: When Riot Vanguard (`vgk.sys`) is installed (`hvci_locked: true`), **never disable VBS or HVCI** (`VAN: RESTRICTION`). When WSL2/Docker is active without Vanguard, keep Hypervisor ON and treat HVCI strictly as an explicit user choice.
+2. **True Kernel HAGS (`D3DKMTQueryAdapterInfo`)**: Clean Windows 11 installs enable HAGS (required for DLSS 3/4 Frame Generation) without creating `GraphicsDrivers\HwSchMode`; `audit_hardware.py` queries `gdi32!D3DKMTQueryAdapterInfo(KMTQAITYPE_WDDM_2_7_CAPS = 70)`.
+3. **`Win32_PnPEntity` `Code 22`**: `ConfigManagerErrorCode == 22` means intentionally disabled by user — never misdiagnose `Code 22` virtual/unused devices as driver corruption.
 
 ---
 
-## 7. Complete Snake-Oil Blacklist with Technical Proofs
+## 7. Low-Latency Trading & Gaming Network Stack
 
-SiliconForge enforces code-level blocks against popular cargo-cult tweaks that degrade frame pacing, break schedulers, or compromise stability:
+High-throughput **TCP/TLS WebSocket trading** and **64–128 tick UDP competitive games** share the exact same optimal Windows 11 + NIC low-latency configuration with **zero conflict** — network settings never need to be toggled between Trading and Gaming.
 
-| Forbidden Tweak | Exact Technical Failure Mechanism |
+### 1. Priority #0: Transport Packet-Loss & VPN Head-of-Line (HoL) Blocking Forensics
+Unlike UDP games (where 1 dropped packet loses 1 tick), WebSockets run over **TCP + TLS** with strict in-order delivery: **1 dropped TCP segment freezes delivery of ALL subsequent order-book deltas and trade ticks** until Fast Retransmit or `MinRto` (`300 ms` on Windows `Internet` profile) completes — causing **`+40 to +300 ms` order-book stalls** that dwarf `15–250 µs` NIC tweaks.
+- **Zero-DNS-Hang TCP Retransmission Check**: Query `[System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetTcpIPv4Statistics()` (or `Get-NetTCPStatistics` / `netstat.exe -s -n -p tcp` — **never omit `-n`**, or `netstat` stalls doing synchronous reverse-DNS PTR lookups!):
+  - `< 0.1%` (`SegmentsResent / SegmentsSent`): Healthy wired path.
+  - `0.1% – 0.5%`: Elevated jitter/loss; inspect Wi-Fi, ISP, or VPN tunnel.
+  - `> 0.5%`: **Critical TCP HoL-blocking alert**.
+- **Active VPN / `WireGuard` / `Wintun` Metric & MTU Blackhole Triage**:
+  - Compare `Get-NetIPInterface` `InterfaceMetric` and `NlMtu` against `Get-NetAdapterStatistics` `OutboundPacketErrors`. An active `WireGuard` tunnel with `InterfaceMetric = 5` beats physical `Ethernet` (`InterfaceMetric = 25`), hijacking default routes; if `NlMtu = 1420` fragments over PPPoE (`1492`) or encapsulated WAN hops, `OutboundPacketErrors` and `1–3%+` TCP retransmissions spike even while physical Ethernet shows `0` hardware errors.
+  - **Remediation**: Bypass the VPN completely for non-geoblocked exchanges/CDNs (or split-tunnel exchange AWS/CloudFront IPs + fast DNS directly over physical `Ethernet`); if geoblocking requires a tunnel, deploy a single-tenant WireGuard VPS in the **same cloud region as the exchange matching engine** and lower WireGuard `MTU` to **`1380–1400`**.
+
+### 2. OS TCP/NDIS Coalescing vs Protocol Scope (`RSC`, `RSS`, `TcpAckFrequency`, `TCPNoDelay`)
+- **Global `RSC = Disabled` & `PacketCoalescingFilter = Disabled` (#1 OS WebSocket Win)**: Windows 11 enables Receive Segment Coalescing (`RSC`) by default, holding incoming TCP frames in an NDIS buffer to merge multiple segments before waking the socket (`+50–250 µs` jitter, artificial order-book micro-batching, and virtual-switch stalls). Disable `RSC` globally and per-adapter alongside `PacketCoalescingFilter = Disabled`.
+- **Strictly Preserve `RSS = Enabled` & `AutoTuningLevel = normal`**: `RSS = Enabled` distributes MSI-X interrupts across multi-core queues (`< 0.01%` CPU in 128-tick UDP games, `0.1–0.4%` CPU on dense WebSockets); `AutoTuningLevel = normal` prevents `64 KB` RWIN sender-side throttling over `50–150 ms` WAN BDP links. Keep `EcnCapability = Disabled` and RFC 1323 `Timestamps = Allowed`.
+- **Per-Interface `TcpAckFrequency = 1`, `TCPNoDelay = 1`, `TcpDelAckTicks = 0` (Exact TCP vs UDP Proof)**:
+  - Written under `HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\<InterfaceGuid>` on active physical Ethernet (and active trading VPN interface GUID).
+  - **TCP/TLS WebSockets**: Eliminates Windows 11's `40 ms` `DelayedAckTimeout` + Nagle interaction stall on order entry, cancel/replace, application `ping`/`pong`, and TLS window feedback.
+  - **UDP Shooters (`CS2`, `Valorant`, `Apex`)**: Raw UDP has no ACKs, no Nagle algorithm, and no stream segmentation, so these keys have **`0 µs` effect on UDP game ticks** (transparent and harmless, speeding up only auxiliary game TCP login/matchmaking sockets).
+- **Physical-NIC L2 Bindings & `NetBIOS` Pruning**: Unbind `ms_lldp`, `ms_lltdio`, and `ms_rspndr` via `Disable-NetAdapterBinding` (**omit `-NoRestart`**, which throws `NamedParameterNotFound` in Windows PowerShell 5.1) while strictly keeping **`ms_pacer` (`QoS Packet Scheduler`)**, `ms_tcpip`, and `ms_tcpip6` enabled. Set `NetbiosOptions = 2` + `SetTcpipNetbios(2)` on physical NICs only (skipping WSL2/Hyper-V/VPN adapters). For custom multi-NIC Group Policy DSCP (`46`/EF) tagging on non-domain hosts, optionally set `HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\QoS\Do not use NLA = "1"`.
+
+### 3. Complete 22-Key NIC & NetAdapterCx WDF `D0` Low-Latency Matrix
+In non-elevated shells, `Get-NetAdapterRss`, `Get-NetAdapterPowerManagement`, and `Get-NetAdapterRsc` silently return empty/null. `audit_hardware.py` and `windows_optimizer.ps1` inspect `HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}\<000X>` (`NetCfgInstanceId == InterfaceGuid`) and `HKLM:\SYSTEM\CurrentControlSet\Enum\<PnpId>\Device Parameters` directly, **strictly preserving `REG_SZ` (`String`) vs `REG_DWORD` (`DWord`) types**:
+
+| # | Registry Key / Location | Type | Low-Latency Target | Hardware / Driver Mechanism (`Intel e2fn.sys` I225/I226/Killer E3100 & NDIS) |
+| :-: | :--- | :---: | :---: | :--- |
+| 1 | `*InterruptModeration` | `String` | `'0'` *(or `'1'` in `Minimal`)* | Disables hardware IRQ coalescing for immediate per-packet MSI-X wakeup (`0 µs` batch delay). |
+| 2 | `ITR` *(Intel)* | `String` | `'0'` *(`'32'` w/ `-NicItrMode Minimal`)* | Intel Interrupt Throttle Rate (`0` = Off for `<= 1 Gbps` trading/esports; `'32'` = Minimal for `2.5–10 Gbps` concurrent bulk downloads). |
+| 3 | `TxIntDelay` *(Intel)* | `String` | `'0'` *(`'4'` in `Minimal`)* | Eliminates TX completion interrupt coalescing delay on outbound orders and UDP inputs. |
+| 4 | `*ReceiveBuffers` | `String` | `'2048'` *(chip max)* | Pre-allocated free RX DMA descriptor pool (`0 µs` latency cost; absorbs volatility bursts without packet drops or TCP HoL stalls). |
+| 5 | `*TransmitBuffers` | `String` | `'1024'` *(or `>= 1024`)* | Prevents TX ring starvation during multi-stream outbound bursts. |
+| 6 | `*LsoV2IPv4` | `String` | `'0'` | Disables IPv4 Large Send Offload TX segmentation staging jitter on small order/WS frames. |
+| 7 | `*LsoV2IPv6` | `String` | `'0'` | Disables IPv6 Large Send Offload TX segmentation staging jitter. |
+| 8 | `*FlowControl` | `String` | `'0'` | Blocks router IEEE 802.3x `PAUSE` frames from freezing the NIC MAC TX/RX pipeline. |
+| 9 | `DMACoalescing` *(Intel)* | `String` | `'0'` | Prevents NIC DMA engine from delaying PCIe memory writes for power saving. |
+| 10 | `*EEE` | `String` | `'0'` | Disables IEEE 802.3az Energy Efficient Ethernet Low-Power Idle (`~15–30 µs` PHY wake spikes). |
+| 11 | **`*IdleRestriction`** *(Intel RTD3)* | `String` | **`'1'`** (**INVERTED!**) | **CRITICAL (`oem13.inf` `[RTD3.reg]`)**: `'1'` (*Enabled*) **restricts/blocks** the 5,000 ms RTD3 chip sleep! Setting `'0'` lets the NIC power down every 5s! |
+| 12 | `*SelectiveSuspend` | `String` | `'0'` | Disables NDIS selective suspend on NICs. |
+| 13 | `*DeviceSleepOnDisconnect` | `String` | `'0'` | Disables PHY sleep-on-disconnect state transitions. |
+| 14 | `EnableModernStandby` *(Intel)* | `String` | `'0'` | Disables `S0ix` Modern Standby low-power NIC state transitions. |
+| 15 | `*ModernStandbyWoLMagicPacket` | `String` | `'0'` *(skip w/ `-PreserveWakeOnLan`)* | Disables `S0ix` WoL packet filter offload. |
+| 16 | `EnablePME` *(Intel)* | `String` | `'0'` *(skip w/ `-PreserveWakeOnLan`)* | Disables PCIe Power Management Event (`PME#`) signaling overhead. |
+| 17 | `*WakeOnMagicPacket` | `String` | `'0'` *(skip w/ `-PreserveWakeOnLan`)* | Disables MAC magic-packet wake filter. |
+| 18 | `*WakeOnPattern` | `String` | `'0'` *(skip w/ `-PreserveWakeOnLan`)* | Disables MAC pattern-match wake filter. |
+| 19 | `WakeOnMagicPacketFromS5` / `WakeOnLink` | `String` | `'0'` *(skip w/ `-PreserveWakeOnLan`)* | Disables S5 / link-change PHY wake states (when key exists). |
+| 20 | `*PMARPOffload` & `*PMNSOffload` | `String` | `'0'` *(skip w/ `-PreserveWakeOnLan`)* | Disables low-power sleep ARP and IPv6 Neighbor Solicitation protocol offloads (`2` standard NDIS keys = 21 Class keys total). |
+| 21 | `PnPCapabilities` | `DWord` | **`56`** (`0x38`) | Valid NDIS power-disable bitmask `0x20 | 0x10 | 0x08` (`32` / `0x20` when `-PreserveWakeOnLan` is set; never malformed `280`). |
+| 22 | `Device Parameters\WDF\IdleInWorkingState` | `DWord` | **`0`** | **NetAdapterCx / WDF Truth**: Locks modern WDF NIC drivers (`e2fn.sys`, `rtcx21`) into full-power `D0` (legacy `MSPower_DeviceEnable` stays `True` on WDF NICs). |
+
+### 4. Runtime Layer: Chromium/Electron Terminals, Native Bots, WSL2 & X3D Locality
+1. **Chromium / Electron Trading Terminals (TradingView, Exchange Web UIs, Desktop Wrappers)**: Windows 11 throttles occluded/background window timers (`Window Occlusion` + `IntensiveWakeUpThrottling`), freezing WebSocket `onmessage` and canvas chart ticks whenever another window overlaps the chart. Launch dedicated trading browser/Electron instances with:
+   ```text
+   --disable-background-timer-throttling --disable-renderer-backgrounding --disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling
+   ```
+2. **Custom Native Trading Bots (Rust / C++ / Python / C#)**: Explicitly set `TCP_NODELAY` (`setsockopt`) on every TCP/TLS WebSocket and REST socket, and **disable WebSocket `permessage-deflate` compression** (`zlib` stream decompression across thousands of order-book ticks/sec adds more CPU latency and heap/GC churn than wire serialization saved on `>= 1 Gbps` links).
+3. **WSL2 Trading & Dev Networking (`.wslconfig`)**: Default `vEthernet (WSL)` routes through a virtual Hyper-V NAT switch (`InterfaceMetric = 5000`). Run latency-critical order execution natively on Windows (or on an exchange-colocated Linux VPS), or set **`networkingMode=mirrored`** under `[wsl2]` in `%USERPROFILE%\.wslconfig` on Windows 11 23H2/24H2+.
+4. **Dual-CCD X3D Locality & Unused Wi-Fi Scan DPC Hygiene**: Keep NIC MSI-X interrupts off parkable `CCD1` (`LP 16..31`) and confine hot-path order-book worker pools within 96 MB 3D V-Cache `CCD0` (`LP 2..15`) to avoid `~60–80 ns` cross-CCD Infinity Fabric bounces. When wired `Ethernet` is `Up`, disable unused onboard Wi-Fi adapters (`AX210`/MediaTek) to eliminate periodic background WLAN channel-scan NDIS DPC spikes.
+
+---
+
+## 8. Harmful Anti-Examples (DO NOT APPLY — Tweaks That Only Cause Harm)
+
+SiliconForge actively detects (`anti_pattern_warnings` in `audit_hardware.py` and `latency_diag.ps1`) and enforces hard code-level blocks (`windows_optimizer.ps1`) against popular "booster / debloat / latency" tweaks that compromise security, trigger anti-cheat bans, break hardware schedulers, or cause severe stalls:
+
+| Harmful Anti-Example (`DO NOT APPLY`) | Exact Hardware / OS Failure Mechanism & Proof |
 | :--- | :--- |
-| **`bcdedit /set useplatformclock true` / `disabledynamictick yes` / `tscsyncpolicy` / disabling HPET in Device Manager** | Switches `QueryPerformanceCounter` away from fast invariant CPU TSC (`~20–30 cycles` in user mode) to slow MMIO HPET reads (`~1,000+ cycles` + kernel transition), causing severe frame-time regression and micro-stutter. |
-| **`High Performance` or `Ultimate Performance` Power Plan on Dual-CCD X3D or Intel Hybrid (during gaming)** | Forces `CPMINCORES = 100%` across all efficiency classes, defeating `amd3dvcache` CCD1 parking (causing cross-CCD Infinity Fabric cache misses) and breaking Intel Thread Director E-core containment. |
-| **`GameDVR_Enabled = 0`, `AllowGameDVR = 0`, or uninstalling `Microsoft.XboxGamingOverlay` on Dual-CCD X3D** | Breaks Xbox Game Bar KGL foreground game detection required by `amd3dvcacheSvc`, preventing CCD1 from parking during games. Disable `AppCaptureEnabled = 0` & `HistoricalCaptureEnabled = 0` instead. |
-| **Manual IRQ CPU Affinity Pinning (`AssignmentSetOverride`) onto CCD1 on Dual-CCD X3D** | Pins 8000 Hz xHCI or GPU MSI interrupts onto cores that `amd3dvcache` parks into deep C-states during gameplay, adding wake latency and cross-CCD IPI jitter. Use `MSISupported = 1` with kernel steering. |
-| **Disabling `pagefile.sys` on 32–128 GB RAM systems** | Causes virtual memory commit-charge exhaustion (`Event ID 2004`) and instant crashes in DX12 titles, compilers, and CUDA workloads even when gigabytes of physical RAM remain free. |
-| **Disabling `\Microsoft\Windows\Defrag\ScheduledDefrag` on SSDs** | Stops Windows Storage Optimizer from running periodic **NVMe/SATA SSD TRIM / Retrim**, degrading sustained SSD write latency and wear-leveling. |
-| **Disabling HAGS, MPO (`OverlayTestMode = 5`), or Fullscreen Optimizations (FSO) by default on Win11 24H2+ / RTX 40–50** | Breaks DLSS 3/4 Frame Generation (requires HAGS) and disables DirectFlip / Independent Flip zero-latency borderless presentation (`VRROptimizeEnable=1;SwapEffectUpgradeEnable=1`). |
-| **Setting `PowerThrottlingOff = 1` or cargo-cult `Win32PrioritySeparation` hex values** | `PowerThrottlingOff = 1` disables Windows EcoQoS, letting background browser/Electron processes steal CPU/L3 budget from foreground games. Keep `PowerThrottlingOff = 0` and standard `Win32PrioritySeparation = 2` (`0x02`). |
-| **Disabling Windows Defender Real-Time Protection (`WinDefend`) or Spectre/Meltdown (`FeatureSettingsOverride = 3`)** | Exposes connected/trading workstations to security compromise for ~0–1% difference on modern Zen 4/5 (`KvaShadowRequired = False`, hardware `AutoIBRS`). Use `ScanAvgCPULoadFactor = 25` + scoped folder exclusions instead. |
-| **Disabling `W32Time`, `UsoSvc`, `PcaSvc`, `DPS`, `XboxGipSvc`, or force-stopping live NDIS kernel filter drivers** | Breaks TLS/exchange clock sync (`W32Time`), Windows Update/Store/anti-cheat servicing (`UsoSvc`/`PcaSvc`), Xbox Wireless Adapter hardware (`XboxGipSvc`), or causes network deadlocks/BSODs (unbind `INSECURE_NPCAP` cleanly instead). |
-| **Setting Dynamic Ephemeral Ports starting at `1024` or `16384`** | Allows Hyper-V/WinNAT/HNS port exclusions to collide with local developer/trading proxies (`18080`) and Steam/game ports (`27000–27050`). Start ephemeral pools at **`32768` (`num=32768`, range `32768–65535`)**. |
+| **`XHCI-IMOD-Interval.ps1` (`RwDrv.sys` MMIO `IMODI=0x0`) + `VulnerableDriverBlocklistEnable = 0`** | Loads `RW-Everything` `RwDrv.sys` (arbitrary physical-memory/MMIO R/W driver) and disables `Control\CI\Config\VulnerableDriverBlocklistEnable` — opening a **BYOVD rootkit exploit hole**, triggering **Riot Vanguard / FACEIT / EAC / BattlEye blocks or bans**, risking xHCI MMIO bus hangs, and solving a non-existent Win7 `1 ms` limit (Windows 11 `usbxhci.sys` already defaults to **`50 µs` = `20,000 IRQ/s`**, `2.5x` faster than `8000 Hz` mice). |
+| **`GameBarPresenceWriter` Disable (`ActivationType = 0`) or `.exee` Binary Rename** | Setting `Windows.Gaming.GameBar.PresenceServer.Internal.PresenceWriter\ActivationType = 0` stops foreground game-presence notifications required by `amd3dvcacheSvc` / `amd3dvcacheUser.exe`, **breaking Dual-CCD X3D (`7900X3D`/`7950X3D`/`9900X3D`/`9950X3D`) CCD1 core parking** even when `GameDVR_Enabled = 1`. |
+| **`Schedule\Maintenance\MaintenanceDisabled = 1`** | Stops the Windows Maintenance coordinator, **silently killing `\Microsoft\Windows\Defrag\ScheduledDefrag` periodic NVMe/SATA SSD TRIM** even when the `ScheduledDefrag` task itself remains `Enabled / Ready`. |
+| **`service-list-builder` Whitelist Service Wipe, Class Filter Stripping & `NSudo` `.exee`/`.dlll` Binary Renaming** | Bulk-disables unlisted user-mode/per-user services, strips `UpperFilters`/`LowerFilters`, and renames `System32` binaries (`*.exee`, `*.dlll`) — breaking RPC/COM/WNF dependencies (WSL2, Hyper-V, VPNs, Vanguard, X3D Game Bar, `SamsungRapid`), corrupting `SFC`/`DISM`/Windows Update servicing, and yielding `0%` gain over sleeping `Manual` services (`0%` idle DPC). |
+| **`fsutil 8dot3name strip /s /f C:` on a Live Installed OS** | Stripping existing `8dot3` short paths (`PROGRA~1`) on a booted Windows volume corrupts registered MSI installer caches and `UninstallString` registry paths. Use **only** `fsutil 8dot3name set 1` on a live OS. |
+| **`CacheIsPowerProtected = 1` (Disabling Disk Write-Cache Buffer Flushing Without UPS)** | Suppresses NVMe/SATA `FLUSH_CACHE` / FUA durability barriers; any OC crash, TDR, or power loss risks severe NTFS journal, git repo, and WSL2 `ext4.vhdx` corruption for zero gaming FPS gain. |
+| **`DisableDynamicPstate = 1` (Forcing Global GPU P-State 0)** | Locks the GPU in full-voltage `P0` on an idle desktop (`60–90 W` 24/7 idle heat vs `~20 W` `P8` idle) and can push light-load clocks past stable VF bins. Use per-game *Prefer Maximum Performance* instead. |
+| **`ReservedCpuSets` (`RealTime = 1` Trap), `AutoGpuAffinity`, & `Process Hacker`/`WindowsD` Handle Exploits** | `ReservedCpuSets` marks reserved cores with `SYSTEM_CPU_SET_INFORMATION.RealTime = 1` (paradoxically steering real-time threads *onto* non-V-Cache CCD1 / E-cores); `AutoGpuAffinity` pins `dxgkrnl` IRQs onto fixed cores clashing with X3D parking; `Process Hacker`/`WindowsD` protected-handle bypasses trigger anti-cheat bans. |
+| **Disabling Exploit Protection (`DEP,CFG,ASLR,SEHOP`), Renaming `mcupdate_*.dll`, Disabling `msisadrv`, or Stripping MOTW / `ExecutionPolicy Unrestricted`** | Weakens OS exploit mitigations (breaking modern anti-cheats), blocks critical CPU microcode errata updates (`mcupdate_AuthenticAMD.dll` / `mcupdate_GenuineIntel.dll`, Intel `0x12B` Vmin fix), risks boot/EC bridge failure (`msisadrv` `Start=4`), and strips Mark-of-the-Web security boundaries. |
+| **Shrinking NIC `*ReceiveBuffers` to `128`/`256`, Inverted Intel `*IdleRestriction = '0'`, or Cargo-Cult `PnPCapabilities = 280`** | `*ReceiveBuffers` is a free DMA descriptor pool (`0 µs` delay at `'2048'`); shrinking to `128/256` drops burst packets and triggers `+40–300 ms` TCP HoL stalls. Intel `*IdleRestriction = '0'` *enables* 5s RTD3 chip sleep (must be `'1'`). `PnPCapabilities = 280` (`0x118`) omits bit `0x20` (valid value is `56` / `0x38` + `WDF\IdleInWorkingState = 0`). |
+| **Disabling `RSS`, `TCP/UDP Checksum Offload`, `ms_pacer` (`QoS Packet Scheduler`), `AutoTuningLevel`, Blind `*SpeedDuplex`, WebSocket `permessage-deflate`, or Dead Win11 24H2 `ECP` Flags** | `RSS=Disabled` funnels 100% of network DPCs onto Core 0; disabling Checksum Offload wastes CPU and degrades RSS hashing; `ms_pacer` reserves `0%` bandwidth by default and powers DSCP QoS; `autotuninglevel=disabled` clamps RWIN to `64 KB` stalling exchange feeds; blind `*SpeedDuplex=1G` blocks `2.5G` serialization gains (`4.8 µs` vs `12.0 µs`); `permessage-deflate` burns CPU/heap on high-rate ticks; legacy `netsh int tcp set supplemental/global` `ECP`/chimney/DCA/netdma flags are dead no-ops or errors on Win11 24H2. |
+| **`bcdedit useplatformclock true` / `disabledynamictick yes`, `IDLEDISABLE = 1`, Disabling `pagefile.sys` / `ScheduledDefrag` / HAGS / MPO / `WinDefend` / `W32Time`, `PowerThrottlingOff = 1`, `Win32PrioritySeparation` Hex Myths, or Ephemeral Ports `< 32768`** | `useplatformclock` replaces `~20-cycle` TSC with `~1000+ cycle` MMIO HPET; `IDLEDISABLE=1` clamps Zen 4/5 PBO from `5.25–5.7 GHz` down to `~4.2 GHz` base clock; disabling `W32Time` breaks TLS & exchange `recvWindow` signatures; `PowerThrottlingOff=1` disables EcoQoS containment; ephemeral ports `< 32768` collide with Hyper-V/WinNAT, local trading proxies (`18080`), and Steam (`27000–27050`). |

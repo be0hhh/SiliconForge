@@ -23,10 +23,12 @@ from __future__ import annotations
 import argparse
 import json
 import pathlib
+import re
 import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 from typing import Any
 
 
@@ -259,6 +261,85 @@ def parse_fan_nodes_spec(spec: str) -> list[tuple[float, float]]:
         t_s, p_s = tok.split(":", 1)
         nodes.append((float(t_s), float(p_s)))
     return nodes
+
+
+GPU_TEMP_SOURCE_RE = re.compile(r"^GPU\d*\s+temperature(?:\s+\d+)?$", re.IGNORECASE)
+
+
+def demote_non_gpu_temp_sources(sources_val: str, preserve_gpu_temp: bool = True) -> tuple[str, dict[str, Any]]:
+    """Demotes non-GPU-temperature entries in MSIAfterburner.cfg Sources= to '-' while keeping '+GPU temperature'."""
+    if not sources_val.strip():
+        return sources_val, {"preserved_sources": [], "demoted_count": 0, "total_sources": 0}
+    out_tokens: list[str] = []
+    preserved: list[str] = []
+    demoted_count = 0
+    for raw_tok in sources_val.split(","):
+        tok = raw_tok.strip()
+        if not tok:
+            continue
+        was_disabled = tok.startswith("-")
+        base_name = tok.lstrip("+-").strip()
+        if preserve_gpu_temp and GPU_TEMP_SOURCE_RE.match(base_name):
+            out_tokens.append(f"+{base_name}")
+            preserved.append(base_name)
+        else:
+            out_tokens.append(f"-{base_name}")
+            if not was_disabled:
+                demoted_count += 1
+    return ",".join(out_tokens), {
+        "preserved_sources": preserved,
+        "demoted_count": demoted_count,
+        "total_sources": len(out_tokens),
+    }
+
+
+def apply_zero_dpc_sensor_strip(
+    g_secs: SectionList,
+    preserve_gpu_temp: bool = True,
+) -> dict[str, Any]:
+    """
+    Applies the complete zero-DPC resident (/s) sensor strip to MSIAfterburner.cfg:
+      - HwPollPeriod=2000, StartMinimized=1, UnlockVoltageMonitoring=0 (preserving UnlockVoltageControl)
+      - NormalizedTotalPowerMonitoring=0 (in [NVAPIHAL] and [Settings])
+      - Demotes non-GPU Sources= polling entries while keeping '+GPU temperature' for SwAutoFanControlCurve
+      - Clears ShowInOSD/ShowInLCD/ShowInTray on demoted [Source ...] sections.
+    """
+    settings_dict = get_sec_dict(g_secs, "Settings") if has_section(g_secs, "Settings") else {}
+    s_updates: dict[str, str] = {
+        "HwPollPeriod": "2000",
+        "StartMinimized": "1",
+        "UnlockVoltageMonitoring": "0",
+        "NormalizedTotalPowerMonitoring": "0",
+    }
+    sources_meta = {"preserved_sources": [], "demoted_count": 0, "total_sources": 0}
+    if "Sources" in settings_dict:
+        new_sources, sources_meta = demote_non_gpu_temp_sources(
+            settings_dict["Sources"], preserve_gpu_temp=preserve_gpu_temp
+        )
+        s_updates["Sources"] = new_sources
+
+    set_sec_dict(g_secs, "Settings", s_updates, create=True)
+    set_sec_dict(g_secs, "NVAPIHAL", {"NormalizedTotalPowerMonitoring": "0"}, create=True)
+
+    osd_cleared = 0
+    for sec_name, items in g_secs:
+        if sec_name.startswith("Source "):
+            src_label = sec_name[len("Source ") :].strip()
+            if preserve_gpu_temp and GPU_TEMP_SOURCE_RE.match(src_label):
+                continue
+            for pair in items:
+                if pair[0] in ("ShowInOSD", "ShowInLCD", "ShowInTray") and pair[1] != "0":
+                    pair[1] = "0"
+                    osd_cleared += 1
+
+    return {
+        "hw_poll_period_ms": 2000,
+        "start_minimized": 1,
+        "normalized_total_power_monitoring": 0,
+        "unlock_voltage_monitoring": 0,
+        "sources_strip": sources_meta,
+        "osd_tray_lcd_flags_cleared": osd_cleared,
+    }
 
 
 # ============================================================================
@@ -551,20 +632,25 @@ def cmd_write_profile(args: argparse.Namespace) -> int:
     fan_hex = encode_fan_curve_hex(fan_nodes) if fan_nodes else None
     global_cfg = profiles_dir / "MSIAfterburner.cfg"
     serialized_global: str | None = None
-    if fan_hex and global_cfg.exists():
+    strip_summary: dict[str, Any] | None = None
+    if (fan_hex or args.strip_sensor_polling) and global_cfg.exists():
         g_secs = parse_raw_ini(global_cfg.read_text(encoding="latin1"))
-        g_updates = {
-            "SwAutoFanControl": "1",
-            "SwAutoFanControlFlags": "00000005h",
-            "SwAutoFanControlPeriod": "2000",
-            "SwAutoFanControlHysteresis": "2",
-            "SwAutoFanControlCurve": fan_hex,
-            "SwAutoFanControlCurve2": fan_hex,
-            "FanSync": "1",
-        }
+        if fan_hex:
+            g_updates = {
+                "SwAutoFanControl": "1",
+                "SwAutoFanControlFlags": "00000005h",
+                "SwAutoFanControlPeriod": "2000",
+                "SwAutoFanControlHysteresis": "2",
+                "SwAutoFanControlCurve": fan_hex,
+                "SwAutoFanControlCurve2": fan_hex,
+                "FanSync": "1",
+                "StartMinimized": "1",
+            }
+            if args.promote_startup:
+                g_updates["StartWithWindows"] = "1"
+            set_sec_dict(g_secs, "Settings", g_updates, create=True)
         if args.strip_sensor_polling:
-            g_updates["HwPollPeriod"] = "2000"
-        set_sec_dict(g_secs, "Settings", g_updates, create=True)
+            strip_summary = apply_zero_dpc_sensor_strip(g_secs, preserve_gpu_temp=True)
         serialized_global = serialize_raw_ini(g_secs)
 
     gpu_bak: pathlib.Path | None = None
@@ -600,11 +686,43 @@ def cmd_write_profile(args: argparse.Namespace) -> int:
                 "mem_offset_mhz": args.mem_offset_mhz,
                 "power_limit_pct": int(round(args.power_limit_pct)),
                 "fan_curve_nodes": fan_nodes,
+                "sensor_strip": strip_summary,
                 "persistence_strategy": {
                     "mode": strategy["mode"],
                     "cli": f'"{strategy["command"]}" {strategy["arguments"]}',
                     "rationale": strategy["rationale"],
                 },
+            },
+            indent=2,
+        )
+    )
+    return 0
+
+
+def cmd_strip_sensor_polling(args: argparse.Namespace) -> int:
+    profiles_dir = pathlib.Path(args.profiles_dir)
+    global_cfg = pathlib.Path(args.global_cfg) if args.global_cfg else (profiles_dir / "MSIAfterburner.cfg")
+    if not global_cfg.exists():
+        raise FileNotFoundError(f"MSIAfterburner.cfg not found: {global_cfg}")
+
+    g_secs = parse_raw_ini(global_cfg.read_text(encoding="latin1"))
+    strip_summary = apply_zero_dpc_sensor_strip(g_secs, preserve_gpu_temp=True)
+    serialized = serialize_raw_ini(g_secs)
+
+    global_bak: pathlib.Path | None = None
+    if not args.dry_run:
+        stop_afterburner_if_running()
+        global_bak = ensure_bak_file(global_cfg)
+        write_latin1_crlf_atomic(global_cfg, serialized)
+
+    print(
+        json.dumps(
+            {
+                "ok": True,
+                "dry_run": args.dry_run,
+                "global_cfg_path": str(global_cfg),
+                "global_backup_path": str(global_bak) if global_bak else None,
+                "sensor_strip": strip_summary,
             },
             indent=2,
         )
@@ -716,6 +834,58 @@ def run_self_test() -> int:
     assert s_q["arguments"] == "-Profile3 -q" and s_q["mode"] == "zero_dpc_apply_and_exit"
     assert s_s["arguments"] == "/s" and s_s["mode"] == "stripped_sensor_resident_fan_daemon"
 
+    # 6. Verify complete zero-DPC MSIAfterburner.cfg sensor strip + .bak backup creation
+    synth_global_cfg = (
+        "[Settings]\r\n"
+        "StartMinimized=0\r\n"
+        "HwPollPeriod=1000\r\n"
+        "UnlockVoltageControl=1\r\n"
+        "UnlockVoltageMonitoring=1\r\n"
+        "Sources=-GPU temperature,+GPU usage,+Core clock,+Power,+CPU1 temperature,-CPU2 temperature,RAM usage,Framerate\r\n"
+        "[NVAPIHAL]\r\n"
+        "NormalizedTotalPowerMonitoring=1\r\n"
+        "[Source GPU temperature]\r\n"
+        "ShowInOSD=0\r\n"
+        "ShowInTray=1\r\n"
+        "[Source CPU1 temperature]\r\n"
+        "ShowInOSD=1\r\n"
+        "ShowInLCD=1\r\n"
+        "ShowInTray=1\r\n"
+    )
+    with tempfile.TemporaryDirectory(prefix="sf_ab_test_") as tmp:
+        tmp_cfg = pathlib.Path(tmp) / "MSIAfterburner.cfg"
+        write_latin1_crlf_atomic(tmp_cfg, synth_global_cfg)
+        bak_p = ensure_bak_file(tmp_cfg)
+        assert bak_p is not None and bak_p.is_file()
+        assert bak_p.read_bytes() == synth_global_cfg.encode("latin1")
+
+        g_secs = parse_raw_ini(tmp_cfg.read_text(encoding="latin1"))
+        strip_info = apply_zero_dpc_sensor_strip(g_secs, preserve_gpu_temp=True)
+        stripped_txt = serialize_raw_ini(g_secs)
+        assert "\r\n\r\n" not in stripped_txt
+        write_latin1_crlf_atomic(tmp_cfg, stripped_txt)
+
+        re_secs = parse_raw_ini(tmp_cfg.read_text(encoding="latin1"))
+        re_set = get_sec_dict(re_secs, "Settings")
+        re_nv = get_sec_dict(re_secs, "NVAPIHAL")
+        re_cpu1 = get_sec_dict(re_secs, "Source CPU1 temperature")
+        re_gput = get_sec_dict(re_secs, "Source GPU temperature")
+
+        assert re_set["HwPollPeriod"] == "2000"
+        assert re_set["StartMinimized"] == "1"
+        assert re_set["UnlockVoltageControl"] == "1"
+        assert re_set["UnlockVoltageMonitoring"] == "0"
+        assert re_set["NormalizedTotalPowerMonitoring"] == "0"
+        assert re_nv["NormalizedTotalPowerMonitoring"] == "0"
+        assert (
+            re_set["Sources"]
+            == "+GPU temperature,-GPU usage,-Core clock,-Power,-CPU1 temperature,-CPU2 temperature,-RAM usage,-Framerate"
+        )
+        assert strip_info["sources_strip"]["preserved_sources"] == ["GPU temperature"]
+        assert strip_info["sources_strip"]["demoted_count"] == 6
+        assert re_cpu1["ShowInOSD"] == "0" and re_cpu1["ShowInLCD"] == "0" and re_cpu1["ShowInTray"] == "0"
+        assert re_gput["ShowInTray"] == "1"
+
     print(
         json.dumps(
             {
@@ -726,6 +896,7 @@ def run_self_test() -> int:
                     "vf_curve_3224b_6448hex_codec",
                     "fan_curve_256b_512hex_codec",
                     "zero_dpc_q_vs_resident_s_task_reconciliation",
+                    "full_zero_dpc_sensor_strip_and_bak_backup",
                 ],
             },
             indent=2,
@@ -769,8 +940,28 @@ def build_parser() -> argparse.ArgumentParser:
     p_wr.add_argument("--power-limit-pct", type=float, default=100.0, help="Power limit percentage (e.g. 105).")
     p_wr.add_argument("--fan-speed-pct", type=int, default=30, help="Baseline FanSpeed percentage when VBIOS auto is used.")
     p_wr.add_argument("--fan-curve", help="Optional 3-node software fan curve, e.g. '35:42,55:72,68:100'.")
-    p_wr.add_argument("--strip-sensor-polling", action="store_true", default=True, help="Set HwPollPeriod=2000 when resident.")
+    p_wr.add_argument(
+        "--strip-sensor-polling",
+        dest="strip_sensor_polling",
+        action="store_true",
+        default=True,
+        help="Apply full zero-DPC sensor strip (HwPollPeriod=2000, StartMinimized=1, NormalizedTotalPowerMonitoring=0, UnlockVoltageMonitoring=0, non-GPU Sources= demotion).",
+    )
+    p_wr.add_argument(
+        "--no-strip-sensor-polling",
+        dest="strip_sensor_polling",
+        action="store_false",
+        help="Skip modifying MSIAfterburner.cfg sensor polling settings.",
+    )
     p_wr.add_argument("--dry-run", action="store_true", help="Validate and summarize without modifying .cfg files.")
+
+    p_str = sub.add_parser(
+        "strip-sensor-polling",
+        help="Perform standalone zero-DPC sensor strip on MSIAfterburner.cfg (preserving GPU temperature + .bak backup).",
+    )
+    p_str.add_argument("--profiles-dir", default=str(DEFAULT_PROFILES_DIR))
+    p_str.add_argument("--global-cfg", help="Explicit path to Profiles\\MSIAfterburner.cfg.")
+    p_str.add_argument("--dry-run", action="store_true", help="Preview sensor-strip summary without modifying disk.")
 
     p_tsk = sub.add_parser("generate-apply-task", help="Generate zero-DPC (-q) or resident fan (/s) Scheduled Task XML.")
     p_tsk.add_argument("--ab-exe", default=str(DEFAULT_AB_EXE))
@@ -793,6 +984,7 @@ def main(argv: list[str] | None = None) -> int:
         "inspect": cmd_inspect,
         "unlock-buttons": cmd_unlock_buttons,
         "write-profile": cmd_write_profile,
+        "strip-sensor-polling": cmd_strip_sensor_polling,
         "generate-apply-task": cmd_generate_apply_task,
     }
     fn = dispatch.get(args.subcommand)

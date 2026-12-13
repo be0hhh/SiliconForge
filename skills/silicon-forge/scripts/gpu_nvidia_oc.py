@@ -52,7 +52,26 @@ NVAPI_ID_POWER_POLICIES_GET_STATUS = 0x70916171
 NVAPI_ID_POWER_POLICIES_SET_STATUS = 0xAD95F5ED
 NVAPI_ID_GET_CURRENT_VOLTAGE = 0x465F9BCF
 NVAPI_ID_GET_ALL_CLOCK_FREQUENCIES = 0xDCB616C3
+NVAPI_ID_FAN_COOLERS_GET_INFO = 0xFB85B01E
 NVAPI_ID_FAN_COOLERS_GET_STATUS = 0x35AED5E8
+NVAPI_ID_FAN_COOLERS_GET_CONTROL = 0x814B209F
+NVAPI_ID_FAN_COOLERS_SET_CONTROL = 0xA58971A5
+
+FAN_COOLERS_MAX_ENTRIES = 32
+FAN_COOLERS_INFO_SIZE = 1580      # 44B header + 32 * 48B entries (v1 = 0x0001062C = 67116)
+FAN_COOLERS_INFO_HDR_SIZE = 44
+FAN_COOLERS_INFO_ENTRY_STRIDE = 48
+
+FAN_COOLERS_STATUS_SIZE = 1704    # 40B header + 32 * 52B entries (v1 = 0x000106A8 = 67240)
+FAN_COOLERS_STATUS_HDR_SIZE = 40
+FAN_COOLERS_STATUS_ENTRY_STRIDE = 52
+
+FAN_COOLERS_CONTROL_SIZE = 1452   # 44B header + 32 * 44B entries (v1 = 0x000105AC = 66988)
+FAN_COOLERS_CONTROL_HDR_SIZE = 44
+FAN_COOLERS_CONTROL_ENTRY_STRIDE = 44
+FAN_CONTROL_MODE_AUTO = 0         # VBIOS Firmware Control
+FAN_CONTROL_MODE_MANUAL = 1       # Manual Software Duty %
+FAN_MANUAL_MIN_SAFE_PCT = 25
 
 CLOCK_BOOST_MASK_SIZE = 6188
 CLOCK_BOOST_TABLE_SIZE = 9248
@@ -284,6 +303,122 @@ def unpack_clock_boost_table(buf: bytes) -> dict[str, Any]:
     }
 
 
+def unpack_fan_coolers_info(buf: bytes) -> dict[str, Any]:
+    """Unpacks NVAPI ClientFanCoolersGetInfo (0xFB85B01E, v1 / 1580B = 44B header + 32 * 48B entries)."""
+    if len(buf) != FAN_COOLERS_INFO_SIZE:
+        raise ValueError(f"FanCoolersInfo must be {FAN_COOLERS_INFO_SIZE} bytes, got {len(buf)}")
+    hdr, flags, count = struct.unpack_from("<3I", buf, 0)
+    n = min(FAN_COOLERS_MAX_ENTRIES, max(0, int(count)))
+    coolers: list[dict[str, Any]] = []
+    for i in range(n):
+        off = FAN_COOLERS_INFO_HDR_SIZE + i * FAN_COOLERS_INFO_ENTRY_STRIDE
+        words = struct.unpack_from("<12I", buf, off)
+        coolers.append(
+            {
+                "index": i,
+                "cooler_id": int(words[0]),
+                "controller_flags": int(words[1]),
+                "policy_flags": int(words[2]),
+                "max_rpm": int(words[3]),
+            }
+        )
+    return {"header": int(hdr), "flags": int(flags), "count": n, "coolers": coolers}
+
+
+def unpack_fan_coolers_status(buf: bytes) -> dict[str, Any]:
+    """Unpacks NVAPI ClientFanCoolersGetStatus (0x35AED5E8, v1 / 1704B = 40B header + 32 * 52B entries)."""
+    if len(buf) != FAN_COOLERS_STATUS_SIZE:
+        raise ValueError(f"FanCoolersStatus must be {FAN_COOLERS_STATUS_SIZE} bytes, got {len(buf)}")
+    hdr, count = struct.unpack_from("<2I", buf, 0)
+    n = min(FAN_COOLERS_MAX_ENTRIES, max(0, int(count)))
+    coolers: list[dict[str, Any]] = []
+    for i in range(n):
+        off = FAN_COOLERS_STATUS_HDR_SIZE + i * FAN_COOLERS_STATUS_ENTRY_STRIDE
+        cid, rpm, min_lvl, max_lvl, cur_lvl = struct.unpack_from("<5I", buf, off)
+        coolers.append(
+            {
+                "index": i,
+                "cooler_id": int(cid),
+                "rpm": int(rpm),
+                "min_level_pct": int(min_lvl),
+                "max_level_pct": int(max_lvl),
+                "current_level_pct": int(cur_lvl),
+            }
+        )
+    return {"header": int(hdr), "count": n, "coolers": coolers}
+
+
+def unpack_fan_coolers_control(buf: bytes) -> dict[str, Any]:
+    """Unpacks NVAPI ClientFanCoolersGetControl (0x814B209F, v1 / 1452B = 44B header + 32 * 44B entries)."""
+    if len(buf) != FAN_COOLERS_CONTROL_SIZE:
+        raise ValueError(f"FanCoolersControl must be {FAN_COOLERS_CONTROL_SIZE} bytes, got {len(buf)}")
+    hdr, flags, count = struct.unpack_from("<3I", buf, 0)
+    n = min(FAN_COOLERS_MAX_ENTRIES, max(0, int(count)))
+    coolers: list[dict[str, Any]] = []
+    for i in range(n):
+        off = FAN_COOLERS_CONTROL_HDR_SIZE + i * FAN_COOLERS_CONTROL_ENTRY_STRIDE
+        cid, level_pct, mode_u32 = struct.unpack_from("<3I", buf, off)
+        coolers.append(
+            {
+                "index": i,
+                "cooler_id": int(cid),
+                "level_pct": int(level_pct),
+                "control_mode": int(mode_u32),
+                "mode_name": "auto_vbios_firmware" if mode_u32 == FAN_CONTROL_MODE_AUTO else "manual_software",
+            }
+        )
+    all_auto = all(c["control_mode"] == FAN_CONTROL_MODE_AUTO for c in coolers)
+    return {
+        "header": int(hdr),
+        "flags": int(flags),
+        "count": n,
+        "all_auto_vbios": all_auto,
+        "coolers": coolers,
+    }
+
+
+def pack_fan_coolers_control(
+    template_buf: bytes,
+    mode: str = "auto",
+    duty_pct: int = 0,
+    allow_low_fan: bool = False,
+) -> bytes:
+    """
+    Packs NVAPI ClientFanCoolersSetControl (0xA58971A5, v1 / 1452B) from a GetControl template:
+      - mode == 'auto': control_mode = 0, level_pct = 0 (restores VBIOS firmware fan control).
+      - mode == 'manual': control_mode = 1, level_pct = duty_pct (25..100% thermal safety floor by default).
+    """
+    if len(template_buf) != FAN_COOLERS_CONTROL_SIZE:
+        raise ValueError(f"FanCoolersControl template must be {FAN_COOLERS_CONTROL_SIZE} bytes, got {len(template_buf)}")
+    mode_norm = mode.strip().lower()
+    if mode_norm not in ("auto", "manual"):
+        raise ValueError(f"Unsupported fan control mode: {mode!r} (expected 'auto' or 'manual')")
+
+    _, _, count = struct.unpack_from("<3I", template_buf, 0)
+    n = min(FAN_COOLERS_MAX_ENTRIES, max(0, int(count)))
+    if n == 0:
+        raise ValueError("FanCoolersControl template reports 0 controllable fan coolers")
+
+    if mode_norm == "auto":
+        target_level = 0
+        target_mode = FAN_CONTROL_MODE_AUTO
+    else:
+        target_level = max(0, min(100, int(duty_pct)))
+        if target_level < FAN_MANUAL_MIN_SAFE_PCT and not allow_low_fan:
+            raise ValueError(
+                f"Refusing manual GPU fan speed {target_level}% (< {FAN_MANUAL_MIN_SAFE_PCT}% thermal safety floor; "
+                "use restore-fan-auto for VBIOS Zero-RPM or pass --allow-low-fan)"
+            )
+        target_mode = FAN_CONTROL_MODE_MANUAL
+
+    arr = bytearray(template_buf)
+    struct.pack_into("<I", arr, 0, nvapi_struct_version(1, FAN_COOLERS_CONTROL_SIZE))
+    for i in range(n):
+        off = FAN_COOLERS_CONTROL_HDR_SIZE + i * FAN_COOLERS_CONTROL_ENTRY_STRIDE
+        struct.pack_into("<2I", arr, off + 4, target_level, target_mode)
+    return bytes(arr)
+
+
 # ============================================================================
 # Lazy Hardware Bindings: NVML + NVAPI (Never loaded during --self-test/--help)
 # ============================================================================
@@ -423,6 +558,51 @@ class NvidiaHardwareBridge:
         gpc_khz = struct.unpack_from("<2I", raw, 8 + 0 * 8)[1]
         mem_khz = struct.unpack_from("<2I", raw, 8 + 4 * 8)[1]
         return int(gpc_khz), int(mem_khz)
+
+    def get_fan_coolers_info(self) -> dict[str, Any]:
+        rc, ibuf = self._call_struct(NVAPI_ID_FAN_COOLERS_GET_INFO, 1, FAN_COOLERS_INFO_SIZE)
+        if rc != 0:
+            raise RuntimeError(f"ClientFanCoolersGetInfo failed: rc={rc}")
+        return unpack_fan_coolers_info(ibuf)
+
+    def get_fan_coolers_status(self) -> dict[str, Any]:
+        rc, sbuf = self._call_struct(NVAPI_ID_FAN_COOLERS_GET_STATUS, 1, FAN_COOLERS_STATUS_SIZE)
+        if rc != 0:
+            raise RuntimeError(f"ClientFanCoolersGetStatus failed: rc={rc}")
+        return unpack_fan_coolers_status(sbuf)
+
+    def get_fan_coolers_control(self) -> tuple[bytes, dict[str, Any]]:
+        rc, cbuf = self._call_struct(NVAPI_ID_FAN_COOLERS_GET_CONTROL, 1, FAN_COOLERS_CONTROL_SIZE)
+        if rc != 0:
+            raise RuntimeError(f"ClientFanCoolersGetControl failed: rc={rc}")
+        return cbuf, unpack_fan_coolers_control(cbuf)
+
+    def set_fan_coolers_control(
+        self,
+        mode: str = "auto",
+        duty_pct: int = 0,
+        allow_low_fan: bool = False,
+    ) -> dict[str, Any]:
+        tmpl, _ = self.get_fan_coolers_control()
+        packed = pack_fan_coolers_control(tmpl, mode=mode, duty_pct=duty_pct, allow_low_fan=allow_low_fan)
+        rc, _ = self._call_struct(NVAPI_ID_FAN_COOLERS_SET_CONTROL, 1, FAN_COOLERS_CONTROL_SIZE, packed)
+        if rc != 0:
+            hint = " (Administrator elevation required: NVAPI_INVALID_USER_PRIVILEGE)" if rc == -137 else ""
+            raise RuntimeError(f"ClientFanCoolersSetControl({mode}, {duty_pct}%) failed: rc={rc}{hint}")
+        _, readback = self.get_fan_coolers_control()
+        return readback
+
+    def restore_fan_coolers_auto(self) -> dict[str, Any]:
+        return self.set_fan_coolers_control(mode="auto", duty_pct=0)
+
+    def read_fan_coolers_snapshot(self) -> dict[str, Any] | None:
+        try:
+            info = self.get_fan_coolers_info()
+            status = self.get_fan_coolers_status()
+            _, ctrl = self.get_fan_coolers_control()
+            return {"info": info, "status": status, "control": ctrl}
+        except Exception:
+            return None
 
     def read_telemetry(self) -> dict[str, Any]:
         gclk = ctypes.c_uint(0)
@@ -1045,6 +1225,7 @@ def cmd_telemetry(args: argparse.Namespace) -> int:
             "power_limit_pct": round(bridge.get_power_limit_milli_pct() / 1000.0, 2),
             "power_bounds": bridge.get_power_policy_bounds(),
         },
+        "nvapi_fan_coolers": bridge.read_fan_coolers_snapshot(),
     }
     print(json.dumps(payload, indent=2))
     return 0
@@ -1093,6 +1274,9 @@ def cmd_restore(args: argparse.Namespace) -> int:
     stock = require_valid_backup(backup_path)
     bridge = NvidiaHardwareBridge(gpu_index=args.gpu_index)
     restore_stock_from_dict(bridge, stock)
+    fan_restored: dict[str, Any] | None = None
+    if getattr(args, "restore_fan_auto", False):
+        fan_restored = bridge.restore_fan_coolers_auto()
     time.sleep(0.3)
     _, _, readback = bridge.get_boost_table()
     print(
@@ -1103,6 +1287,86 @@ def cmd_restore(args: argparse.Namespace) -> int:
                 "readback_mem_p0_khz": readback["mem_p0_khz"],
                 "readback_voltage_boost_pct": bridge.get_voltage_boost_pct(),
                 "readback_power_limit_milli_pct": bridge.get_power_limit_milli_pct(),
+                "fan_coolers_restored_auto": fan_restored,
+            },
+            indent=2,
+        )
+    )
+    return 0
+
+
+def cmd_fan_control(args: argparse.Namespace) -> int:
+    mode = "manual" if (args.mode is None and args.duty_pct is not None) else (args.mode or "auto")
+    duty = int(args.duty_pct or 0)
+    bridge = NvidiaHardwareBridge(gpu_index=args.gpu_index)
+    tmpl, cur_ctrl = bridge.get_fan_coolers_control()
+    packed = pack_fan_coolers_control(tmpl, mode=mode, duty_pct=duty, allow_low_fan=args.allow_low_fan)
+    preview = unpack_fan_coolers_control(packed)
+    if args.dry_run:
+        print(
+            json.dumps(
+                {
+                    "ok": True,
+                    "dry_run": True,
+                    "gpu_index": args.gpu_index,
+                    "current_control": cur_ctrl,
+                    "target_control": preview,
+                },
+                indent=2,
+            )
+        )
+        return 0
+
+    readback = bridge.set_fan_coolers_control(mode=mode, duty_pct=duty, allow_low_fan=args.allow_low_fan)
+    time.sleep(0.25)
+    print(
+        json.dumps(
+            {
+                "ok": True,
+                "dry_run": False,
+                "gpu_index": args.gpu_index,
+                "applied_mode": mode,
+                "applied_duty_pct": duty if mode == "manual" else 0,
+                "fan_control_readback": readback,
+                "fan_status": bridge.get_fan_coolers_status(),
+            },
+            indent=2,
+        )
+    )
+    return 0
+
+
+def cmd_restore_fan_auto(args: argparse.Namespace) -> int:
+    bridge = NvidiaHardwareBridge(gpu_index=args.gpu_index)
+    tmpl, cur_ctrl = bridge.get_fan_coolers_control()
+    packed = pack_fan_coolers_control(tmpl, mode="auto", duty_pct=0)
+    preview = unpack_fan_coolers_control(packed)
+    if args.dry_run:
+        print(
+            json.dumps(
+                {
+                    "ok": True,
+                    "dry_run": True,
+                    "gpu_index": args.gpu_index,
+                    "current_control": cur_ctrl,
+                    "target_control": preview,
+                },
+                indent=2,
+            )
+        )
+        return 0
+
+    readback = bridge.restore_fan_coolers_auto()
+    time.sleep(0.25)
+    print(
+        json.dumps(
+            {
+                "ok": True,
+                "dry_run": False,
+                "gpu_index": args.gpu_index,
+                "restored_vbios_auto": readback["all_auto_vbios"],
+                "fan_control_readback": readback,
+                "fan_status": bridge.get_fan_coolers_status(),
             },
             indent=2,
         )
@@ -1532,6 +1796,52 @@ def run_self_test() -> int:
         assert token in ptx_txt, f"Missing PTX token: {token}"
     assert ptx_txt.count("{") == ptx_txt.count("}"), "Unbalanced PTX braces"
 
+    # 7. Verify NVAPI FanCoolers Info (0xFB85B01E / 1580B), Status (0x35AED5E8 / 1704B),
+    #    and GetControl/SetControl (0x814B209F & 0xA58971A5 / 1452B + restore-fan-auto) strictly offline
+    assert FAN_COOLERS_INFO_HDR_SIZE + FAN_COOLERS_MAX_ENTRIES * FAN_COOLERS_INFO_ENTRY_STRIDE == 1580
+    assert FAN_COOLERS_STATUS_HDR_SIZE + FAN_COOLERS_MAX_ENTRIES * FAN_COOLERS_STATUS_ENTRY_STRIDE == 1704
+    assert FAN_COOLERS_CONTROL_HDR_SIZE + FAN_COOLERS_MAX_ENTRIES * FAN_COOLERS_CONTROL_ENTRY_STRIDE == 1452
+
+    info_buf = bytearray(FAN_COOLERS_INFO_SIZE)
+    struct.pack_into("<3I", info_buf, 0, nvapi_struct_version(1, FAN_COOLERS_INFO_SIZE), 1, 2)
+    struct.pack_into("<4I", info_buf, 44, 1, 1, 1, 3200)
+    struct.pack_into("<4I", info_buf, 44 + 48, 2, 1, 1, 3200)
+    dec_info = unpack_fan_coolers_info(bytes(info_buf))
+    assert dec_info["header"] == 67116 and dec_info["count"] == 2
+    assert [c["cooler_id"] for c in dec_info["coolers"]] == [1, 2]
+
+    st_buf = bytearray(FAN_COOLERS_STATUS_SIZE)
+    struct.pack_into("<2I", st_buf, 0, nvapi_struct_version(1, FAN_COOLERS_STATUS_SIZE), 2)
+    struct.pack_into("<5I", st_buf, 40, 1, 1322, 30, 100, 42)
+    struct.pack_into("<5I", st_buf, 40 + 52, 2, 1318, 30, 100, 42)
+    dec_st = unpack_fan_coolers_status(bytes(st_buf))
+    assert dec_st["header"] == 67240 and [c["rpm"] for c in dec_st["coolers"]] == [1322, 1318]
+
+    ctrl_tmpl = bytearray(FAN_COOLERS_CONTROL_SIZE)
+    struct.pack_into("<3I", ctrl_tmpl, 0, nvapi_struct_version(1, FAN_COOLERS_CONTROL_SIZE), 0, 2)
+    struct.pack_into("<3I", ctrl_tmpl, 44, 1, 0, FAN_CONTROL_MODE_AUTO)
+    struct.pack_into("<3I", ctrl_tmpl, 88, 2, 0, FAN_CONTROL_MODE_AUTO)
+    dec_ctrl_init = unpack_fan_coolers_control(bytes(ctrl_tmpl))
+    assert dec_ctrl_init["header"] == 66988 and dec_ctrl_init["all_auto_vbios"] is True
+
+    # Reject unsafe < 25% manual duty override without allow_low_fan
+    try:
+        pack_fan_coolers_control(bytes(ctrl_tmpl), mode="manual", duty_pct=10)
+        raise AssertionError("pack_fan_coolers_control failed to block <25% manual duty")
+    except ValueError as exc:
+        assert "thermal safety floor" in str(exc)
+
+    # Pack manual 72% software duty -> unpack -> restore-fan-auto back to VBIOS firmware control
+    packed_manual = pack_fan_coolers_control(bytes(ctrl_tmpl), mode="manual", duty_pct=72)
+    dec_manual = unpack_fan_coolers_control(packed_manual)
+    assert dec_manual["all_auto_vbios"] is False
+    assert all(c["level_pct"] == 72 and c["control_mode"] == FAN_CONTROL_MODE_MANUAL for c in dec_manual["coolers"])
+
+    packed_auto = pack_fan_coolers_control(packed_manual, mode="auto")
+    dec_auto = unpack_fan_coolers_control(packed_auto)
+    assert dec_auto["all_auto_vbios"] is True
+    assert all(c["level_pct"] == 0 and c["control_mode"] == FAN_CONTROL_MODE_AUTO for c in dec_auto["coolers"])
+
     print(
         json.dumps(
             {
@@ -1543,6 +1853,7 @@ def run_self_test() -> int:
                     "partial_load_3d_ceiling_fracture_minus_90_mhz",
                     "clock_boost_table_9248b_offsets_88_4768_4804",
                     "inline_ptx_kernels_init_copy_shader",
+                    "nvapi_fan_coolers_1580b_1704b_1452b_and_restore_auto",
                 ],
             },
             indent=2,
@@ -1585,6 +1896,28 @@ def build_parser() -> argparse.ArgumentParser:
     p_res = sub.add_parser("restore", help="Immediately restore stock NVAPI clocks, voltage boost, and power limit.")
     p_res.add_argument("--gpu-index", type=int, default=0)
     p_res.add_argument("--backup", default=str(DEFAULT_BACKUP_PATH), help="Path to stock NVAPI JSON backup.")
+    p_res.add_argument(
+        "--restore-fan-auto",
+        action="store_true",
+        help="Also restore GPU fan coolers back to VBIOS firmware auto control (FanCoolersSetControl 0xA58971A5).",
+    )
+
+    p_fan = sub.add_parser(
+        "fan-control",
+        help="Read or set NVAPI FanCoolers control (0x814B209F / 0xA58971A5: VBIOS firmware auto or manual duty %%).",
+    )
+    p_fan.add_argument("--gpu-index", type=int, default=0)
+    p_fan.add_argument("--mode", choices=["auto", "manual"], help="Control mode: 'auto' (VBIOS) or 'manual' (software %%).")
+    p_fan.add_argument("--duty-pct", type=int, help="Manual fan duty percentage (25..100; implies --mode manual).")
+    p_fan.add_argument("--allow-low-fan", action="store_true", help="Override 25%% minimum manual fan duty floor.")
+    p_fan.add_argument("--dry-run", action="store_true", help="Preview packed FanCoolersControl state with 0 HW writes.")
+
+    p_rfa = sub.add_parser(
+        "restore-fan-auto",
+        help="Restore all GPU fan coolers back to VBIOS hardware/firmware automatic control (0xA58971A5).",
+    )
+    p_rfa.add_argument("--gpu-index", type=int, default=0)
+    p_rfa.add_argument("--dry-run", action="store_true", help="Preview VBIOS auto restore state with 0 HW writes.")
 
     p_app = sub.add_parser("apply-vf", help="Build and apply a physics-guarded 127-point VF curve + VRAM offset.")
     p_app.add_argument("--gpu-index", type=int, default=0)
@@ -1650,6 +1983,8 @@ def main(argv: list[str] | None = None) -> int:
         "telemetry": cmd_telemetry,
         "backup": cmd_backup,
         "restore": cmd_restore,
+        "fan-control": cmd_fan_control,
+        "restore-fan-auto": cmd_restore_fan_auto,
         "apply-vf": cmd_apply_vf,
         "bench": cmd_bench,
         "sweep-vram": cmd_sweep_vram,
