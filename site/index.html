@@ -3,17 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SiliconForge — One skill for your entire PC</title>
+<title>SiliconForge — AI skill for Windows diagnostics and tuning</title>
 <meta name="theme-color" content="#efeee9">
-<meta name="description" content="Give your AI agent a goal. SiliconForge combines PC diagnostics, Windows tuning and hardware guidance in one open-source skill.">
+<meta name="description" content="Use SiliconForge with Codex, Claude Code or other AI agents to investigate stutter, crashes and input lag on Windows 10 or 11 and plan your next steps.">
 <link rel="canonical" href="https://siliconforge.tech/">
 <link rel="alternate" hreflang="en" href="https://siliconforge.tech/">
 <link rel="alternate" hreflang="ru" href="https://siliconforge.tech/ru/">
 <link rel="alternate" hreflang="x-default" href="https://siliconforge.tech/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="SiliconForge">
-<meta property="og:title" content="SiliconForge — One skill for your entire PC">
-<meta property="og:description" content="Give your AI agent a goal. SiliconForge combines PC diagnostics, Windows tuning and hardware guidance in one open-source skill.">
+<meta property="og:title" content="SiliconForge — AI skill for Windows diagnostics and tuning">
+<meta property="og:description" content="Use SiliconForge with Codex, Claude Code or other AI agents to investigate stutter, crashes and input lag on Windows 10 or 11 and plan your next steps.">
 <meta property="og:url" content="https://siliconforge.tech/">
 <meta property="og:locale" content="en_US">
 <meta property="og:locale:alternate" content="ru_RU">
@@ -23,12 +23,45 @@
 <meta property="og:image:height" content="640">
 <meta property="og:image:alt" content="SiliconForge for Windows 10 and 11. One skill. Your entire PC.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="SiliconForge — One skill for your entire PC">
-<meta name="twitter:description" content="Give your AI agent a goal. SiliconForge combines PC diagnostics, Windows tuning and hardware guidance in one open-source skill.">
+<meta name="twitter:title" content="SiliconForge — AI skill for Windows diagnostics and tuning">
+<meta name="twitter:description" content="Use SiliconForge with Codex, Claude Code or other AI agents to investigate stutter, crashes and input lag on Windows 10 or 11 and plan your next steps.">
 <meta name="twitter:image" content="https://siliconforge.tech/brand/social.png">
 <meta name="twitter:image:alt" content="SiliconForge for Windows 10 and 11. One skill. Your entire PC.">
-<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any">
+<link rel="icon" href="/favicon.png" type="image/png" sizes="64x64">
 <link rel="stylesheet" href="/page.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": "https://siliconforge.tech/#website",
+      "url": "https://siliconforge.tech/",
+      "name": "SiliconForge",
+      "inLanguage": [
+        "en",
+        "ru"
+      ],
+      "mainEntity": {
+        "@id": "https://siliconforge.tech/#skill"
+      }
+    },
+    {
+      "@type": "SoftwareSourceCode",
+      "@id": "https://siliconforge.tech/#skill",
+      "name": "SiliconForge",
+      "codeRepository": "https://github.com/decoded-brain/SiliconForge",
+      "version": "1.0.3",
+      "license": "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/LICENSE",
+      "programmingLanguage": [
+        "Python",
+        "PowerShell"
+      ]
+    }
+  ]
+}
+</script>
 <script defer src="/actions.js"></script>
 <script defer src="/viewer.js"></script>
 <noscript><link rel="stylesheet" href="/noscript.css"></noscript>
@@ -61,18 +94,18 @@
   <button class="enlarge" aria-label="Inspect in full screen" hidden><svg aria-hidden="true" viewBox="0 0 20 20" class="icon"><path d="M3 8V3H8M12 3H17V8M3 12V17H8M12 17H17V12"/></svg></button>
 
   <div class="parts" hidden role="group" aria-label="Inspect a layer">
-   <button class="part p3" data-part="3" aria-pressed="false"><span>1</span>One skill</button>
-   <button class="part p2" data-part="2" aria-pressed="false"><span>2</span>Guides</button>
-   <button class="part p1" data-part="1" aria-pressed="false"><span>3</span>Tools</button>
-   <button class="part p0" data-part="0" aria-pressed="false"><span>4</span>Your plan</button>
+   <button class="part p3" data-part="3" aria-controls="layer-skill" aria-pressed="false"><span>1</span>One skill</button>
+   <button class="part p2" data-part="2" aria-controls="layer-guides" aria-pressed="false"><span>2</span>Guides</button>
+   <button class="part p1" data-part="1" aria-controls="layer-tools" aria-pressed="false"><span>3</span>Tools</button>
+   <button class="part p0" data-part="0" aria-controls="layer-plan" aria-pressed="false"><span>4</span>Your plan</button>
   </div>
  </div>
  <div class="reading" aria-live="polite" aria-atomic="true">
  <article><h2>What goes into one skill?</h2><p>Choose a layer or bring them together. This is an illustration. The site never scans your PC.</p></article>
- <article hidden><h2><span>4</span>Your plan</h2><p>Your agent weighs the evidence against how you use your PC. It explains the trade-offs and asks before changing PC settings.</p></article>
- <article hidden><h2><span>3</span>Tools</h2><p>The skill gives your agent scripts to inspect devices, Windows, storage and network settings together.</p></article>
- <article hidden><h2><span>2</span>Guides</h2><p>The agent can consult the relevant engineering guides for your configuration. No need to piece together advice from unrelated PCs.</p></article>
- <article hidden><h2><span>1</span>One skill</h2><p>Install SiliconForge in your agent. Start with a symptom or a goal, even if you have no idea which part to check.</p></article>
+ <article id="layer-skill" hidden><h2><span>1</span>One skill</h2><p>Install SiliconForge in your agent. Start with a symptom or a goal, even if you have no idea which part to check.</p></article>
+ <article id="layer-guides" hidden><h2><span>2</span>Guides</h2><p>The agent can consult the relevant engineering guides for your configuration. No need to piece together advice from unrelated PCs.</p></article>
+ <article id="layer-tools" hidden><h2><span>3</span>Tools</h2><p>The skill gives your agent scripts to inspect devices, Windows, storage and network settings together.</p></article>
+ <article id="layer-plan" hidden><h2><span>4</span>Your plan</h2><p>Your agent weighs the evidence against how you use your PC. It explains the trade-offs and asks before changing PC settings.</p></article>
   <button class="solo" hidden>Inspect part <svg aria-hidden="true" viewBox="0 0 20 20" class="icon"><path d="M3 8V3H8M12 3H17V8M3 12V17H8M12 17H17V12"/></svg></button>
   <button class="clear" hidden aria-label="Close detail"><svg aria-hidden="true" viewBox="0 0 20 20" class="icon"><path d="M4 4l12 12M4 16 16 4"/></svg></button>
  </div>
@@ -106,7 +139,7 @@
     <button class="reset-text" type="button" hidden>Restore example</button>
     <p class="feedback" role="status"></p>
     <div class="explain"><strong>Why it matters</strong><p>An audit connects the machine to its workload. A setting that makes sense for rendering may interfere with gaming, virtualization or background services.</p>
-    <a class="link" href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md">Check the source <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div>
+    <a class="link" aria-label="Check the source · The whole PC" href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md">Check the source <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div>
   </article>
   <article id="case-games">
     <h3>Games stutter</h3>
@@ -118,7 +151,7 @@
     <button class="reset-text" type="button" hidden>Restore example</button>
     <p class="feedback" role="status"></p>
     <div class="explain"><strong>Why it matters</strong><p>The agent checks the CPU layout and power policy alongside storage and driver events. One symptom can have several causes.</p>
-    <a class="link" href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/cpu-topology-matrix.md">Check the source <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div>
+    <a class="link" aria-label="Check the source · Games stutter" href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/cpu-topology-matrix.md">Check the source <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div>
   </article>
   <article id="case-input">
     <h3>Mouse lag</h3>
@@ -130,7 +163,7 @@
     <button class="reset-text" type="button" hidden>Restore example</button>
     <p class="feedback" role="status"></p>
     <div class="explain"><strong>Why it matters</strong><p>The path from mouse to controller matters. A separate trace can help distinguish input gaps from delays in Windows. Recording needs your approval.</p>
-    <a class="link" href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/latency_diag.ps1">Check the source <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div>
+    <a class="link" aria-label="Check the source · Mouse lag" href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/latency_diag.ps1">Check the source <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div>
   </article>
   <article id="case-network">
     <h3>Delayed quotes</h3>
@@ -142,7 +175,7 @@
     <button class="reset-text" type="button" hidden>Restore example</button>
     <p class="feedback" role="status"></p>
     <div class="explain"><strong>Why it matters</strong><p>An adapter setting alone cannot explain the whole connection. The agent can investigate local conditions and identify what still requires evidence.</p>
-    <a class="link" href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/windows-workload-latency.md">Check the source <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div>
+    <a class="link" aria-label="Check the source · Delayed quotes" href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/windows-workload-latency.md">Check the source <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div>
   </article>
   <article id="case-stability">
     <h3>Crashes and restarts</h3>
@@ -154,7 +187,7 @@
     <button class="reset-text" type="button" hidden>Restore example</button>
     <p class="feedback" role="status"></p>
     <div class="explain"><strong>Why it matters</strong><p>Hardware error records, clock settings and test results must be interpreted together. A passing stress test cannot guarantee stability.</p>
-    <a class="link" href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/stress_orchestrator.py">Check the source <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div>
+    <a class="link" aria-label="Check the source · Crashes and restarts" href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/stress_orchestrator.py">Check the source <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div>
   </article>
   <article id="case-quiet">
     <h3>Heat and fan noise</h3>
@@ -166,7 +199,7 @@
     <button class="reset-text" type="button" hidden>Restore example</button>
     <p class="feedback" role="status"></p>
     <div class="explain"><strong>Why it matters</strong><p>The QuietWorkstation profile is a starting point. Cooling, the power budget and sustained performance determine which trade-offs are acceptable.</p>
-    <a class="link" href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/overclocking-gpu.md">Check the source <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div>
+    <a class="link" aria-label="Check the source · Heat and fan noise" href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/overclocking-gpu.md">Check the source <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div>
   </article>
   <article id="case-firmware">
     <h3>BIOS settings</h3>
@@ -178,7 +211,7 @@
     <button class="reset-text" type="button" hidden>Restore example</button>
     <p class="feedback" role="status"></p>
     <div class="explain"><strong>Why it matters</strong><p>The agent checks exported files offline. If the exact format cannot be verified, it should stop at confirmed menu guidance or ask for more evidence.</p>
-    <a class="link" href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/bios-uefi-rea-pipeline.md">Check the source <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div>
+    <a class="link" aria-label="Check the source · BIOS settings" href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/bios-uefi-rea-pipeline.md">Check the source <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div>
   </article>
   </div>
  </div>

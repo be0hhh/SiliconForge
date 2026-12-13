@@ -3,17 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SiliconForge — Один навык для всего ПК</title>
+<title>SiliconForge — диагностика и настройка ПК с Windows через ИИ</title>
 <meta name="theme-color" content="#efeee9">
-<meta name="description" content="Расскажите ИИ-агенту, что мешает вам работать. SiliconForge объединяет диагностику компьютера, настройку Windows и оборудования в одном открытом навыке.">
+<meta name="description" content="SiliconForge помогает Codex, Claude Code и другим ИИ-агентам найти причины сбоев и задержек в Windows 10 или 11 и составить план настройки ПК.">
 <link rel="canonical" href="https://siliconforge.tech/ru/">
 <link rel="alternate" hreflang="en" href="https://siliconforge.tech/">
 <link rel="alternate" hreflang="ru" href="https://siliconforge.tech/ru/">
 <link rel="alternate" hreflang="x-default" href="https://siliconforge.tech/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="SiliconForge">
-<meta property="og:title" content="SiliconForge — Один навык для всего ПК">
-<meta property="og:description" content="Расскажите ИИ-агенту, что мешает вам работать. SiliconForge объединяет диагностику компьютера, настройку Windows и оборудования в одном открытом навыке.">
+<meta property="og:title" content="SiliconForge — диагностика и настройка ПК с Windows через ИИ">
+<meta property="og:description" content="SiliconForge помогает Codex, Claude Code и другим ИИ-агентам найти причины сбоев и задержек в Windows 10 или 11 и составить план настройки ПК.">
 <meta property="og:url" content="https://siliconforge.tech/ru/">
 <meta property="og:locale" content="ru_RU">
 <meta property="og:locale:alternate" content="en_US">
@@ -23,12 +23,32 @@
 <meta property="og:image:height" content="640">
 <meta property="og:image:alt" content="SiliconForge для Windows 10 и 11. Один навык. Весь ПК.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="SiliconForge — Один навык для всего ПК">
-<meta name="twitter:description" content="Расскажите ИИ-агенту, что мешает вам работать. SiliconForge объединяет диагностику компьютера, настройку Windows и оборудования в одном открытом навыке.">
+<meta name="twitter:title" content="SiliconForge — диагностика и настройка ПК с Windows через ИИ">
+<meta name="twitter:description" content="SiliconForge помогает Codex, Claude Code и другим ИИ-агентам найти причины сбоев и задержек в Windows 10 или 11 и составить план настройки ПК.">
 <meta name="twitter:image" content="https://siliconforge.tech/brand/social-ru.png">
 <meta name="twitter:image:alt" content="SiliconForge для Windows 10 и 11. Один навык. Весь ПК.">
-<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any">
+<link rel="icon" href="/favicon.png" type="image/png" sizes="64x64">
 <link rel="stylesheet" href="/page.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "SoftwareSourceCode",
+      "@id": "https://siliconforge.tech/#skill",
+      "name": "SiliconForge",
+      "codeRepository": "https://github.com/decoded-brain/SiliconForge",
+      "version": "1.0.3",
+      "license": "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/LICENSE",
+      "programmingLanguage": [
+        "Python",
+        "PowerShell"
+      ]
+    }
+  ]
+}
+</script>
 <script defer src="/actions.js"></script>
 <script defer src="/viewer.js"></script>
 <noscript><link rel="stylesheet" href="/noscript.css"></noscript>
@@ -61,18 +81,18 @@
   <button class="enlarge" aria-label="Рассмотреть на весь экран" hidden><svg aria-hidden="true" viewBox="0 0 20 20" class="icon"><path d="M3 8V3H8M12 3H17V8M3 12V17H8M12 17H17V12"/></svg></button>
 
   <div class="parts" hidden role="group" aria-label="Рассмотреть слой">
-   <button class="part p3" data-part="3" aria-pressed="false"><span>1</span>Навык</button>
-   <button class="part p2" data-part="2" aria-pressed="false"><span>2</span>Знания</button>
-   <button class="part p1" data-part="1" aria-pressed="false"><span>3</span>Проверки</button>
-   <button class="part p0" data-part="0" aria-pressed="false"><span>4</span>План</button>
+   <button class="part p3" data-part="3" aria-controls="layer-skill" aria-pressed="false"><span>1</span>Навык</button>
+   <button class="part p2" data-part="2" aria-controls="layer-guides" aria-pressed="false"><span>2</span>Знания</button>
+   <button class="part p1" data-part="1" aria-controls="layer-tools" aria-pressed="false"><span>3</span>Проверки</button>
+   <button class="part p0" data-part="0" aria-controls="layer-plan" aria-pressed="false"><span>4</span>План</button>
   </div>
  </div>
  <div class="reading" aria-live="polite" aria-atomic="true">
  <article><h2>Что объединяет навык?</h2><p>Поверните картридж, выберите слой или соберите всё вместе. Модель не сканирует ваш ПК.</p></article>
- <article hidden><h2><span>4</span>План с ИИ</h2><p>Агент сопоставляет данные с вашими задачами, объясняет последствия и согласует с вами изменения настроек ПК.</p></article>
- <article hidden><h2><span>3</span>Проверки</h2><p>Агент использует готовые скрипты для проверки оборудования, Windows, накопителей и сети.</p></article>
- <article hidden><h2><span>2</span>Знания</h2><p>Вместо советов для чужих ПК агент подбирает методы проверки под вашу конфигурацию и нагрузку.</p></article>
- <article hidden><h2><span>1</span>Навык</h2><p>Подключите SiliconForge к своему ИИ‑агенту. Опишите симптом или цель, даже если не знаете, с чего начать проверку.</p></article>
+ <article id="layer-skill" hidden><h2><span>1</span>Навык</h2><p>Подключите SiliconForge к своему ИИ‑агенту. Опишите симптом или цель, даже если не знаете, с чего начать проверку.</p></article>
+ <article id="layer-guides" hidden><h2><span>2</span>Знания</h2><p>Вместо советов для чужих ПК агент подбирает методы проверки под вашу конфигурацию и нагрузку.</p></article>
+ <article id="layer-tools" hidden><h2><span>3</span>Проверки</h2><p>Агент использует готовые скрипты для проверки оборудования, Windows, накопителей и сети.</p></article>
+ <article id="layer-plan" hidden><h2><span>4</span>План с ИИ</h2><p>Агент сопоставляет данные с вашими задачами, объясняет последствия и согласует с вами изменения настроек ПК.</p></article>
   <button class="solo" hidden>Увеличить <svg aria-hidden="true" viewBox="0 0 20 20" class="icon"><path d="M3 8V3H8M12 3H17V8M3 12V17H8M12 17H17V12"/></svg></button>
   <button class="clear" hidden aria-label="Закрыть пояснение"><svg aria-hidden="true" viewBox="0 0 20 20" class="icon"><path d="M4 4l12 12M4 16 16 4"/></svg></button>
  </div>
@@ -106,7 +126,7 @@
     <button class="reset-text" type="button" hidden>Вернуть пример</button>
     <p class="feedback" role="status"></p>
     <div class="explain"><strong>Почему это важно</strong><p>Агент сопоставит конфигурацию с вашими задачами. Настройки для рендеринга могут мешать играм, виртуальным машинам и фоновым службам.</p>
-    <a class="link" href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md">Сверить с исходником <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div>
+    <a class="link" aria-label="Сверить с исходником · Весь компьютер" href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md">Сверить с исходником <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div>
   </article>
   <article id="case-games">
     <h3>Игры подвисают</h3>
@@ -118,7 +138,7 @@
     <button class="reset-text" type="button" hidden>Вернуть пример</button>
     <p class="feedback" role="status"></p>
     <div class="explain"><strong>Почему это важно</strong><p>Схему питания и топологию процессора агент сопоставит с состоянием дисков и событиями драйверов. Один симптом может иметь несколько причин.</p>
-    <a class="link" href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/cpu-topology-matrix.md">Сверить с исходником <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div>
+    <a class="link" aria-label="Сверить с исходником · Игры подвисают" href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/cpu-topology-matrix.md">Сверить с исходником <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div>
   </article>
   <article id="case-input">
     <h3>Мышь запаздывает</h3>
@@ -130,7 +150,7 @@
     <button class="reset-text" type="button" hidden>Вернуть пример</button>
     <p class="feedback" role="status"></p>
     <div class="explain"><strong>Почему это важно</strong><p>Важен весь путь от мыши до контроллера. Отдельная трассировка помогает отличить перерывы ввода от задержек Windows. Запись требует согласия.</p>
-    <a class="link" href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/latency_diag.ps1">Сверить с исходником <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div>
+    <a class="link" aria-label="Сверить с исходником · Мышь запаздывает" href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/latency_diag.ps1">Сверить с исходником <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div>
   </article>
   <article id="case-network">
     <h3>Котировки отстают</h3>
@@ -142,7 +162,7 @@
     <button class="reset-text" type="button" hidden>Вернуть пример</button>
     <p class="feedback" role="status"></p>
     <div class="explain"><strong>Почему это важно</strong><p>Одна настройка адаптера не объясняет весь маршрут. Агент проверит доступные на ПК данные и укажет, что ещё нужно выяснить.</p>
-    <a class="link" href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/windows-workload-latency.md">Сверить с исходником <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div>
+    <a class="link" aria-label="Сверить с исходником · Котировки отстают" href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/windows-workload-latency.md">Сверить с исходником <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div>
   </article>
   <article id="case-stability">
     <h3>Сбои и перезагрузки</h3>
@@ -154,7 +174,7 @@
     <button class="reset-text" type="button" hidden>Вернуть пример</button>
     <p class="feedback" role="status"></p>
     <div class="explain"><strong>Почему это важно</strong><p>Нужно совместно оценить аппаратные ошибки, рабочие частоты и результаты тестов. Успешный стресс-тест не гарантирует стабильности.</p>
-    <a class="link" href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/stress_orchestrator.py">Сверить с исходником <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div>
+    <a class="link" aria-label="Сверить с исходником · Сбои и перезагрузки" href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/stress_orchestrator.py">Сверить с исходником <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div>
   </article>
   <article id="case-quiet">
     <h3>Нагрев и шум</h3>
@@ -166,7 +186,7 @@
     <button class="reset-text" type="button" hidden>Вернуть пример</button>
     <p class="feedback" role="status"></p>
     <div class="explain"><strong>Почему это важно</strong><p>Отправная точка — профиль QuietWorkstation. Возможные компромиссы зависят от охлаждения, энергопотребления и скорости при длительной нагрузке.</p>
-    <a class="link" href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/overclocking-gpu.md">Сверить с исходником <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div>
+    <a class="link" aria-label="Сверить с исходником · Нагрев и шум" href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/overclocking-gpu.md">Сверить с исходником <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div>
   </article>
   <article id="case-firmware">
     <h3>Настройки BIOS</h3>
@@ -178,7 +198,7 @@
     <button class="reset-text" type="button" hidden>Вернуть пример</button>
     <p class="feedback" role="status"></p>
     <div class="explain"><strong>Почему это важно</strong><p>Агент проверяет экспортированные файлы офлайн. Если формат подтвердить не удалось, он ограничится проверенными пунктами меню или запросит недостающие данные.</p>
-    <a class="link" href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/bios-uefi-rea-pipeline.md">Сверить с исходником <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div>
+    <a class="link" aria-label="Сверить с исходником · Настройки BIOS" href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/bios-uefi-rea-pipeline.md">Сверить с исходником <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div>
   </article>
   </div>
  </div>

@@ -8,7 +8,10 @@
   const names = ['plan', 'tools', 'guides', 'skill']
   const marks = [...document.querySelectorAll('.part')].reverse()
   const diagram = document.querySelector('.leaders')
-  const notes = [...sheet.querySelectorAll('.reading article')]
+  const notes = [
+    sheet.querySelector('.reading article'),
+    ...marks.map((button) => document.getElementById(button.getAttribute('aria-controls'))),
+  ]
   const ru = document.documentElement.lang === 'ru'
   const firstTitle = notes[0].querySelector('h2')
   const firstBody = notes[0].querySelector('p')
