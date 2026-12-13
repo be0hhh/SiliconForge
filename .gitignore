@@ -1,0 +1,23 @@
+# Python bytecode & caches
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+
+# OS metadata
+.DS_Store
+Thumbs.db
+
+# SiliconForge runtime backups, tuned profiles & telemetry traces
+state_backup_*.json
+Rollback-SiliconForge.ps1
+Switch-PcMode.ps1
+TUNED*.CMO
+TUNED*.CMOS
+stock_nvapi_backup.json
+nvapi_stock_backup.json
+nvapi_stock_state.json
+*.cfg.bak
+*.etl
+scratch_extract/

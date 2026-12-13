@@ -1,0 +1,18 @@
+{
+  "name": "silicon-forge",
+  "displayName": "SiliconForge",
+  "version": "1.0.0",
+  "description": "Hardware-aware Windows optimization, offline UEFI/BIOS profile and REA binary DXE tuning, USB/DPC input-lag diagnostics, and crash-resilient CPU, RAM, and GPU overclocking with automated stress-test gates.",
+  "author": {
+    "name": "decoded-brain",
+    "url": "https://github.com/decoded-brain"
+  },
+  "repository": "https://github.com/decoded-brain/SiliconForge",
+  "homepage": "https://github.com/decoded-brain/SiliconForge",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Audit my CPU topology, Windows scheduler, storage health, and USB/DPC latency in read-only mode and build a safe optimization plan",
+    "Inspect my exported BIOS .CMO/.CMOS profile and .CAP firmware image with REA DXE verification and build a fail-closed tuned profile",
+    "Calibrate a crash-resilient GPU VF undervolt/overclock plateau and validate CPU/RAM stability with OCCT, y-cruncher, and zero WHEA errors"
+  ]
+}

@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="utf-8"?>
+<WindowsPerformanceRecorder Version="1.0" Author="SiliconForge" Copyright="MIT License" Company="SiliconForge">
+  <Profiles>
+    <!-- 48 MB Kernel System Collector + 24 MB USB/HID/PnP Event Collector = 72 MB Circular Ring Buffer -->
+    <SystemCollector Id="SystemCollector_SiliconForgeDpc" Name="SiliconForge DpcIsr System Collector">
+      <BufferSize Value="1024" />
+      <Buffers Value="48" />
+    </SystemCollector>
+
+    <EventCollector Id="EventCollector_SiliconForgeUsb" Name="SiliconForge UsbHid Event Collector">
+      <BufferSize Value="1024" />
+      <Buffers Value="24" />
+    </EventCollector>
+
+    <SystemProvider Id="SystemProvider_SiliconForgeDpc">
+      <Keywords>
+        <Keyword Value="Loader" />
+        <Keyword Value="ProcessThread" />
+        <Keyword Value="CSwitch" />
+        <Keyword Value="DPC" />
+        <Keyword Value="Interrupt" />
+        <Keyword Value="Power" />
+      </Keywords>
+    </SystemProvider>
+
+    <!-- Microsoft-Windows-USB-USBXHCI -->
+    <EventProvider Id="EP_USBXHCI" Name="30E1D284-5D88-459C-83FD-6345B39B19EC" Level="5">
+      <Keywords>
+        <Keyword Value="0x000000000003861B" />
+      </Keywords>
+    </EventProvider>
+
+    <!-- Microsoft-Windows-USB-USBHUB3 -->
+    <EventProvider Id="EP_USBHUB3" Name="AC52AD17-CC01-4F85-8DF5-4DCE4333C99B" Level="5">
+      <Keywords>
+        <Keyword Value="0x000000000003861B" />
+      </Keywords>
+    </EventProvider>
+
+    <!-- Microsoft-Windows-USB-UCX -->
+    <EventProvider Id="EP_USBUCX" Name="36DA592D-E43A-4E28-AF6F-4BC57C5A11E8" Level="5">
+      <Keywords>
+        <Keyword Value="0x000000000003861B" />
+      </Keywords>
+    </EventProvider>
+
+    <!-- Microsoft-Windows-Input-HIDCLASS -->
+    <EventProvider Id="EP_HIDCLASS" Name="6465DA78-E7A0-4F39-B084-8F53C7C30DC6" Level="4">
+      <Keywords>
+        <Keyword Value="0x8000000000000001" />
+      </Keywords>
+    </EventProvider>
+
+    <!-- Microsoft-Windows-Kernel-PnP -->
+    <EventProvider Id="EP_KernelPnP" Name="9C205A39-1250-487D-ABD7-E831C6290539" Level="4" />
+
+    <!-- Default RAM-only 72 MB circular ring buffer (zero disk I/O during gameplay) -->
+    <Profile Id="UsbMouseDpc.Verbose.Memory" Name="UsbMouseDpc" Description="72 MB RAM-only circular buffer for DPC, Interrupt, CSwitch, and USBXHCI/USBHUB3/UCX/HIDCLASS/Kernel-PnP diagnostics" LoggingMode="Memory" DetailLevel="Verbose">
+      <Collectors>
+        <SystemCollectorId Value="SystemCollector_SiliconForgeDpc">
+          <SystemProviderId Value="SystemProvider_SiliconForgeDpc" />
+        </SystemCollectorId>
+        <EventCollectorId Value="EventCollector_SiliconForgeUsb">
+          <EventProviders>
+            <EventProviderId Value="EP_USBXHCI" />
+            <EventProviderId Value="EP_USBHUB3" />
+            <EventProviderId Value="EP_USBUCX" />
+            <EventProviderId Value="EP_HIDCLASS" />
+            <EventProviderId Value="EP_KernelPnP" />
+          </EventProviders>
+        </EventCollectorId>
+      </Collectors>
+    </Profile>
+
+    <!-- File-mode companion profile required when invoked with wpr.exe -start UsbMouseDpc.wprp -filemode -->
+    <Profile Id="UsbMouseDpc.Verbose.File" Name="UsbMouseDpc" Description="Sequential ETL capture for DPC, Interrupt, CSwitch, and USBXHCI/USBHUB3/UCX/HIDCLASS/Kernel-PnP diagnostics" LoggingMode="File" DetailLevel="Verbose">
+      <Collectors>
+        <SystemCollectorId Value="SystemCollector_SiliconForgeDpc">
+          <SystemProviderId Value="SystemProvider_SiliconForgeDpc" />
+        </SystemCollectorId>
+        <EventCollectorId Value="EventCollector_SiliconForgeUsb">
+          <EventProviders>
+            <EventProviderId Value="EP_USBXHCI" />
+            <EventProviderId Value="EP_USBHUB3" />
+            <EventProviderId Value="EP_USBUCX" />
+            <EventProviderId Value="EP_HIDCLASS" />
+            <EventProviderId Value="EP_KernelPnP" />
+          </EventProviders>
+        </EventCollectorId>
+      </Collectors>
+    </Profile>
+  </Profiles>
+</WindowsPerformanceRecorder>

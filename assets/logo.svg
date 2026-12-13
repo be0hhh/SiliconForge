@@ -1,0 +1,199 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <defs>
+    <!-- Deep Graphite Badge Surface -->
+    <linearGradient id="sf-bg" x1="64" y1="48" x2="448" y2="464" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#111826"/>
+      <stop offset="50%" stop-color="#0B0F17"/>
+      <stop offset="100%" stop-color="#070A10"/>
+    </linearGradient>
+
+    <!-- Subtle Metallic Badge Rim -->
+    <linearGradient id="sf-rim" x1="64" y1="36" x2="448" y2="476" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2A3C58"/>
+      <stop offset="45%" stop-color="#182334"/>
+      <stop offset="100%" stop-color="#00F0FF" stop-opacity="0.35"/>
+    </linearGradient>
+
+    <!-- Forged Silicon Anvil Body -->
+    <linearGradient id="sf-anvil" x1="160" y1="196" x2="360" y2="372" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E2B42"/>
+      <stop offset="45%" stop-color="#131C2C"/>
+      <stop offset="100%" stop-color="#0D131F"/>
+    </linearGradient>
+
+    <!-- Anvil Technical Bevel Stroke -->
+    <linearGradient id="sf-anvil-edge" x1="112" y1="196" x2="396" y2="372" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#00F0FF" stop-opacity="0.75"/>
+      <stop offset="35%" stop-color="#385076"/>
+      <stop offset="100%" stop-color="#24334C"/>
+    </linearGradient>
+
+    <!-- Neon Cyan VF Plateau Area Glow -->
+    <linearGradient id="sf-vf-area" x1="256" y1="128" x2="256" y2="198" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#00F0FF" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#00F0FF" stop-opacity="0.0"/>
+    </linearGradient>
+
+    <!-- Amber UEFI / BGA Gold Gradient -->
+    <linearGradient id="sf-amber" x1="140" y1="248" x2="372" y2="432" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFC44D"/>
+      <stop offset="100%" stop-color="#FF9900"/>
+    </linearGradient>
+
+    <!-- Soft Cyan Bloom Filter -->
+    <filter id="sf-cyan-glow" x="-20%" y="-30%" width="140%" height="160%">
+      <feGaussianBlur stdDeviation="6" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <!-- Badge Interior Clip -->
+    <clipPath id="sf-badge-clip">
+      <rect x="36" y="36" width="440" height="440" rx="96"/>
+    </clipPath>
+  </defs>
+
+  <!-- Outer Rounded Graphite Badge -->
+  <rect x="36" y="36" width="440" height="440" rx="96" fill="url(#sf-bg)" stroke="url(#sf-rim)" stroke-width="3"/>
+
+  <!-- Interior Clipped Reticle Grid & Ambient Glow -->
+  <g clip-path="url(#sf-badge-clip)">
+    <!-- Subtle Oscilloscope / Wafer Grid -->
+    <g stroke="#1C293D" stroke-width="1" stroke-opacity="0.45">
+      <line x1="104" y1="36" x2="104" y2="476"/>
+      <line x1="180" y1="36" x2="180" y2="476"/>
+      <line x1="256" y1="36" x2="256" y2="476"/>
+      <line x1="332" y1="36" x2="332" y2="476"/>
+      <line x1="408" y1="36" x2="408" y2="476"/>
+      <line x1="36" y1="104" x2="476" y2="104"/>
+      <line x1="36" y1="180" x2="476" y2="180"/>
+      <line x1="36" y1="256" x2="476" y2="256"/>
+      <line x1="36" y1="332" x2="476" y2="332"/>
+      <line x1="36" y1="408" x2="476" y2="408"/>
+    </g>
+
+    <!-- Inner Chamfered Wafer Octagon Frame -->
+    <polygon points="148,58 364,58 454,148 454,364 364,454 148,454 58,364 58,148"
+             stroke="#1E2D44" stroke-width="1.5" stroke-opacity="0.7" fill="none"/>
+  </g>
+
+  <!-- Subtle Amber UEFI / PCB Routed Traces & Contact Vias -->
+  <g stroke="url(#sf-amber)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" opacity="0.88">
+    <!-- Left Flank PCB Traces -->
+    <polyline points="196,264 148,264 126,286 98,286"/>
+    <polyline points="196,288 158,288 136,310 112,310"/>
+    <!-- Right Flank PCB Traces -->
+    <polyline points="324,264 368,264 390,286 416,286"/>
+    <polyline points="324,288 358,288 380,310 402,310"/>
+    <!-- Bottom BGA Substrate Bus Traces -->
+    <polyline points="167,383 167,402 149,420"/>
+    <polyline points="215,383 215,410 201,424"/>
+    <polyline points="256,365 256,427"/>
+    <polyline points="297,383 297,410 311,424"/>
+    <polyline points="345,383 345,402 363,420"/>
+  </g>
+
+  <!-- Amber Gold Contact Vias & LGA Package Pads -->
+  <g fill="#0B0F17" stroke="#FFB020" stroke-width="2.75">
+    <circle cx="94" cy="286" r="5"/>
+    <circle cx="108" cy="310" r="5"/>
+    <circle cx="420" cy="286" r="5"/>
+    <circle cx="406" cy="310" r="5"/>
+    <circle cx="145" cy="424" r="5"/>
+    <circle cx="197" cy="428" r="5"/>
+    <circle cx="256" cy="432" r="5.5"/>
+    <circle cx="315" cy="428" r="5"/>
+    <circle cx="367" cy="424" r="5"/>
+  </g>
+
+  <!-- Gold LGA Contact Pins Directly Under Anvil Base & Arch Ground Pad -->
+  <g fill="#FFB020">
+    <rect x="160" y="375" width="14" height="5" rx="2"/>
+    <rect x="184" y="375" width="14" height="5" rx="2"/>
+    <rect x="208" y="375" width="14" height="5" rx="2"/>
+    <rect x="247" y="357" width="18" height="5" rx="2"/>
+    <rect x="290" y="375" width="14" height="5" rx="2"/>
+    <rect x="314" y="375" width="14" height="5" rx="2"/>
+    <rect x="338" y="375" width="14" height="5" rx="2"/>
+  </g>
+
+  <!-- Forged Precision Silicon Anvil Silhouette -->
+  <path d="M 176 200
+           L 394 200
+           L 394 224
+           L 356 224
+           L 324 248
+           L 324 304
+           L 368 342
+           L 368 370
+           L 292 370
+           L 280 352
+           L 232 352
+           L 220 370
+           L 152 370
+           L 152 342
+           L 196 304
+           L 196 246
+           C 162 240, 130 228, 108 213
+           C 128 203, 152 200, 176 200 Z"
+        fill="url(#sf-anvil)"
+        stroke="url(#sf-anvil-edge)"
+        stroke-width="3"
+        stroke-linejoin="round"/>
+
+  <!-- Hardened Anvil Top Face Specular Laser Edge -->
+  <line x1="176" y1="200" x2="394" y2="200" stroke="#00F0FF" stroke-width="2.5" stroke-linecap="round" opacity="0.85"/>
+  <!-- Internal Anvil Structural Bevel Lines -->
+  <line x1="198" y1="246" x2="322" y2="246" stroke="#263854" stroke-width="1.5"/>
+  <line x1="198" y1="306" x2="322" y2="306" stroke="#263854" stroke-width="1.5"/>
+
+  <!-- Dual-CCD Silicon Die Chiplets Embedded in Anvil Waist -->
+  <rect x="208" y="254" width="104" height="44" rx="6" fill="#090D15" stroke="#243550" stroke-width="1.75"/>
+  <!-- CCD0 (3D V-Cache Die with Cyan Matrix Accent) -->
+  <rect x="215" y="260" width="42" height="32" rx="3" fill="#0E1726" stroke="#00F0FF" stroke-width="1.5" stroke-opacity="0.8"/>
+  <line x1="236" y1="260" x2="236" y2="292" stroke="#00F0FF" stroke-width="1" stroke-opacity="0.45"/>
+  <line x1="215" y1="276" x2="257" y2="276" stroke="#00F0FF" stroke-width="1" stroke-opacity="0.45"/>
+  <!-- CCD1 (Frequency Die with Amber Matrix Accent) -->
+  <rect x="263" y="260" width="42" height="32" rx="3" fill="#141822" stroke="#FFB020" stroke-width="1.5" stroke-opacity="0.8"/>
+  <line x1="284" y1="260" x2="284" y2="292" stroke="#FFB020" stroke-width="1" stroke-opacity="0.45"/>
+  <line x1="263" y1="276" x2="305" y2="276" stroke="#FFB020" stroke-width="1" stroke-opacity="0.45"/>
+
+  <!-- VF-Curve Area Illumination Casting Onto Anvil Face -->
+  <path d="M 116 184
+           C 156 182, 198 152, 248 128
+           L 400 128
+           L 400 197
+           L 116 197 Z"
+        fill="url(#sf-vf-area)"/>
+
+  <!-- Stock Unclamped Vmin Overshoot Ghost Trajectory (Amber Dashed) -->
+  <path d="M 248 128 C 292 108, 344 96, 398 88"
+        stroke="#FFB020"
+        stroke-width="2.75"
+        stroke-dasharray="7 7"
+        stroke-linecap="round"
+        opacity="0.6"/>
+
+  <!-- Calibrated Neon Cyan VF-Curve Clamping into Flat Horizontal Undervolt Plateau -->
+  <g filter="url(#sf-cyan-glow)">
+    <path d="M 116 184
+             C 156 182, 198 152, 248 128
+             L 400 128"
+          stroke="#00F0FF"
+          stroke-width="6.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"/>
+  </g>
+
+  <!-- Crisp VF Curve Sample Nodes & Undervolt Knee Lock -->
+  <circle cx="116" cy="184" r="4.5" fill="#0B0F17" stroke="#00F0FF" stroke-width="2.5"/>
+  <circle cx="186" cy="158" r="4" fill="#0B0F17" stroke="#00F0FF" stroke-width="2.5"/>
+  <!-- Undervolt Clamp Knee Point -->
+  <circle cx="248" cy="128" r="8" fill="#0B0F17" stroke="#00F0FF" stroke-width="3"/>
+  <circle cx="248" cy="128" r="3.5" fill="#FFB020"/>
+  <!-- Flat Plateau Lock Nodes -->
+  <circle cx="324" cy="128" r="4" fill="#0B0F17" stroke="#00F0FF" stroke-width="2.5"/>
+  <circle cx="400" cy="128" r="5.5" fill="#00F0FF"/>
+</svg>

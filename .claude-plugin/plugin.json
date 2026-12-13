@@ -1,0 +1,11 @@
+{
+  "name": "silicon-forge",
+  "version": "1.0.0",
+  "description": "Hardware-aware Windows optimization, offline UEFI/BIOS profile and REA binary DXE tuning, USB/DPC input-lag diagnostics, and crash-resilient CPU, RAM, and GPU overclocking with automated stress-test gates.",
+  "author": {
+    "name": "decoded-brain",
+    "url": "https://github.com/decoded-brain"
+  },
+  "license": "MIT",
+  "repository": "https://github.com/decoded-brain/SiliconForge"
+}

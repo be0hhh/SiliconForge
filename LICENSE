@@ -1,0 +1,45 @@
+MIT License
+
+Copyright (c) 2026 decoded-brain
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+-------------------------------------------------------------------------------
+HARDWARE, FIRMWARE & OVERCLOCKING SAFETY NOTICE
+-------------------------------------------------------------------------------
+
+SiliconForge is engineered around fail-closed validation, read-only hardware
+reconnaissance, immutable stock backups, and automated stress-test gates.
+However, modifying operating system settings, UEFI/BIOS profiles, memory
+timings, fan curves, voltages, power limits, or clock frequencies inherently
+involves hardware and data risk:
+
+1. Never flash modified UEFI firmware capsules (.CAP / .ROM) directly to SPI
+   flash or write raw undocumented setup structures directly to live UEFI NVRAM
+   from inside the operating system. Only load verified user-profile files
+   (such as TUNED.CMO) through the motherboard's official BIOS profile menu
+   after saving a known-good stock profile to an internal BIOS slot and a
+   FAT32 USB drive.
+2. Operating components beyond manufacturer specifications (overclocking,
+   undervolting, or custom thermal curves) may cause system instability, data
+   corruption, accelerated silicon degradation, or voided hardware warranties
+   depending on vendor terms.
+3. Always verify cooling capacity, power-supply stability, and zero hardware
+   error telemetry (0 WHEA errors, 0 bit-exact compute mismatches) before
+   promoting any tuning profile to daily startup use. Use at your own risk.
