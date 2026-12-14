@@ -241,7 +241,9 @@ export function createAssembly(canvas) {
   }
   box(tools, ground, -0.89, 0.155, -0.095, 2.477, 0.095, 1.91, 0.045)
   box(tools, al, -0.89, 0.192, -0.095, 2.369, 0.055, 1.816, 0.025)
-  flat(tools, -0.89, 0.222, -0.095, 2.3, 1.723, (c) => {
+  function drawTrace(c, channel) {
+    const peak = [670, 325, 720, 510, 880, 450, 630][channel]
+    const frequency = [0.026, 0.051, 0.016, 0.08, 0.031, 0.009, 0.038][channel]
     c.fillStyle = '#101811'
     c.fillRect(0, 0, 1200, 800)
     c.strokeStyle = '#495245'
@@ -260,36 +262,53 @@ export function createAssembly(canvas) {
     }
     c.beginPath()
     for (let x = 39; x < 1161; x++) {
+      const t = x - peak
       const y =
         430 +
-        Math.sin(x * 0.011) * 54 +
-        Math.sin(x * 0.078) * 34 +
-        Math.sin(x * 0.026) * 222 * Math.exp(-((x - 670) ** 2) / 29000)
+        Math.sin(x * (0.011 + 0.002 * channel)) * 54 +
+        Math.sin(x * (0.078 - 0.008 * channel)) * 34 +
+        Math.sin(x * frequency) * 222 * Math.exp(-(t * t) / (29000 + 9900 * channel))
       c.lineTo(x, y)
     }
     c.strokeStyle = '#ff692b'
     c.lineWidth = 17
     c.stroke()
     text(c, 'TRACE', 42, 73, 47, 700, ivory)
-    c.fillRect(915, 39, 241, 24)
-  })
+    for (let i = 0; i < 7; i++) {
+      c.fillStyle = i === channel ? ochre : '#85857d'
+      c.fillRect(777 + 55 * i, 28, 43, 41)
+    }
+  }
+  const trace = flat(tools, -0.89, 0.222, -0.095, 2.3, 1.723, c => drawTrace(c, 0))
+  const keys = []
+  function keycap(group, token, x, y, z, panel) {
+    const cap = panel
+      ? box(group, laminate.clone(), x, y, z, 0.322, 0.125, 0.096, 0.022)
+      : box(group, laminate.clone(), x, y, z, 0.282, 0.116, 0.268, 0.036)
+    cap.userData.control = token
+    keys.push({ cap, token, panel, rest: panel ? z : y })
+  }
+  box(tools, ink, -0.89, 0.142, 1.145, 2.55, 0.046, 0.39, 0.023)
   for (let k = 0; k < 7; k++) {
-    box(tools, k === 2 ? orange : al, -1.86 + k * 0.325, 0.17, 1.14, 0.232, 0.077, 0.206, 0.022)
+    keycap(tools, 'case:' + k, -0.89 + (k - 3) * 0.355, 0.206, 1.145, false)
   }
   const px = 1.354,
     pz = -0.25
   circle(tools, ground, px, 0.15, pz, 0.82, 0.075)
-  circle(tools, ni, px, 0.198, pz, 0.774, 0.037)
-  circle(tools, space, px, 0.281, pz, 0.682, 0.158)
+  const ring = circle(tools, ni.clone(), px, 0.198, pz, 0.774, 0.037)
+  const dial = new T.Group()
+  tools.add(dial)
+  ring.userData.control = dial.userData.control = 'dial'
+  circle(dial, space, 0, 0.281, 0, 0.682, 0.158)
   let teeth = []
   for (let i = 0; i < 48; i++) {
     let a = (tau * i) / 48
-    teeth.push([px + Math.sin(a) * 0.68, 0.283, pz + Math.cos(a) * 0.68, a])
+    teeth.push([Math.sin(a) * 0.68, 0.283, Math.cos(a) * 0.68, a])
   }
-  batch(tools, rect(0.032, 0.143, 0.042, 0.006), rib, teeth)
-  circle(tools, rib, px, 0.366, pz, 0.656, 0.026)
-  circle(tools, space, px, 0.38, pz, 0.602, 0.015)
-  box(tools, stripe, px, 0.39, pz - 0.42, 0.081, 0.018, 0.39, 0.009)
+  batch(dial, rect(0.032, 0.143, 0.042, 0.006), rib, teeth)
+  circle(dial, rib, 0, 0.366, 0, 0.656, 0.026)
+  circle(dial, space, 0, 0.38, 0, 0.602, 0.015)
+  box(dial, stripe, 0, 0.39, -0.395, 0.106, 0.018, 0.435, 0.009)
   for (let i = 0; i < 3; i++) {
     const x = 0.83 + i * 0.51
     circle(tools, i === 1 ? stripe : ni, x, 0.159, 0.94, 0.17, 0.084)
@@ -397,10 +416,12 @@ export function createAssembly(canvas) {
       box(shell, rib, 2.577 * x, 0.068, k * 0.141 - 0.36, 0.026, 0.134, 0.052, 0.006)
   }
   for (let i = -1; i <= 1; i += 2) ribs(shell, edge, 1.767 * i, 0.086, 1.644, 9, 0.039, 0.142, 0.058, 0.092)
-  box(shell, ink, 0, 0.078, 1.666, 1.91, 0.216, 0.038, 0.019)
-  for (let n = 0; n < 5; n++)
-    box(shell, n === 0 ? stripe : laminate, -0.672 + n * 0.335, 0.078, 1.688, 0.212, 0.067, 0.014, 0.003)
-  flat(
+  box(shell, ink, 0, 0.067, 1.67, 2.23, 0.251, 0.064, 0.028)
+  const panelLayers = [-1, 3, 2, 1, 0]
+  panelLayers.forEach((layer, n) =>
+    keycap(shell, 'layer:' + layer, (n - 2) * 0.415, 0.067, 1.737, true),
+  )
+  const logo = flat(
     shell,
     0,
     0.2784,
@@ -473,6 +494,46 @@ export function createAssembly(canvas) {
     [2.22, 0.29, -1.33],
   ]
   let width, height
+  let channel = 0, dialStart = 0, dialTarget = 0, dialSource = null, lidLiftOnPress = 0
+  // The viewer supplies one finite impulse. No independent render loop or timers.
+  function setControls({ scenario = channel, layer = -1, hover = null, pressed = null, pulse = 1 }) {
+    const t = T.MathUtils.clamp(pulse, 0, 1)
+    if (scenario !== channel && Number.isInteger(scenario) && scenario >= 0 && scenario < 7) {
+      channel = scenario
+      const map = trace.material.map
+      drawTrace(map.image.getContext('2d'), channel)
+      map.needsUpdate = true
+      dialStart = dial.rotation.y
+      dialSource = pressed
+      const step = -channel * tau / 7 - dialStart
+      dialTarget = dialStart + Math.atan2(Math.sin(step), Math.cos(step))
+    }
+    // A new button impulse must not replay the previous dial turn.
+    if (t === 1 || pressed !== dialSource) dialStart = dialTarget
+    const deflection = Math.sin(Math.PI * Math.min(1, t / 0.55)) ** 2
+    const release = Math.sin(Math.PI * T.MathUtils.smoothstep(t, 0.55, 1))
+    const stroke = t === 1 ? 0 : deflection - 0.12 * release
+    const flash = pressed === 'cover' && t < 1 ? Math.sin(Math.PI * t) : 0
+    lidLiftOnPress = 0.17 * flash
+    shell.rotation.x = -0.044 * flash
+    logo.material.emissive.setHex(0xff500d).multiplyScalar(0.14 * flash + (hover === 'cover' ? 0.065 : 0))
+    dial.position.set(px, pressed === 'dial' ? -0.077 * stroke : 0, pz)
+    const turn = T.MathUtils.smoothstep(t, 0, 0.78) + 0.023 * release
+    dial.rotation.y = dialStart + (dialTarget - dialStart) * turn
+    ring.material.emissive.setHex(0xff590c).multiplyScalar(hover === 'dial' ? 0.8 : 0)
+    for (const { cap, panel, token, rest } of keys) {
+      const selected = token === (panel ? 'layer:' + layer : 'case:' + channel)
+      const hoverLift = hover === token ? 0.023 : 0
+      const depth = pressed === token ? 0.062 * stroke : 0
+      cap.position[panel ? 'z' : 'y'] = rest + hoverLift - depth
+      const sweep = panel ? flash * Math.exp(-((cap.position.x - 2.5 * (t - 0.5)) ** 2) / 0.115) : 0
+      cap.material.color.setHex(selected || hoverLift || sweep > 0.2 ? 0xff5410 : 0xd5d2c9)
+      cap.material.emissive.setHex(0xff650d).multiplyScalar(
+        (selected ? 0.45 : 0) + (hoverLift ? 0.59 : 0) + Math.max(0, depth) * 12 + 1.5 * sweep,
+      )
+    }
+  }
+  setControls({})
   function render(angle, elevation, fraction, zoom = 1, offset = 0, part = -1) {
     const w = canvas.clientWidth,
       h = canvas.clientHeight
@@ -494,7 +555,7 @@ export function createAssembly(canvas) {
     const lidLift = bookLift + 1.45 * lidGap
     tools.position.y = 0.478 + toolsLift
     knowledge.position.y = 1.084 + bookLift
-    shell.position.y = 1.57 + lidLift
+    shell.position.y = 1.57 + lidLift + lidLiftOnPress
 
     // The film and slips fan out only after the lid has lifted clear.
     const f = T.MathUtils.smoothstep(fraction, 0.18, 0.91)
@@ -531,30 +592,50 @@ export function createAssembly(canvas) {
     camera.updateProjectionMatrix()
     renderer.render(scene, camera)
     return anchors.map(([x, y, z], i) => {
-      origin
-        .set(
-          i === 2 ? film.position.x + 0.24 : x,
-          groups[i].position.y + (i === 2 ? film.position.y + 0.01 : y),
-          i === 2 ? film.position.z + 0.18 : z,
-        )
-        .project(camera)
+      origin.set(
+        i === 2 ? film.position.x + 0.24 : x,
+        i === 2 ? film.position.y + 0.01 : y,
+        i === 2 ? film.position.z + 0.18 : z,
+      ).applyMatrix4(groups[i].matrixWorld).project(camera)
       return [(origin.x + 1) * 50, (1 - origin.y) * 50]
     })
   }
-  return {
-    render,
-    pick(x, y) {
-      ray.setFromCamera({ x: x * 2 - 1, y: 1 - y * 2 }, camera)
-      const hits = ray
-        .intersectObjects(
-          groups.filter((g) => g.visible),
-          true,
-        )
-        .filter((h) => !h.object.material.transparent)
-      if (!hits.length) return -1
-      let obj = hits[0].object
-      while (obj && !groups.includes(obj)) obj = obj.parent
-      return groups.indexOf(obj)
-    },
+  function hit(x, y) {
+    ray.setFromCamera({ x: x * 2 - 1, y: 1 - y * 2 }, camera)
+    return ray.intersectObjects(groups.filter(g => g.visible), true)
+      .find(h => !h.object.material.transparent)?.object
   }
+  function owner(obj) {
+    while (obj && !groups.includes(obj)) obj = obj.parent
+    return obj
+  }
+  // A direct hit wins. Pad the tiny controls in screen pixels only when the
+  // pointer and the target are on the same visible surface.
+  function controlAt(x, y) {
+    let obj = hit(x, y)
+    const group = owner(obj)
+    while (obj && obj !== group) {
+      if (obj.userData.control) return obj.userData.control
+      obj = obj.parent
+    }
+    if (group && group !== tools && group !== shell) return null
+    const front = ray.ray.direction.z < -0.075
+    let candidate, centerX, centerY
+    let nearest = 14 ** 2
+    for (const key of keys) {
+      if (!key.cap.parent.visible || (group && key.cap.parent !== group) || (key.panel && !front)) continue
+      origin.set(0, key.panel ? 0 : 0.058, key.panel ? 0.048 : 0)
+        .applyMatrix4(key.cap.matrixWorld).project(camera)
+      const u = (origin.x + 1) / 2, v = (1 - origin.y) / 2
+      const distance = ((x - u) * width) ** 2 + ((y - v) * height) ** 2
+      if (distance < nearest) {
+        nearest = distance
+        candidate = key
+        centerX = u
+        centerY = v
+      }
+    }
+    return candidate && hit(centerX, centerY) === candidate.cap ? candidate.token : null
+  }
+  return { render, setControls, controlAt, pick: (x, y) => groups.indexOf(owner(hit(x, y))) }
 }
