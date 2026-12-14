@@ -25,6 +25,18 @@
     <xhtml:link rel="alternate" hreflang="x-default" href="https://siliconforge.tech/guides/"/>
   </url>
   <url>
+    <loc>https://siliconforge.tech/demo/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://siliconforge.tech/demo/"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://siliconforge.tech/ru/demo/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://siliconforge.tech/demo/"/>
+  </url>
+  <url>
+    <loc>https://siliconforge.tech/ru/demo/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://siliconforge.tech/demo/"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://siliconforge.tech/ru/demo/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://siliconforge.tech/demo/"/>
+  </url>
+  <url>
     <loc>https://siliconforge.tech/guides/ai-pc-optimization/</loc>
     <xhtml:link rel="alternate" hreflang="en" href="https://siliconforge.tech/guides/ai-pc-optimization/"/>
     <xhtml:link rel="alternate" hreflang="ru" href="https://siliconforge.tech/ru/guides/ai-pc-optimization/"/>

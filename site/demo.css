@@ -1,0 +1,179 @@
+.demo {
+  --muted: #52534d;
+  font-size: clamp(17px, 1.3vw, 20px);
+  line-height: 1.45;
+}
+.demo-bar {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  column-gap: 20px;
+  flex-wrap: wrap;
+  padding: 14px 0;
+}
+.demo h1 {
+  font: 600 clamp(15px, 1.18vw, 18px)/1.4 var(--display);
+  letter-spacing: -.025em;
+  margin: 0;
+}
+.demo h1::before { display: none; }
+.demo h1 span {
+  margin-left: 8px;
+  font: 500 15px/1.4 Golos, Arial, sans-serif;
+  color: var(--muted);
+}
+.demo nav {
+  padding: 0;
+  gap: 0 clamp(18px, 2.2vw, 36px);
+  font-size: clamp(16px, 1.15vw, 18px);
+}
+.demo nav a {
+  display: inline-flex;
+  text-decoration: none;
+  border-bottom: 3px solid transparent;
+}
+.demo nav a[aria-current] { border-color: var(--fire); }
+.demo nav a:hover { text-decoration: none; color: #963009; }
+.demo section + section { border-top: 1px solid; }
+.demo section[hidden] ~ section { border-top: 0; }
+/* Keep the controls in view when a shared state opens. With scripting
+   disabled these are ordinary anchor links between visible sections. */
+.demo.interactive :is(section, [data-result]) { scroll-margin-top: 100vh; }
+.experiment, .interpretation {
+  display: grid;
+  grid-template-columns: minmax(0, 55fr) minmax(0, 45fr);
+  gap: clamp(28px, 4vw, 72px);
+  padding-block: clamp(30px, 3.3vw, 56px);
+}
+.demo h2 {
+  font: 755 clamp(36px, 4.23vw, 66px)/1.12 var(--display);
+  max-width: 15ch;
+  letter-spacing: -.045em;
+  margin-left: -.045em;
+  text-wrap: balance;
+}
+.situation {
+  font-size: clamp(19px, 1.62vw, 24px);
+  line-height: 1.35;
+  max-width: 47ch;
+  letter-spacing: -.018em;
+  text-wrap: pretty;
+  margin: .9em 0 1.2em;
+}
+.demo figure {
+  margin: 0;
+  align-self: start;
+}
+.demo .plate { max-width: 550px; margin-inline: auto; }
+.demo figcaption, .demo .fixed {
+  color: var(--muted);
+  font-size: clamp(15px, 1.1vw, 17px);
+  max-width: 54ch;
+  margin-top: 1.05em;
+}
+.demo figcaption { margin-inline: auto; max-width: 47ch; }
+.question {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-weight: 570;
+  padding-block: 16px;
+  border-top: 1px solid;
+}
+.question [role="group"] { display: flex; border: 1px solid; }
+.question button { padding: 8px 16px; min-width: 68px; }
+.question button + button { border-left: 1px solid var(--coal); }
+.question [aria-pressed="true"] { background: var(--fire); color: #11120f; }
+.question [aria-pressed="false"]:hover { background: #dbdad4; }
+.question button:focus-visible, .demo summary:focus-visible {
+  outline: 3px solid #9c310a;
+  outline-offset: 3px;
+  z-index: 1;
+}
+.readout {
+  background: var(--coal);
+  color: var(--paper);
+  border-left: 6px solid var(--fire);
+  padding: 20px clamp(16px, 2vw, 30px) 24px;
+}
+.readout span { color: #ffc0a5; font-size: 15px; }
+.readout b { display: block; font-weight: 600; }
+.interactive .readout b { display: none; }
+.readout .value {
+  display: block;
+  margin: 6px 0 12px;
+  font: 600 clamp(19px, 2vw, 30px)/1.25 Consolas, monospace;
+  letter-spacing: -.03em;
+}
+.readout p { max-width: 57ch; min-height: 2.9em; text-wrap: pretty; }
+.demo summary {
+  font-size: 16px;
+  font-weight: 550;
+  cursor: pointer;
+  padding-block: 13px;
+}
+.demo pre {
+  background: #fffefa;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 16px;
+  margin: 0;
+  font: 14px/1.5 Consolas, monospace;
+}
+.demo details a, .interpretation a {
+  text-decoration: underline;
+  text-decoration-color: #a1340d;
+  text-underline-offset: .22em;
+  overflow-wrap: anywhere;
+}
+.demo details a { display: inline-block; padding-block: 12px; }
+.interpretation { border-top: 1px solid; }
+.demo h3 {
+  font: 640 clamp(18px, 1.45vw, 23px)/1.25 var(--display);
+  margin-bottom: .7em;
+  letter-spacing: -.035em;
+}
+.interpretation p:first-of-type {
+  font-size: clamp(20px, 1.65vw, 25px);
+  line-height: 1.35;
+  max-width: 42ch;
+  letter-spacing: -.015em;
+  text-wrap: pretty;
+}
+.interpretation a { margin-top: .7em; }
+.demo aside { background: transparent; color: inherit; border: 0; padding: 0; }
+.demo aside blockquote { margin: 0 0 .85em; }
+.demo aside .action:hover { background: var(--coal); color: var(--paper); }
+.demo aside .action:focus-visible { outline-color: var(--coal); }
+.demo aside [role="status"] { display: inline-block; margin-left: .55em; }
+@media (prefers-reduced-motion: no-preference) {
+  .demo section:not([hidden]) .plate { animation: mount .48s var(--ease); }
+  .readout .value { animation: measure .3s var(--ease); }
+  @keyframes mount { from { opacity: .4; transform: translateY(10px); } }
+  @keyframes measure { from { opacity: .45; transform: translateY(4px); } }
+}
+@media (max-width: 820px) {
+  .experiment, .interpretation { grid-template-columns: minmax(0,1fr); gap: 24px; }
+  .demo-bar { padding: 18px 0 0; align-items: center; }
+  .demo nav { margin-top: 6px; }
+  .demo h2 { font-size: clamp(30px, 8.75vw, 54px); }
+  .demo figure { display: flex; flex-direction: row-reverse; align-items: center; gap: 12px; justify-content: start; }
+  .demo .plate { width: min(35%, 188px); margin: 0; }
+  .demo figcaption { margin: 0; font-size: 14px; }
+  .demo .value { font-size: clamp(16px, 4.55vw, 22px); }
+  .question { padding-block: 12px; }
+  .demo summary { font-size: 15px; }
+  .experiment { padding-top: 24px; gap: 8px; }
+}
+@media (max-width: 490px) {
+  .demo nav { font-size: 14px; gap: 0 14px; }
+  .situation { font-size: 18px; }
+  .question button { padding-inline: 12px; }
+}
+@media (max-width: 370px) {
+  .demo nav { font-size: 13px; gap: 0 10px; }
+  .demo .plate { width: 29%; }
+  .demo .value { font-size: 15px; }
+}

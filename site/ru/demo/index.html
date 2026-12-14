@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Интерактивное демо диагностики ПК | SiliconForge</title>
+<meta name="description" content="Сравните выводы SiliconForge на шести примерах. Узнайте, как Docker, объём сетевого трафика и сведения о загрузочном диске влияют на результат.">
+<meta name="theme-color" content="#efeee9">
+<link rel="canonical" href="https://siliconforge.tech/ru/demo/">
+<link rel="alternate" hreflang="en" href="https://siliconforge.tech/demo/">
+<link rel="alternate" hreflang="ru" href="https://siliconforge.tech/ru/demo/">
+<link rel="alternate" hreflang="x-default" href="https://siliconforge.tech/demo/">
+<link rel="alternate" type="text/markdown" href="https://siliconforge.tech/ru/demo/index.md">
+<link rel="describedby" type="text/plain" href="https://siliconforge.tech/ru/llms.txt">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Интерактивное демо диагностики ПК | SiliconForge">
+<meta property="og:description" content="Сравните выводы SiliconForge на шести примерах. Узнайте, как Docker, объём сетевого трафика и сведения о загрузочном диске влияют на результат.">
+<meta property="og:site_name" content="SiliconForge">
+<meta property="og:url" content="https://siliconforge.tech/ru/demo/">
+<meta property="og:locale" content="ru_RU">
+<meta property="og:image" content="https://siliconforge.tech/brand/social-ru.png">
+<meta property="og:image:alt" content="Один навык. Весь ПК.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Интерактивное демо диагностики ПК | SiliconForge">
+<meta name="twitter:description" content="Сравните выводы SiliconForge на шести примерах. Узнайте, как Docker, объём сетевого трафика и сведения о загрузочном диске влияют на результат.">
+<meta name="twitter:image" content="https://siliconforge.tech/brand/social-ru.png">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.png" sizes="64x64" type="image/png">
+<link rel="stylesheet" href="/page.css?v=5">
+<link rel="stylesheet" href="/guide.css">
+<script src="/guide.js?v=2" defer></script>
+<link rel="stylesheet" href="/demo.css">
+<script src="/demo.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": "https://siliconforge.tech/#website",
+      "url": "https://siliconforge.tech/",
+      "name": "SiliconForge",
+      "inLanguage": [
+        "en",
+        "ru"
+      ],
+      "mainEntity": {
+        "@id": "https://siliconforge.tech/#skill"
+      }
+    },
+    {
+      "@type": "SoftwareSourceCode",
+      "@id": "https://siliconforge.tech/#skill",
+      "name": "SiliconForge",
+      "alternateName": "silicon-forge",
+      "url": "https://siliconforge.tech/",
+      "codeRepository": "https://github.com/decoded-brain/SiliconForge",
+      "version": "1.0.4",
+      "license": "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/LICENSE",
+      "programmingLanguage": [
+        "Python",
+        "PowerShell"
+      ],
+      "description": "Открытый навык для ИИ-агентов, который помогает проверять и настраивать ПК с Windows 10 и 11 x64."
+    },
+    {
+      "@type": "WebPage",
+      "@id": "https://siliconforge.tech/ru/demo/#page",
+      "url": "https://siliconforge.tech/ru/demo/",
+      "name": "Интерактивное демо диагностики ПК",
+      "description": "Сравните выводы SiliconForge на шести примерах. Узнайте, как Docker, объём сетевого трафика и сведения о загрузочном диске влияют на результат.",
+      "inLanguage": "ru",
+      "isPartOf": {
+        "@id": "https://siliconforge.tech/#website"
+      },
+      "about": {
+        "@id": "https://siliconforge.tech/#skill"
+      },
+      "breadcrumb": {
+        "@id": "https://siliconforge.tech/ru/demo/#trail"
+      },
+      "citation": [
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py#L2026-L2045",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py#L532-L559",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py#L453-L497"
+      ]
+    },
+    {
+      "@type": "BreadcrumbList",
+      "@id": "https://siliconforge.tech/ru/demo/#trail",
+      "itemListElement": [
+        {
+          "@type": "ListItem",
+          "position": 1,
+          "name": "SiliconForge",
+          "item": "https://siliconforge.tech/ru/"
+        },
+        {
+          "@type": "ListItem",
+          "position": 2,
+          "name": "Интерактивное демо диагностики ПК",
+          "item": "https://siliconforge.tech/ru/demo/"
+        }
+      ]
+    }
+  ]
+}
+</script>
+</head>
+<body class="manual" id="start">
+<a class="skip" href="#main">К содержанию</a>
+<header class="page">
+  <a class="word" href="/ru/"><img src="/lockup.svg" width="254" height="32" alt="SiliconForge"></a>
+  <div class="go"><a href="https://github.com/decoded-brain/SiliconForge">GitHub</a><a class="language" href="/demo/" lang="en" hreflang="en">EN</a></div>
+</header>
+<main id="main" class="page">
+
+  <div class="demo">
+    <div class="demo-bar">
+      <h1>Интерактивное демо <span>v1.0.4</span></h1>
+      <nav aria-label="Примеры"><a href="#profiles" data-demo="profiles">Игры и Docker</a><a href="#network" data-demo="network">Сеть</a><a href="#disks" data-demo="disks">Загрузка</a></nav>
+    </div>
+    <section data-scenario="profiles" id="profiles" aria-labelledby="title-profiles">
+      <div class="experiment">
+        <div>
+          <h2 id="title-profiles">Один ПК.<br>Два профиля.</h2>
+          <p class="situation">Игра подвисает. Как изменится рекомендация, если вы ещё и пишете код на этом ПК?</p>
+          <div class="question">
+            <p id="question-profiles">Аудит обнаружил Docker?</p>
+            <div role="group" aria-labelledby="question-profiles" hidden><button type="button" data-choice="0">Нет</button><button type="button" data-choice="1">Да</button></div>
+          </div>
+          <div class="outcomes"><div data-result="0" id="profiles-1">
+            <div class="readout">
+              <b>Нет</b>
+              <span>Предварительный профиль</span>
+              <code class="value">CompetitiveGaming</code>
+              <p>Признаков WSL и Docker нет. Дискретная видеокарта указывает на игровой сценарий.</p>
+            </div>
+            <details><summary>Данные и исходный код</summary>
+              <pre>{
+  &quot;has_dgpu&quot;: true,
+  &quot;workloads_section&quot;: {
+    &quot;wslconfig&quot;: {
+      &quot;exists&quot;: false
+    },
+    &quot;wsl2_vmmem_running&quot;: false,
+    &quot;docker_installed&quot;: false,
+    &quot;anti_cheat&quot;: {
+      &quot;riot_vanguard_present&quot;: false,
+      &quot;easy_anti_cheat&quot;: &quot;NotDetected&quot;,
+      &quot;battleye&quot;: &quot;NotDetected&quot;
+    }
+  },
+  &quot;suggested_profile&quot;: &quot;CompetitiveGaming&quot;
+}</pre>
+              <a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py#L2026-L2045">audit_hardware.py · L2026-L2045 ↗</a>
+            </details>
+          </div><div data-result="1" id="profiles-2">
+            <div class="readout">
+              <b>Да</b>
+              <span>Предварительный профиль</span>
+              <code class="value">HybridDevGaming</code>
+              <p>Видеокарта та же, но установлен Docker. Скрипт предлагает профиль для разработки и игр.</p>
+            </div>
+            <details><summary>Данные и исходный код</summary>
+              <pre>{
+  &quot;has_dgpu&quot;: true,
+  &quot;workloads_section&quot;: {
+    &quot;wslconfig&quot;: {
+      &quot;exists&quot;: false
+    },
+    &quot;wsl2_vmmem_running&quot;: false,
+    &quot;docker_installed&quot;: true,
+    &quot;anti_cheat&quot;: {
+      &quot;riot_vanguard_present&quot;: false,
+      &quot;easy_anti_cheat&quot;: &quot;NotDetected&quot;,
+      &quot;battleye&quot;: &quot;NotDetected&quot;
+    }
+  },
+  &quot;suggested_profile&quot;: &quot;HybridDevGaming&quot;
+}</pre>
+              <a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py#L2026-L2045">audit_hardware.py · L2026-L2045 ↗</a>
+            </details>
+          </div></div>
+        </div>
+        <figure>
+          <img class="plate" src="/brand/cover.webp" alt="" width="960" height="680">
+          <figcaption>Результаты заранее рассчитаны в SiliconForge v1.0.4 на учебных данных. Демо не сканирует ПК и не меняет настройки.</figcaption>
+        </figure>
+      </div>
+      <div class="interpretation">
+        <div>
+          <h3>Что уточнить</h3>
+          <p>Docker может быть установлен и простаивать. До настройки важно спросить, какие программы должны работать во время игры.</p>
+          <p class="fixed">В обоих примерах есть дискретная видеокарта. Античит, файл .wslconfig и активный процесс памяти WSL2 не обнаружены.</p>
+          <a href="/ru/?case=games#cases">Все семь запросов ↗</a>
+        </div>
+        <aside>
+          <h3>Запрос для ИИ-агента</h3>
+          <blockquote>Проверь мой ПК с Windows через SiliconForge. Игры подвисают, а по работе мне нужен Docker. Уточни, что должно остаться запущенным. Отдели наблюдения от гипотез и предложи одно сравнение. Не меняй настройки и не запускай стресс-тесты.</blockquote>
+          <button class="action" type="button" hidden>Скопировать запрос</button>
+          <span role="status"></span>
+        </aside>
+      </div>
+    </section>
+    <section data-scenario="network" id="network" aria-labelledby="title-network">
+      <div class="experiment">
+        <div>
+          <h2 id="title-network">О чём говорит 1%?</h2>
+          <p class="situation">В двух отчётах одинаковая доля повторных передач TCP. Можно ли по ним сделать одинаковый вывод?</p>
+          <div class="question">
+            <p id="question-network">Повторно отправлено / всего</p>
+            <div role="group" aria-labelledby="question-network" hidden><button type="button" data-choice="0">1 / 100</button><button type="button" data-choice="1">100 / 10 000</button></div>
+          </div>
+          <div class="outcomes"><div data-result="0" id="network-1">
+            <div class="readout">
+              <b>1 / 100</b>
+              <span>Ответ скрипта</span>
+              <code class="value">low_sample</code>
+              <p>Отправлено меньше 500 сегментов. Выборка слишком мала, чтобы оценить риск задержек.</p>
+            </div>
+            <details><summary>Данные и исходный код</summary>
+              <pre>{
+  &quot;segments_sent&quot;: 100,
+  &quot;segments_retransmitted&quot;: 1,
+  &quot;retransmit_percent&quot;: 1.0,
+  &quot;sample_sufficient&quot;: false,
+  &quot;status&quot;: &quot;low_sample&quot;,
+  &quot;hol_blocking_risk&quot;: false
+}</pre>
+              <a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py#L532-L559">audit_hardware.py · L532-L559 ↗</a>
+            </details>
+          </div><div data-result="1" id="network-2">
+            <div class="readout">
+              <b>100 / 10 000</b>
+              <span>Ответ скрипта</span>
+              <code class="value">critical_hol_blocking</code>
+              <p>Объёма выборки хватает. При доле выше 0,5% это правило в v1.0.4 отмечает риск задержек.</p>
+            </div>
+            <details><summary>Данные и исходный код</summary>
+              <pre>{
+  &quot;segments_sent&quot;: 10000,
+  &quot;segments_retransmitted&quot;: 100,
+  &quot;retransmit_percent&quot;: 1.0,
+  &quot;sample_sufficient&quot;: true,
+  &quot;status&quot;: &quot;critical_hol_blocking&quot;,
+  &quot;hol_blocking_risk&quot;: true
+}</pre>
+              <a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py#L532-L559">audit_hardware.py · L532-L559 ↗</a>
+            </details>
+          </div></div>
+        </div>
+        <figure>
+          <img class="plate" src="/brand/tools.webp" alt="" width="960" height="680">
+          <figcaption>Результаты заранее рассчитаны в SiliconForge v1.0.4 на учебных данных. Демо не сканирует ПК и не меняет настройки.</figcaption>
+        </figure>
+      </div>
+      <div class="interpretation">
+        <div>
+          <h3>Что уточнить</h3>
+          <p>Это счётчики всего ПК. Сам флаг риска не объясняет, какое приложение зависло и почему.</p>
+          <p class="fixed">В обоих примерах доля составляет 1%. Порог задан в конкретном правиле SiliconForge.</p>
+          <a href="/ru/?case=network#cases">Все семь запросов ↗</a>
+        </div>
+        <aside>
+          <h3>Запрос для ИИ-агента</h3>
+          <blockquote>Сравни два снимка счётчиков TCP через SiliconForge. Объясни, достаточно ли данных, какой фоновый трафик мог повлиять и что нужно для проверки конкретного приложения. Не меняй настройки сети.</blockquote>
+          <button class="action" type="button" hidden>Скопировать запрос</button>
+          <span role="status"></span>
+        </aside>
+      </div>
+    </section>
+    <section data-scenario="disks" id="disks" aria-labelledby="title-disks">
+      <div class="experiment">
+        <div>
+          <h2 id="title-disks">Что означает false?</h2>
+          <p class="situation">Значение флага в двух отчётах совпадает. Но в обоих ли случаях известно, где лежит загрузочный раздел?</p>
+          <div class="question">
+            <p id="question-disks">Где находится раздел EFI?</p>
+            <div role="group" aria-labelledby="question-disks" hidden><button type="button" data-choice="0">Диск 0</button><button type="button" data-choice="1">Неизвестно</button></div>
+          </div>
+          <div class="outcomes"><div data-result="0" id="disks-1">
+            <div class="readout">
+              <b>Диск 0</b>
+              <span>Причина в ответе</span>
+              <code class="value">Unified boot topology on Disk 0 (NVMe).</code>
+              <p>И EFI, и Windows находятся на диске 0 с интерфейсом NVMe.</p>
+            </div>
+            <details><summary>Данные и исходный код</summary>
+              <pre>{
+  &quot;esp_disk_number&quot;: 0,
+  &quot;esp_bus_type&quot;: &quot;NVMe&quot;,
+  &quot;boot_disk_number&quot;: 0,
+  &quot;boot_bus_type&quot;: &quot;NVMe&quot;,
+  &quot;split_boot_detected&quot;: false,
+  &quot;cross_bus_boot&quot;: false,
+  &quot;pcie_refclk_locked&quot;: false,
+  &quot;reason&quot;: &quot;Unified boot topology on Disk 0 (NVMe).&quot;
+}</pre>
+              <a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py#L453-L497">audit_hardware.py · L453-L497 ↗</a>
+            </details>
+          </div><div data-result="1" id="disks-2">
+            <div class="readout">
+              <b>Неизвестно</b>
+              <span>Причина в ответе</span>
+              <code class="value">partition_mapping_unavailable</code>
+              <p>Номер диска с EFI неизвестен. В ответе есть отдельное пояснение о нехватке данных.</p>
+            </div>
+            <details><summary>Данные и исходный код</summary>
+              <pre>{
+  &quot;esp_disk_number&quot;: null,
+  &quot;esp_bus_type&quot;: null,
+  &quot;boot_disk_number&quot;: 0,
+  &quot;boot_bus_type&quot;: &quot;NVMe&quot;,
+  &quot;split_boot_detected&quot;: false,
+  &quot;cross_bus_boot&quot;: false,
+  &quot;pcie_refclk_locked&quot;: false,
+  &quot;reason&quot;: &quot;partition_mapping_unavailable&quot;
+}</pre>
+              <a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py#L453-L497">audit_hardware.py · L453-L497 ↗</a>
+            </details>
+          </div></div>
+        </div>
+        <figure>
+          <img class="plate" src="/brand/plan.webp" alt="" width="960" height="680">
+          <figcaption>Результаты заранее рассчитаны в SiliconForge v1.0.4 на учебных данных. Демо не сканирует ПК и не меняет настройки.</figcaption>
+        </figure>
+      </div>
+      <div class="interpretation">
+        <div>
+          <h3>Что уточнить</h3>
+          <p>Смотрите на причину рядом с флагом. Если данных не хватает, расположение разделов остаётся неизвестным и оснований менять частоты нет.</p>
+          <p class="fixed">В обоих примерах Windows находится на диске 0 NVMe, а <code>pcie_refclk_locked</code> равен <code>false</code>.</p>
+          <a href="/ru/?case=firmware#cases">Все семь запросов ↗</a>
+        </div>
+        <aside>
+          <h3>Запрос для ИИ-агента</h3>
+          <blockquote>Через SiliconForge проверь, находятся ли Windows и раздел EFI на одном диске. Покажи основания для вывода и прямо отметь пробелы в данных. Не меняй настройки BIOS, частот и накопителей.</blockquote>
+          <button class="action" type="button" hidden>Скопировать запрос</button>
+          <span role="status"></span>
+        </aside>
+      </div>
+    </section>
+  </div>
+</main>
+<footer class="page">
+  <a href="/ru/guides/">Руководства</a>
+  <a href="https://github.com/decoded-brain/SiliconForge/releases/tag/v1.0.4">v1.0.4</a>
+  <a href="/ru/docs/installation/">Установка</a>
+  <a href="/ru/docs/compatibility/">Совместимость</a>
+  <a href="/ru/docs/">Обновления и откат</a>
+  <a href="/ru/demo/index.md">Markdown</a>
+  <a href="#start">Наверх ↑</a>
+</footer>
+</body>
+</html>

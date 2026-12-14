@@ -1,0 +1,131 @@
+[
+  {
+    "key": "profiles",
+    "src": "L2026-L2045",
+    "img": "cover",
+    "en": {
+      "tab": "Gaming & Docker",
+      "title": "Same PC. Two profiles.",
+      "body": "Your games stutter. Does the recommendation change if you also use this PC for development?",
+      "question": "Does the audit detect Docker?",
+      "options": [
+        "No",
+        "Yes"
+      ],
+      "signal": "Suggested starting profile",
+      "reason": [
+        "No WSL or Docker signal. The discrete GPU triggers the gaming branch.",
+        "Same GPU, but Docker is installed. The audit suggests a profile for both development and gaming."
+      ],
+      "fixed": "Both inputs have a discrete GPU, no detected anti-cheat, no .wslconfig file and no active WSL2 memory process.",
+      "tip": "Docker can be installed and idle. Before tuning, ask which programs need to keep running while you play.",
+      "prompt": "Use SiliconForge to review my Windows PC. Games stutter and I use Docker for work. Ask what must stay running, separate observations from hypotheses and suggest one comparison. Do not change settings or run stress tests."
+    },
+    "ru": {
+      "tab": "Игры и Docker",
+      "title": "Один ПК. Два профиля.",
+      "body": "Игра подвисает. Как изменится рекомендация, если вы ещё и пишете код на этом ПК?",
+      "question": "Аудит обнаружил Docker?",
+      "options": [
+        "Нет",
+        "Да"
+      ],
+      "signal": "Предварительный профиль",
+      "reason": [
+        "Признаков WSL и Docker нет. Дискретная видеокарта указывает на игровой сценарий.",
+        "Видеокарта та же, но установлен Docker. Скрипт предлагает профиль для разработки и игр."
+      ],
+      "fixed": "В обоих примерах есть дискретная видеокарта. Античит, файл .wslconfig и активный процесс памяти WSL2 не обнаружены.",
+      "tip": "Docker может быть установлен и простаивать. До настройки важно спросить, какие программы должны работать во время игры.",
+      "prompt": "Проверь мой ПК с Windows через SiliconForge. Игры подвисают, а по работе мне нужен Docker. Уточни, что должно остаться запущенным. Отдели наблюдения от гипотез и предложи одно сравнение. Не меняй настройки и не запускай стресс-тесты."
+    },
+    "case": "games",
+    "field": "suggested_profile"
+  },
+  {
+    "key": "network",
+    "src": "L532-L559",
+    "img": "tools",
+    "en": {
+      "tab": "Network",
+      "title": "What does 1% tell you?",
+      "body": "Two counters show the same share of TCP retransmissions. Would you draw the same conclusion from both?",
+      "question": "Retransmitted / sent",
+      "options": [
+        "1 / 100",
+        "100 / 10,000"
+      ],
+      "signal": "Rule output",
+      "reason": [
+        "Fewer than 500 segments were sent. The sample is too small to assess the risk of a delay.",
+        "The sample passes the size check. A ratio above 0.5% triggers this risk flag in v1.0.4."
+      ],
+      "fixed": "Both examples have a 1% ratio. The thresholds belong to this specific SiliconForge rule.",
+      "tip": "These counts cover the PC. A risk flag alone cannot tell you which application stalled, or why.",
+      "prompt": "Use SiliconForge to review two TCP counter snapshots. Explain how much evidence we have, what other traffic could account for the change and what else we need to identify the affected application. Leave the network unchanged."
+    },
+    "ru": {
+      "tab": "Сеть",
+      "title": "О чём говорит 1%?",
+      "body": "В двух отчётах одинаковая доля повторных передач TCP. Можно ли по ним сделать одинаковый вывод?",
+      "question": "Повторно отправлено / всего",
+      "options": [
+        "1 / 100",
+        "100 / 10 000"
+      ],
+      "signal": "Ответ скрипта",
+      "reason": [
+        "Отправлено меньше 500 сегментов. Выборка слишком мала, чтобы оценить риск задержек.",
+        "Объёма выборки хватает. При доле выше 0,5% это правило в v1.0.4 отмечает риск задержек."
+      ],
+      "fixed": "В обоих примерах доля составляет 1%. Порог задан в конкретном правиле SiliconForge.",
+      "tip": "Это счётчики всего ПК. Сам флаг риска не объясняет, какое приложение зависло и почему.",
+      "prompt": "Сравни два снимка счётчиков TCP через SiliconForge. Объясни, достаточно ли данных, какой фоновый трафик мог повлиять и что нужно для проверки конкретного приложения. Не меняй настройки сети."
+    },
+    "case": "network",
+    "field": "status"
+  },
+  {
+    "key": "disks",
+    "src": "L453-L497",
+    "img": "plan",
+    "en": {
+      "tab": "Boot drives",
+      "title": "What does false mean?",
+      "body": "The same flag appears in both reports. Does the audit know which drive holds the boot partition?",
+      "question": "Can Windows locate the EFI partition?",
+      "options": [
+        "Disk 0",
+        "Unknown"
+      ],
+      "signal": "Reason returned",
+      "reason": [
+        "Both the EFI and Windows partitions map to disk 0, reported as NVMe.",
+        "The EFI disk number is missing. The script returns an explicit reason for that gap."
+      ],
+      "fixed": "In both examples, Windows is on NVMe disk 0 and `pcie_refclk_locked` is `false`.",
+      "tip": "Read the reason alongside the flag. Missing data leaves the topology unknown and gives no clearance to change clock settings.",
+      "prompt": "Use SiliconForge to check whether Windows and the EFI partition are on the same drive. Show the evidence and mark missing values explicitly. Keep BIOS, clock and storage settings unchanged."
+    },
+    "ru": {
+      "tab": "Загрузка",
+      "title": "Что означает false?",
+      "body": "Значение флага в двух отчётах совпадает. Но в обоих ли случаях известно, где лежит загрузочный раздел?",
+      "question": "Где находится раздел EFI?",
+      "options": [
+        "Диск 0",
+        "Неизвестно"
+      ],
+      "signal": "Причина в ответе",
+      "reason": [
+        "И EFI, и Windows находятся на диске 0 с интерфейсом NVMe.",
+        "Номер диска с EFI неизвестен. В ответе есть отдельное пояснение о нехватке данных."
+      ],
+      "fixed": "В обоих примерах Windows находится на диске 0 NVMe, а `pcie_refclk_locked` равен `false`.",
+      "tip": "Смотрите на причину рядом с флагом. Если данных не хватает, расположение разделов остаётся неизвестным и оснований менять частоты нет.",
+      "prompt": "Через SiliconForge проверь, находятся ли Windows и раздел EFI на одном диске. Покажи основания для вывода и прямо отметь пробелы в данных. Не меняй настройки BIOS, частот и накопителей."
+    },
+    "case": "firmware",
+    "field": "reason"
+  }
+]

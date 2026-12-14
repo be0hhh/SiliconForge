@@ -7,6 +7,7 @@ Windows 10 / 11 x64 · Python 3 · PowerShell 5.1 / 7+ · v1.0.4
 ## Documentation
 
 - [Overview and examples](https://siliconforge.tech/index.md)
+- [Interactive demo](https://siliconforge.tech/demo/index.md)
 - [How do I install SiliconForge?](https://siliconforge.tech/docs/installation/index.md)
 - [Will SiliconForge work on my PC?](https://siliconforge.tech/docs/compatibility/index.md)
 - [What can SiliconForge change on my PC?](https://siliconforge.tech/docs/index.md)

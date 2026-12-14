@@ -44,6 +44,12 @@
 /ru/guides/index.md
   Link: <https://siliconforge.tech/ru/guides/>; rel="canonical"
 
+/demo/index.md
+  Link: <https://siliconforge.tech/demo/>; rel="canonical"
+
+/ru/demo/index.md
+  Link: <https://siliconforge.tech/ru/demo/>; rel="canonical"
+
 /guides/ai-pc-optimization/index.md
   Link: <https://siliconforge.tech/guides/ai-pc-optimization/>; rel="canonical"
 

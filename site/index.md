@@ -4,6 +4,8 @@ SiliconForge is an open-source AI agent skill for diagnosing and tuning a Window
 
 [SiliconForge — AI skill for Windows diagnostics and tuning](https://siliconforge.tech/)
 
+[Interactive demo](https://siliconforge.tech/demo/)
+
 Windows 10 / 11 x64 · Python 3 · PowerShell 5.1 / 7+ · Codex, Claude Code, Antigravity, Cursor
 
 ## Install

@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Interactive PC diagnostics demo | SiliconForge</title>
+<meta name="description" content="Compare six SiliconForge examples to see how Docker, TCP sample size and missing boot drive data change a Windows PC audit. No installation required.">
+<meta name="theme-color" content="#efeee9">
+<link rel="canonical" href="https://siliconforge.tech/demo/">
+<link rel="alternate" hreflang="en" href="https://siliconforge.tech/demo/">
+<link rel="alternate" hreflang="ru" href="https://siliconforge.tech/ru/demo/">
+<link rel="alternate" hreflang="x-default" href="https://siliconforge.tech/demo/">
+<link rel="alternate" type="text/markdown" href="https://siliconforge.tech/demo/index.md">
+<link rel="describedby" type="text/plain" href="https://siliconforge.tech/llms.txt">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Interactive PC diagnostics demo | SiliconForge">
+<meta property="og:description" content="Compare six SiliconForge examples to see how Docker, TCP sample size and missing boot drive data change a Windows PC audit. No installation required.">
+<meta property="og:site_name" content="SiliconForge">
+<meta property="og:url" content="https://siliconforge.tech/demo/">
+<meta property="og:locale" content="en_US">
+<meta property="og:image" content="https://siliconforge.tech/brand/social.png">
+<meta property="og:image:alt" content="One skill. Your entire PC.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Interactive PC diagnostics demo | SiliconForge">
+<meta name="twitter:description" content="Compare six SiliconForge examples to see how Docker, TCP sample size and missing boot drive data change a Windows PC audit. No installation required.">
+<meta name="twitter:image" content="https://siliconforge.tech/brand/social.png">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.png" sizes="64x64" type="image/png">
+<link rel="stylesheet" href="/page.css?v=5">
+<link rel="stylesheet" href="/guide.css">
+<script src="/guide.js?v=2" defer></script>
+<link rel="stylesheet" href="/demo.css">
+<script src="/demo.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": "https://siliconforge.tech/#website",
+      "url": "https://siliconforge.tech/",
+      "name": "SiliconForge",
+      "inLanguage": [
+        "en",
+        "ru"
+      ],
+      "mainEntity": {
+        "@id": "https://siliconforge.tech/#skill"
+      }
+    },
+    {
+      "@type": "SoftwareSourceCode",
+      "@id": "https://siliconforge.tech/#skill",
+      "name": "SiliconForge",
+      "alternateName": "silicon-forge",
+      "url": "https://siliconforge.tech/",
+      "codeRepository": "https://github.com/decoded-brain/SiliconForge",
+      "version": "1.0.4",
+      "license": "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/LICENSE",
+      "programmingLanguage": [
+        "Python",
+        "PowerShell"
+      ],
+      "description": "An open-source AI agent skill to diagnose and tune Windows 10 and 11 x64 PCs."
+    },
+    {
+      "@type": "WebPage",
+      "@id": "https://siliconforge.tech/demo/#page",
+      "url": "https://siliconforge.tech/demo/",
+      "name": "Interactive PC diagnostics demo",
+      "description": "Compare six SiliconForge examples to see how Docker, TCP sample size and missing boot drive data change a Windows PC audit. No installation required.",
+      "inLanguage": "en",
+      "isPartOf": {
+        "@id": "https://siliconforge.tech/#website"
+      },
+      "about": {
+        "@id": "https://siliconforge.tech/#skill"
+      },
+      "breadcrumb": {
+        "@id": "https://siliconforge.tech/demo/#trail"
+      },
+      "citation": [
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py#L2026-L2045",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py#L532-L559",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py#L453-L497"
+      ]
+    },
+    {
+      "@type": "BreadcrumbList",
+      "@id": "https://siliconforge.tech/demo/#trail",
+      "itemListElement": [
+        {
+          "@type": "ListItem",
+          "position": 1,
+          "name": "SiliconForge",
+          "item": "https://siliconforge.tech/"
+        },
+        {
+          "@type": "ListItem",
+          "position": 2,
+          "name": "Interactive PC diagnostics demo",
+          "item": "https://siliconforge.tech/demo/"
+        }
+      ]
+    }
+  ]
+}
+</script>
+</head>
+<body class="manual" id="start">
+<a class="skip" href="#main">Skip to content</a>
+<header class="page">
+  <a class="word" href="/"><img src="/lockup.svg" width="254" height="32" alt="SiliconForge"></a>
+  <div class="go"><a href="https://github.com/decoded-brain/SiliconForge">GitHub</a><a class="language" href="/ru/demo/" lang="ru" hreflang="ru">RU</a></div>
+</header>
+<main id="main" class="page">
+
+  <div class="demo">
+    <div class="demo-bar">
+      <h1>Interactive demo <span>v1.0.4</span></h1>
+      <nav aria-label="Examples"><a href="#profiles" data-demo="profiles">Gaming &amp; Docker</a><a href="#network" data-demo="network">Network</a><a href="#disks" data-demo="disks">Boot drives</a></nav>
+    </div>
+    <section data-scenario="profiles" id="profiles" aria-labelledby="title-profiles">
+      <div class="experiment">
+        <div>
+          <h2 id="title-profiles">Same PC.<br>Two profiles.</h2>
+          <p class="situation">Your games stutter. Does the recommendation change if you also use this PC for development?</p>
+          <div class="question">
+            <p id="question-profiles">Does the audit detect Docker?</p>
+            <div role="group" aria-labelledby="question-profiles" hidden><button type="button" data-choice="0">No</button><button type="button" data-choice="1">Yes</button></div>
+          </div>
+          <div class="outcomes"><div data-result="0" id="profiles-1">
+            <div class="readout">
+              <b>No</b>
+              <span>Suggested starting profile</span>
+              <code class="value">CompetitiveGaming</code>
+              <p>No WSL or Docker signal. The discrete GPU triggers the gaming branch.</p>
+            </div>
+            <details><summary>Inspect data and source</summary>
+              <pre>{
+  &quot;has_dgpu&quot;: true,
+  &quot;workloads_section&quot;: {
+    &quot;wslconfig&quot;: {
+      &quot;exists&quot;: false
+    },
+    &quot;wsl2_vmmem_running&quot;: false,
+    &quot;docker_installed&quot;: false,
+    &quot;anti_cheat&quot;: {
+      &quot;riot_vanguard_present&quot;: false,
+      &quot;easy_anti_cheat&quot;: &quot;NotDetected&quot;,
+      &quot;battleye&quot;: &quot;NotDetected&quot;
+    }
+  },
+  &quot;suggested_profile&quot;: &quot;CompetitiveGaming&quot;
+}</pre>
+              <a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py#L2026-L2045">audit_hardware.py · L2026-L2045 ↗</a>
+            </details>
+          </div><div data-result="1" id="profiles-2">
+            <div class="readout">
+              <b>Yes</b>
+              <span>Suggested starting profile</span>
+              <code class="value">HybridDevGaming</code>
+              <p>Same GPU, but Docker is installed. The audit suggests a profile for both development and gaming.</p>
+            </div>
+            <details><summary>Inspect data and source</summary>
+              <pre>{
+  &quot;has_dgpu&quot;: true,
+  &quot;workloads_section&quot;: {
+    &quot;wslconfig&quot;: {
+      &quot;exists&quot;: false
+    },
+    &quot;wsl2_vmmem_running&quot;: false,
+    &quot;docker_installed&quot;: true,
+    &quot;anti_cheat&quot;: {
+      &quot;riot_vanguard_present&quot;: false,
+      &quot;easy_anti_cheat&quot;: &quot;NotDetected&quot;,
+      &quot;battleye&quot;: &quot;NotDetected&quot;
+    }
+  },
+  &quot;suggested_profile&quot;: &quot;HybridDevGaming&quot;
+}</pre>
+              <a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py#L2026-L2045">audit_hardware.py · L2026-L2045 ↗</a>
+            </details>
+          </div></div>
+        </div>
+        <figure>
+          <img class="plate" src="/brand/cover.webp" alt="" width="960" height="680">
+          <figcaption>These results were calculated with SiliconForge v1.0.4 using sample data. This demo never scans your PC or changes settings.</figcaption>
+        </figure>
+      </div>
+      <div class="interpretation">
+        <div>
+          <h3>What to ask next</h3>
+          <p>Docker can be installed and idle. Before tuning, ask which programs need to keep running while you play.</p>
+          <p class="fixed">Both inputs have a discrete GPU, no detected anti-cheat, no .wslconfig file and no active WSL2 memory process.</p>
+          <a href="/?case=games#cases">Explore all seven requests ↗</a>
+        </div>
+        <aside>
+          <h3>Ask your AI agent</h3>
+          <blockquote>Use SiliconForge to review my Windows PC. Games stutter and I use Docker for work. Ask what must stay running, separate observations from hypotheses and suggest one comparison. Do not change settings or run stress tests.</blockquote>
+          <button class="action" type="button" hidden>Copy request</button>
+          <span role="status"></span>
+        </aside>
+      </div>
+    </section>
+    <section data-scenario="network" id="network" aria-labelledby="title-network">
+      <div class="experiment">
+        <div>
+          <h2 id="title-network">What does 1% tell you?</h2>
+          <p class="situation">Two counters show the same share of TCP retransmissions. Would you draw the same conclusion from both?</p>
+          <div class="question">
+            <p id="question-network">Retransmitted / sent</p>
+            <div role="group" aria-labelledby="question-network" hidden><button type="button" data-choice="0">1 / 100</button><button type="button" data-choice="1">100 / 10,000</button></div>
+          </div>
+          <div class="outcomes"><div data-result="0" id="network-1">
+            <div class="readout">
+              <b>1 / 100</b>
+              <span>Rule output</span>
+              <code class="value">low_sample</code>
+              <p>Fewer than 500 segments were sent. The sample is too small to assess the risk of a delay.</p>
+            </div>
+            <details><summary>Inspect data and source</summary>
+              <pre>{
+  &quot;segments_sent&quot;: 100,
+  &quot;segments_retransmitted&quot;: 1,
+  &quot;retransmit_percent&quot;: 1.0,
+  &quot;sample_sufficient&quot;: false,
+  &quot;status&quot;: &quot;low_sample&quot;,
+  &quot;hol_blocking_risk&quot;: false
+}</pre>
+              <a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py#L532-L559">audit_hardware.py · L532-L559 ↗</a>
+            </details>
+          </div><div data-result="1" id="network-2">
+            <div class="readout">
+              <b>100 / 10,000</b>
+              <span>Rule output</span>
+              <code class="value">critical_hol_blocking</code>
+              <p>The sample passes the size check. A ratio above 0.5% triggers this risk flag in v1.0.4.</p>
+            </div>
+            <details><summary>Inspect data and source</summary>
+              <pre>{
+  &quot;segments_sent&quot;: 10000,
+  &quot;segments_retransmitted&quot;: 100,
+  &quot;retransmit_percent&quot;: 1.0,
+  &quot;sample_sufficient&quot;: true,
+  &quot;status&quot;: &quot;critical_hol_blocking&quot;,
+  &quot;hol_blocking_risk&quot;: true
+}</pre>
+              <a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py#L532-L559">audit_hardware.py · L532-L559 ↗</a>
+            </details>
+          </div></div>
+        </div>
+        <figure>
+          <img class="plate" src="/brand/tools.webp" alt="" width="960" height="680">
+          <figcaption>These results were calculated with SiliconForge v1.0.4 using sample data. This demo never scans your PC or changes settings.</figcaption>
+        </figure>
+      </div>
+      <div class="interpretation">
+        <div>
+          <h3>What to ask next</h3>
+          <p>These counts cover the PC. A risk flag alone cannot tell you which application stalled, or why.</p>
+          <p class="fixed">Both examples have a 1% ratio. The thresholds belong to this specific SiliconForge rule.</p>
+          <a href="/?case=network#cases">Explore all seven requests ↗</a>
+        </div>
+        <aside>
+          <h3>Ask your AI agent</h3>
+          <blockquote>Use SiliconForge to review two TCP counter snapshots. Explain how much evidence we have, what other traffic could account for the change and what else we need to identify the affected application. Leave the network unchanged.</blockquote>
+          <button class="action" type="button" hidden>Copy request</button>
+          <span role="status"></span>
+        </aside>
+      </div>
+    </section>
+    <section data-scenario="disks" id="disks" aria-labelledby="title-disks">
+      <div class="experiment">
+        <div>
+          <h2 id="title-disks">What does false mean?</h2>
+          <p class="situation">The same flag appears in both reports. Does the audit know which drive holds the boot partition?</p>
+          <div class="question">
+            <p id="question-disks">Can Windows locate the EFI partition?</p>
+            <div role="group" aria-labelledby="question-disks" hidden><button type="button" data-choice="0">Disk 0</button><button type="button" data-choice="1">Unknown</button></div>
+          </div>
+          <div class="outcomes"><div data-result="0" id="disks-1">
+            <div class="readout">
+              <b>Disk 0</b>
+              <span>Reason returned</span>
+              <code class="value">Unified boot topology on Disk 0 (NVMe).</code>
+              <p>Both the EFI and Windows partitions map to disk 0, reported as NVMe.</p>
+            </div>
+            <details><summary>Inspect data and source</summary>
+              <pre>{
+  &quot;esp_disk_number&quot;: 0,
+  &quot;esp_bus_type&quot;: &quot;NVMe&quot;,
+  &quot;boot_disk_number&quot;: 0,
+  &quot;boot_bus_type&quot;: &quot;NVMe&quot;,
+  &quot;split_boot_detected&quot;: false,
+  &quot;cross_bus_boot&quot;: false,
+  &quot;pcie_refclk_locked&quot;: false,
+  &quot;reason&quot;: &quot;Unified boot topology on Disk 0 (NVMe).&quot;
+}</pre>
+              <a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py#L453-L497">audit_hardware.py · L453-L497 ↗</a>
+            </details>
+          </div><div data-result="1" id="disks-2">
+            <div class="readout">
+              <b>Unknown</b>
+              <span>Reason returned</span>
+              <code class="value">partition_mapping_unavailable</code>
+              <p>The EFI disk number is missing. The script returns an explicit reason for that gap.</p>
+            </div>
+            <details><summary>Inspect data and source</summary>
+              <pre>{
+  &quot;esp_disk_number&quot;: null,
+  &quot;esp_bus_type&quot;: null,
+  &quot;boot_disk_number&quot;: 0,
+  &quot;boot_bus_type&quot;: &quot;NVMe&quot;,
+  &quot;split_boot_detected&quot;: false,
+  &quot;cross_bus_boot&quot;: false,
+  &quot;pcie_refclk_locked&quot;: false,
+  &quot;reason&quot;: &quot;partition_mapping_unavailable&quot;
+}</pre>
+              <a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py#L453-L497">audit_hardware.py · L453-L497 ↗</a>
+            </details>
+          </div></div>
+        </div>
+        <figure>
+          <img class="plate" src="/brand/plan.webp" alt="" width="960" height="680">
+          <figcaption>These results were calculated with SiliconForge v1.0.4 using sample data. This demo never scans your PC or changes settings.</figcaption>
+        </figure>
+      </div>
+      <div class="interpretation">
+        <div>
+          <h3>What to ask next</h3>
+          <p>Read the reason alongside the flag. Missing data leaves the topology unknown and gives no clearance to change clock settings.</p>
+          <p class="fixed">In both examples, Windows is on NVMe disk 0 and <code>pcie_refclk_locked</code> is <code>false</code>.</p>
+          <a href="/?case=firmware#cases">Explore all seven requests ↗</a>
+        </div>
+        <aside>
+          <h3>Ask your AI agent</h3>
+          <blockquote>Use SiliconForge to check whether Windows and the EFI partition are on the same drive. Show the evidence and mark missing values explicitly. Keep BIOS, clock and storage settings unchanged.</blockquote>
+          <button class="action" type="button" hidden>Copy request</button>
+          <span role="status"></span>
+        </aside>
+      </div>
+    </section>
+  </div>
+</main>
+<footer class="page">
+  <a href="/guides/">Guides</a>
+  <a href="https://github.com/decoded-brain/SiliconForge/releases/tag/v1.0.4">v1.0.4</a>
+  <a href="/docs/installation/">Install</a>
+  <a href="/docs/compatibility/">Compatibility</a>
+  <a href="/docs/">Updates and recovery</a>
+  <a href="/demo/index.md">Markdown</a>
+  <a href="#start">Top ↑</a>
+</footer>
+</body>
+</html>

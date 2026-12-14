@@ -1,0 +1,79 @@
+{
+  "version": "1.0.4",
+  "synthetic": true,
+  "source_sha256": "d6a8bf1207848de50c9ef03d2b8e6a50c97eb36be35d930e033414738f84e802",
+  "profiles": [
+    {
+      "has_dgpu": true,
+      "workloads_section": {
+        "wslconfig": {
+          "exists": false
+        },
+        "wsl2_vmmem_running": false,
+        "docker_installed": false,
+        "anti_cheat": {
+          "riot_vanguard_present": false,
+          "easy_anti_cheat": "NotDetected",
+          "battleye": "NotDetected"
+        }
+      },
+      "suggested_profile": "CompetitiveGaming"
+    },
+    {
+      "has_dgpu": true,
+      "workloads_section": {
+        "wslconfig": {
+          "exists": false
+        },
+        "wsl2_vmmem_running": false,
+        "docker_installed": true,
+        "anti_cheat": {
+          "riot_vanguard_present": false,
+          "easy_anti_cheat": "NotDetected",
+          "battleye": "NotDetected"
+        }
+      },
+      "suggested_profile": "HybridDevGaming"
+    }
+  ],
+  "network": [
+    {
+      "segments_sent": 100,
+      "segments_retransmitted": 1,
+      "retransmit_percent": 1.0,
+      "sample_sufficient": false,
+      "status": "low_sample",
+      "hol_blocking_risk": false
+    },
+    {
+      "segments_sent": 10000,
+      "segments_retransmitted": 100,
+      "retransmit_percent": 1.0,
+      "sample_sufficient": true,
+      "status": "critical_hol_blocking",
+      "hol_blocking_risk": true
+    }
+  ],
+  "disks": [
+    {
+      "esp_disk_number": 0,
+      "esp_bus_type": "NVMe",
+      "boot_disk_number": 0,
+      "boot_bus_type": "NVMe",
+      "split_boot_detected": false,
+      "cross_bus_boot": false,
+      "pcie_refclk_locked": false,
+      "reason": "Unified boot topology on Disk 0 (NVMe)."
+    },
+    {
+      "esp_disk_number": null,
+      "esp_bus_type": null,
+      "boot_disk_number": 0,
+      "boot_bus_type": "NVMe",
+      "split_boot_detected": false,
+      "cross_bus_boot": false,
+      "pcie_refclk_locked": false,
+      "reason": "partition_mapping_unavailable"
+    }
+  ]
+}

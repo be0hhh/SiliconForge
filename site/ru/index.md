@@ -4,6 +4,8 @@ SiliconForge — открытый навык для ИИ-агентов, кот�
 
 [SiliconForge — диагностика и настройка ПК с Windows через ИИ](https://siliconforge.tech/ru/)
 
+[Интерактивное демо](https://siliconforge.tech/ru/demo/)
+
 Windows 10 / 11 x64 · Python 3 · PowerShell 5.1 / 7+ · Codex, Claude Code, Antigravity, Cursor
 
 ## Установка
