@@ -27,6 +27,9 @@
 /*.css
   Cache-Control: public, max-age=3600, must-revalidate
 
+/*.txt
+  Content-Type: text/plain; charset=utf-8
+
 # Generated Markdown links
 
 /*.md
