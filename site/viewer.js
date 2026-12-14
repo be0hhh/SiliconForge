@@ -97,9 +97,11 @@
     if (selected && selected.dataset.case !== 'all') params.set('case', selected.dataset.case)
     if (active !== -1) params.set('layer', names[active])
     if (state[2] !== 1) params.set('space', Math.round(state[2] * 100))
-    language.href = destination + (params.size ? '?' + params : '')
+    params.set('lang', language.hreflang)
+    language.href = destination + '?' + params + location.hash
   }
   document.addEventListener('casechange', sync)
+  window.addEventListener('hashchange', sync)
   function annotate(points) {
     const width = scene.clientWidth,
       height = scene.clientHeight
