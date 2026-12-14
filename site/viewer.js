@@ -316,28 +316,32 @@
     }
     slider.value = Math.round(state[2] * 100)
   }
+  let wheelTarget = null
   function stopMotion() {
     cancelAnimationFrame(frame)
     cancelAnimationFrame(scrollFrame)
     scrollFrame = 0
+    wheelTarget = null
   }
-  function animate(next, duration = 620) {
+  function animate(next, duration = 620, wheel = null) {
     stopMotion()
-    if (!model) {
+    if (!model && !wheel) {
       state = next
       draw()
       sync()
       return
     }
+    wheelTarget = wheel
     const start = performance.now(),
       from = state.slice()
     function tick(now) {
       const t = !motionEnabled ? 1 : clamp((now - start) / duration, 0, 1)
-      let alpha = 1 - (1 - t) ** 4 * (1 + 4 * t)
+      const alpha = wheel ? smoothstep(t) : 1 - (1 - t) ** 4 * (1 + 4 * t)
       state = next.map((v, i) => from[i] + (v - from[i]) * alpha)
       draw()
       if (t < 1) frame = requestAnimationFrame(tick)
       else {
+        wheelTarget = null
         state = next
         sync()
       }
@@ -701,6 +705,40 @@
     const finish = pinAt + travel * 0.84
     return assemblyPose(1 - clamp((window.scrollY - start) / (finish - start), 0, 1))
   }
+  // One vertical wheel gesture moves between the two end stops. Leave native
+  // scrolling alone outside the pinned frame, including forms in #cases.
+  function onWheel(event) {
+    if (event.defaultPrevented || !event.cancelable || drag || isolated ||
+        event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
+        Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return
+
+    const open = event.deltaY < 0
+    const modal = dialog.open
+    if (!modal && (!motionEnabled || window.scrollY < pinAt - 1 || window.scrollY > releaseAt + 1))
+      return
+    if (wheelTarget?.open === open) {
+      event.preventDefault()
+      return
+    }
+    const end = open ? Math.ceil(pinAt) : Math.floor(releaseAt)
+    const atEnd = open ? state[2] >= 0.999 : state[2] <= 0.001
+    if (!wheelTarget && atEnd && (modal || Math.abs(window.scrollY - end) <= 1)) return
+
+    event.preventDefault()
+    clearHighlight()
+    select(-1, false)
+    customSpace = modal && !open
+    // Moving the scroll position inside the pinned span keeps the next
+    // gesture native. Only the 3D pose moves during the transition.
+    if (!modal) window.scrollTo({ top: end, behavior: 'instant' })
+    const target = modal ? (open ? initial : closed).slice() : assemblyPose(Number(open))
+    const angle = state[0] - target[0]
+    state[0] = target[0] + Math.atan2(Math.sin(angle), Math.cos(angle))
+    const ms = 260 + 420 * Math.abs(target[2] - state[2])
+    animate(target, ms, { open, y: window.scrollY })
+  }
+  panel.addEventListener('wheel', onWheel, { passive: false })
+  dialog.addEventListener('wheel', onWheel, { passive: false })
   function openCartridge() {
     if (!model || !motionEnabled) {
       state = initial.slice()
@@ -720,7 +758,7 @@
     frame = requestAnimationFrame(tick)
   }
   function followScroll() {
-    if (!motionEnabled || dialog.open || drag || scrollFrame) return
+    if (!motionEnabled || dialog.open || drag || scrollFrame || wheelTarget) return
     cancelAnimationFrame(frame)
     customSpace = false
     let last = performance.now()
@@ -743,7 +781,12 @@
     const away = previousY >= releaseAt && y >= releaseAt
     previousY = y
     if (instrument.hover || !hint.hidden) clearHighlight()
-    if (away || !motionEnabled || dialog.open) return
+    if (dialog.open || !motionEnabled) return
+    if (wheelTarget) {
+      if (Math.abs(y - wheelTarget.y) <= 1) return
+      // An anchor, keyboard action or touch gesture took over mid-transition.
+      stopMotion()
+    } else if (away) return
     followScroll()
   }
   function onLayout() {
@@ -798,7 +841,7 @@
   document.fonts.ready.then(onLayout)
   if (motionEnabled) {
     loadModel().then(() => {
-      if (intro && !window.scrollY && !dialog.open && active < 0 && !drag && !scrollFrame)
+      if (intro && !window.scrollY && !dialog.open && active < 0 && !drag && !scrollFrame && !wheelTarget)
         openCartridge()
     })
   }
