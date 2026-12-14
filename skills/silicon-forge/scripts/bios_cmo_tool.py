@@ -15,19 +15,24 @@ Zero-C-dependency Python 3 stdlib CLI implementing:
 
 from __future__ import annotations
 
+import os
+import sys
+
+# Enforce zero bytecode emission before importing stdlib or sibling modules.
+sys.dont_write_bytecode = True
+os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
+
 import argparse
 import hashlib
 import heapq
 import json
-import os
 import pathlib
 import re
 import struct
 import subprocess
-import sys
 import tempfile
 import uuid
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
 
 # ---------------------------------------------------------------------------
@@ -623,6 +628,148 @@ BASE_TYPE_SIZES: Dict[str, int] = {
 
 SECTION_RE = re.compile(r"(\$ProfileData\(([^)]+)\)\r?\n)(.*?)(\$End)", re.S)
 
+# Canonical 11-VarStore HII IFR VarStore <-> ASUS $ProfileData(<STRUCT>) .CMO section mapping
+# plus short CLI aliases (OCMR, CBS, AOD, PBS, Setup).
+HII_TO_CMO_VARSTORE_MAP: Dict[str, str] = {
+    "Setup": "SETUP_DATA",
+    "VARSTORE_OCMR_SETTINGS_NAME": "VARSTORE_OCMR_SETTINGS",
+    "AmdSetupRPL": "CBS_CONFIG",
+    "AodSetupRpl": "AOD_CONFIG_RPL",
+    "AMD_PBS_SETUP": "AMD_PBS_SETUP_OPTION",
+    "AsusQFanSetupData": "ASUS_QFAN_SETUP_DATA",
+    "SetupLedData": "SETUP_LED_DATA",
+    "UsbSupport": "USB_SUPPORT_SETUP",
+    "NetworkStackVar": "NETWORK_STACK",
+    "AsusHwmSetupOneof": "ASUS_HWM_SETUP_ONEOF",
+    "AMITSESETUP": "AMITSESETUP",
+}
+
+VARSTORE_ALIAS_TO_CMO_MAP: Dict[str, str] = {
+    **HII_TO_CMO_VARSTORE_MAP,
+    "OCMR": "VARSTORE_OCMR_SETTINGS",
+    "CBS": "CBS_CONFIG",
+    "AOD": "AOD_CONFIG_RPL",
+    "PBS": "AMD_PBS_SETUP_OPTION",
+    "SETUP_DATA": "SETUP_DATA",
+    "VARSTORE_OCMR_SETTINGS": "VARSTORE_OCMR_SETTINGS",
+    "CBS_CONFIG": "CBS_CONFIG",
+    "AOD_CONFIG_RPL": "AOD_CONFIG_RPL",
+    "AMD_PBS_SETUP_OPTION": "AMD_PBS_SETUP_OPTION",
+    "ASUS_QFAN_SETUP_DATA": "ASUS_QFAN_SETUP_DATA",
+    "SETUP_LED_DATA": "SETUP_LED_DATA",
+    "USB_SUPPORT_SETUP": "USB_SUPPORT_SETUP",
+    "NETWORK_STACK": "NETWORK_STACK",
+    "ASUS_HWM_SETUP_ONEOF": "ASUS_HWM_SETUP_ONEOF",
+}
+
+CMO_TO_HII_VARSTORE_MAP: Dict[str, str] = {
+    cmo_sec: hii_vs for hii_vs, cmo_sec in HII_TO_CMO_VARSTORE_MAP.items()
+}
+
+_VARSTORE_ALIAS_LOWER_MAP: Dict[str, str] = {
+    k.lower(): v for k, v in VARSTORE_ALIAS_TO_CMO_MAP.items()
+}
+
+APU_VARSTORE_REGEX = re.compile(r"(phx|stx|krk|phoenix|strix|kraken)", re.I)
+
+_ARRAY_REPEAT_TOKEN_RE = re.compile(
+    r"(?:\b(Core|CCD|UsbEmu|Port|P-?State|Rank|DIMM|Channel|Root\s*Port|GPP\s*Port|Fan\s*Step|Mass\s*Storage\s*Device)"
+    r"(\s*#?\s*)(\d+)\b|\b([PR])([0-3])\b|\[\s*(\d+)\s*\])",
+    re.I,
+)
+
+# Real Setup.efi 0x68-byte descriptor for VARSTORE_OCMR_SETTINGS.MemOverclockFailCnt:
+# step_1based starting at min=0 -> "Auto"=0, "0"=1, "1"=2, "2"=3 + String="2".
+OCMR_MEM_OVERCLOCK_FAIL_CNT_FORMULA: Dict[str, int] = {
+    "min": 0,
+    "max": 10,
+    "step": 1,
+    "scale": 1,
+    "base2": 1,
+    "step2": 1,
+}
+
+
+def resolve_cmo_varstore_name(
+    name: Optional[str],
+    available_sections: Optional[Dict[str, Dict[str, Any]]] = None,
+    varstore_size: Optional[int] = None,
+) -> Optional[str]:
+    """Resolve an HII VarStore name (including CamelCase) or short alias to canonical .CMO section."""
+    if name:
+        s = str(name).strip()
+        if available_sections and s in available_sections:
+            return s
+        if s in VARSTORE_ALIAS_TO_CMO_MAP:
+            cand = VARSTORE_ALIAS_TO_CMO_MAP[s]
+            if available_sections is None or cand in available_sections:
+                return cand
+        low = s.lower()
+        if low in _VARSTORE_ALIAS_LOWER_MAP:
+            cand = _VARSTORE_ALIAS_LOWER_MAP[low]
+            if available_sections is None or cand in available_sections:
+                return cand
+        if available_sections:
+            for sec_k in available_sections:
+                if sec_k.lower() == low:
+                    return sec_k
+    if available_sections and varstore_size and varstore_size > 0:
+        size_hits = [
+            sec_k
+            for sec_k, sec_v in available_sections.items()
+            if sec_v.get("actual_size") == varstore_size
+        ]
+        if len(size_hits) == 1:
+            return size_hits[0]
+    return None
+
+
+def _normalize_prompt_key(text: str) -> str:
+    return " ".join((text or "").strip().lower().split())
+
+
+def parse_asus_settings_txt(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode ASUS Ctrl+F2 `1_setting.txt` (UTF-16LE FF FE BOM or UTF-8) into prompt -> label entries."""
+    if not raw_bytes:
+        return {"timestamp": None, "line_count": 0, "entry_count": 0, "entries": [], "by_prompt_norm": {}}
+    if raw_bytes.startswith(b"\xff\xfe"):
+        txt = raw_bytes[2:].decode("utf-16-le", errors="replace")
+    elif raw_bytes.startswith(b"\xfe\xff"):
+        txt = raw_bytes[2:].decode("utf-16-be", errors="replace")
+    elif b"\x00" in raw_bytes[:64]:
+        txt = raw_bytes.decode("utf-16-le", errors="replace")
+    else:
+        txt = raw_bytes.decode("utf-8", errors="replace")
+    txt = txt.lstrip("\ufeff").replace("\x00", "")
+
+    timestamp: Optional[str] = None
+    entries: List[Dict[str, str]] = []
+    by_norm: Dict[str, List[str]] = {}
+    non_empty_lines = 0
+
+    for raw_ln in txt.splitlines():
+        ln = raw_ln.strip()
+        if not ln:
+            continue
+        non_empty_lines += 1
+        if timestamp is None and re.match(r"^\[\d{4}/\d{2}/\d{2}\s+\d{2}:\d{2}:\d{2}\]$", ln):
+            timestamp = ln.strip("[]")
+            continue
+        m = re.match(r"^(.*?)\s*\[([^\]]*)\]\s*$", ln)
+        if m and m.group(1).strip():
+            p_txt = m.group(1).strip()
+            v_txt = m.group(2).strip()
+            entries.append({"prompt": p_txt, "current_label": v_txt})
+            by_norm.setdefault(_normalize_prompt_key(p_txt), []).append(v_txt)
+
+    return {
+        "timestamp": timestamp,
+        "line_count": non_empty_lines,
+        "entry_count": len(entries),
+        "entries": entries,
+        "by_prompt_norm": by_norm,
+    }
+
 
 def parse_cmos_container(raw: bytes) -> List[Dict[str, Any]]:
     """Parse multi-slot .CMOS ($ProfileDataBMC$) outer directory."""
@@ -1176,8 +1323,413 @@ def decode_section_fields(
     return rows
 
 
-def diff_parsed_profiles(parsed_a: Dict[str, Any], parsed_b: Dict[str, Any]) -> Dict[str, Any]:
+def _load_hii_db(hii_source: Union[pathlib.Path, str, Dict[str, Any]]) -> Dict[str, Any]:
+    """Load HII JSON database dict (or extract from .CAP/.ROM/.BIO via sibling bios_firmware_hii)."""
+    if isinstance(hii_source, dict):
+        return hii_source
+    p = pathlib.Path(hii_source)
+    if not p.is_file():
+        raise FileNotFoundError(f"HII database / firmware file not found: {p}")
+    if p.suffix.lower() == ".json":
+        obj = json.loads(p.read_text(encoding="utf-8"))
+        if isinstance(obj, list):
+            return {"questions": obj}
+        return obj
+    scripts_dir = str(pathlib.Path(__file__).resolve().parent)
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import bios_firmware_hii as _bfh  # type: ignore[import-not-found]
+
+    return _bfh.extract_hii_database(p.read_bytes(), filter_apu=True)
+
+
+def _is_inverted_boolean_options(options: List[Dict[str, Any]]) -> bool:
+    """Detect inverted OneOf polarity where 0='Enabled'/'Enable' and 1='Disabled'/'Disable'."""
+    by_val: Dict[Any, str] = {
+        o.get("value"): _normalize_prompt_key(str(o.get("label", "")))
+        for o in options
+        if isinstance(o, dict)
+    }
+    lbl0 = by_val.get(0, "")
+    lbl1 = by_val.get(1, "")
+    return lbl0 in ("enabled", "enable") and lbl1 in ("disabled", "disable")
+
+
+def _build_hii_offset_index(
+    hii_db: Optional[Dict[str, Any]],
+    available_sections: Optional[Dict[str, Dict[str, Any]]] = None,
+) -> Dict[Tuple[str, int], List[Dict[str, Any]]]:
+    """Index HII questions by (canonical_cmo_section, byte_offset)."""
+    idx: Dict[Tuple[str, int], List[Dict[str, Any]]] = {}
+    if not isinstance(hii_db, dict):
+        return idx
+    for q in hii_db.get("questions", []):
+        if not isinstance(q, dict):
+            continue
+        raw_vs = str(q.get("varstore", ""))
+        if APU_VARSTORE_REGEX.search(raw_vs) or APU_VARSTORE_REGEX.search(str(q.get("formset_title", ""))):
+            continue
+        cmo_sec = q.get("cmo_section") or resolve_cmo_varstore_name(
+            raw_vs,
+            available_sections=available_sections,
+            varstore_size=q.get("varstore_size"),
+        )
+        off = q.get("offset")
+        if cmo_sec and isinstance(off, int):
+            idx.setdefault((cmo_sec, off), []).append(q)
+    return idx
+
+
+def _resolve_struct_field_at_offset(
+    struct_def: Optional[Dict[str, Any]],
+    offset: int,
+) -> Tuple[str, Optional[Dict[str, Any]], Optional[int]]:
+    """Map byte offset inside a C struct to (field_or_elem_name, field_info, elem_index)."""
+    if not struct_def:
+        return f"off_0x{offset:04X}", None, None
+    for f in struct_def.get("fields_ordered", []):
+        f_off = int(f["offset"])
+        f_sz = int(f["size"])
+        if f_off == offset and int(f["count"]) == 1:
+            return str(f["name"]), f, None
+        if f_off <= offset < (f_off + f_sz):
+            esz = max(1, int(f["elem_size"]))
+            rel = offset - f_off
+            if int(f["count"]) > 1 and (rel % esz) == 0 and not _is_string20_field(f):
+                e_idx = rel // esz
+                return f"{f['name']}[{e_idx}]", f, e_idx
+            if rel == 0:
+                return str(f["name"]), f, None
+    return f"off_0x{offset:04X}", None, None
+
+
+def _build_array_compaction_template(label: str, breadcrumb: str = "") -> Optional[str]:
+    if not _ARRAY_REPEAT_TOKEN_RE.search(label or ""):
+        return None
+
+    def _sub(m: re.Match[str]) -> str:
+        if m.group(1) is not None:
+            return f"{m.group(1).lower()}{m.group(2)}<N>"
+        if m.group(4) is not None:
+            return f"{m.group(4).upper()}<N>"
+        return "[<N>]"
+
+    norm_l = _ARRAY_REPEAT_TOKEN_RE.sub(_sub, label or "")
+    norm_b = _ARRAY_REPEAT_TOKEN_RE.sub(_sub, breadcrumb or "")
+    return f"{_normalize_prompt_key(norm_b)}||{_normalize_prompt_key(norm_l)}"
+
+
+def compact_repeated_catalog_items(
+    items: List[Dict[str, Any]],
+    keep_head: int = 2,
+) -> List[Dict[str, Any]]:
+    """Collapse repetitive multi-core, P-state/Rank, USB emulation, and port array rows."""
+    seen_counts: Dict[Tuple[str, str, str], int] = {}
+    last_kept: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
+    out: List[Dict[str, Any]] = []
+
+    for item in items:
+        primary_lbl = str(item.get("prompt") or item.get("field") or "")
+        tmpl = _build_array_compaction_template(primary_lbl, str(item.get("breadcrumb") or ""))
+        if tmpl is None and item.get("field"):
+            tmpl = _build_array_compaction_template(str(item["field"]), str(item.get("breadcrumb") or ""))
+        if tmpl is None:
+            out.append(item)
+            continue
+        vs_key = str(item.get("varstore") or "")
+        op_key = str(item.get("op") or item.get("type") or "")
+        g_key = (vs_key, op_key, tmpl)
+        cnt = seen_counts.get(g_key, 0) + 1
+        seen_counts[g_key] = cnt
+        if cnt <= keep_head:
+            cloned = dict(item)
+            last_kept[g_key] = cloned
+            out.append(cloned)
+        else:
+            rep = last_kept[g_key]
+            rep["compacted_extra_repeats"] = int(rep.get("compacted_extra_repeats", 0)) + 1
+    return out
+
+
+def build_profile_catalog(
+    parsed: Dict[str, Any],
+    hii_db: Optional[Dict[str, Any]] = None,
+    settings_txt_data: Optional[Dict[str, Any]] = None,
+    varstore_filter: Optional[str] = None,
+    visible_only: bool = False,
+    compact_arrays: bool = False,
+) -> Dict[str, Any]:
+    """
+    Perform 3-way (.CMO binary + .CAP HII/IFR + UTF-16LE 1_setting.txt) triangulation
+    across all $ProfileData(<VARSTORE>) sections (up to all 11 AMI/ASUS VarStores).
+    """
+    sections = parsed["sections"]
+    struct_defs = parsed["struct_defs"]
+    by_prompt_norm = (
+        settings_txt_data.get("by_prompt_norm", {}) if isinstance(settings_txt_data, dict) else {}
+    )
+    has_settings_txt = settings_txt_data is not None
+
+    # Resolve optional --varstore filter (supports canonical CMO name, CamelCase HII name, alias, comma list, or regex)
+    allowed_secs: Optional[Set[str]] = None
+    if varstore_filter:
+        tokens = [t.strip() for t in str(varstore_filter).split(",") if t.strip()]
+        matched_secs: Set[str] = set()
+        for tok in tokens:
+            direct = resolve_cmo_varstore_name(tok, available_sections=sections)
+            if direct and direct in sections:
+                matched_secs.add(direct)
+                continue
+            vs_re = re.compile(tok, re.I)
+            for sn in parsed["section_order"]:
+                hii_alias = CMO_TO_HII_VARSTORE_MAP.get(sn, "")
+                if vs_re.search(sn) or (hii_alias and vs_re.search(hii_alias)):
+                    matched_secs.add(sn)
+        allowed_secs = matched_secs
+
+    # Index HII questions per canonical .CMO section
+    hii_by_sec: Dict[str, List[Dict[str, Any]]] = {}
+    unmapped_hii_varstores: Set[str] = set()
+    if isinstance(hii_db, dict):
+        seen_q_keys: Set[Tuple[str, int, str, str]] = set()
+        for q in hii_db.get("questions", []):
+            if not isinstance(q, dict):
+                continue
+            raw_vs = str(q.get("varstore", ""))
+            if APU_VARSTORE_REGEX.search(raw_vs) or APU_VARSTORE_REGEX.search(str(q.get("formset_title", ""))):
+                continue
+            cmo_sec = q.get("cmo_section") or resolve_cmo_varstore_name(
+                raw_vs,
+                available_sections=sections,
+                varstore_size=q.get("varstore_size"),
+            )
+            if not cmo_sec or cmo_sec not in sections:
+                if raw_vs:
+                    unmapped_hii_varstores.add(raw_vs)
+                continue
+            if visible_only and q.get("suppressed"):
+                continue
+            off = q.get("offset")
+            w = q.get("width")
+            prompt = str(q.get("prompt") or "").strip()
+            op = str(q.get("op") or "")
+            if not prompt or not isinstance(off, int) or not isinstance(w, int) or w <= 0:
+                continue
+            dedup_k = (cmo_sec, off, prompt, op)
+            if dedup_k in seen_q_keys:
+                continue
+            seen_q_keys.add(dedup_k)
+            hii_by_sec.setdefault(cmo_sec, []).append(q)
+
+    varstore_summaries: List[Dict[str, Any]] = []
+    catalog_by_varstore: Dict[str, List[Dict[str, Any]]] = {}
+    inverted_polarity_hits: List[Dict[str, Any]] = []
+    runtime_suppressed_hits: List[Dict[str, Any]] = []
+    total_raw_items = 0
+    total_emitted_items = 0
+
+    for sec_name in parsed["section_order"]:
+        if allowed_secs is not None and sec_name not in allowed_secs:
+            continue
+        sec_info = sections[sec_name]
+        sec_buf = bytes(sec_info["bytes"])
+        sdef = struct_defs.get(sec_name)
+        fmap = sdef["fields"] if sdef else {}
+        hii_qs = hii_by_sec.get(sec_name, [])
+        hii_vs_name = CMO_TO_HII_VARSTORE_MAP.get(sec_name)
+
+        rows: List[Dict[str, Any]] = []
+        if hii_qs:
+            for q in hii_qs:
+                off = int(q["offset"])
+                w = int(q["width"])
+                if off < 0 or off + w > len(sec_buf):
+                    continue
+                if not hii_vs_name and q.get("varstore"):
+                    hii_vs_name = str(q["varstore"])
+                op = str(q.get("op") or "")
+                prompt = str(q.get("prompt") or "").strip()
+                suppressed = bool(q.get("suppressed", False))
+                c_field, f_meta, _ = _resolve_struct_field_at_offset(sdef, off)
+                opts = [o for o in (q.get("options") or []) if isinstance(o, dict)]
+                opt_map = {o.get("value"): str(o.get("label", "")) for o in opts}
+                inv_bool = _is_inverted_boolean_options(opts)
+
+                if op == "String" or (f_meta is not None and _is_string20_field(f_meta)):
+                    s_cur = _decode_utf16_str(sec_buf[off : off + min(w, len(sec_buf) - off)])
+                    cur_val: Any = s_cur
+                    cur_lbl: Optional[str] = s_cur
+                    disp_val = repr(s_cur)
+                else:
+                    raw_int = int.from_bytes(sec_buf[off : off + min(w, 8)], "little")
+                    cur_val = raw_int
+                    if raw_int in opt_map:
+                        cur_lbl = opt_map[raw_int]
+                        disp_val = f"{cur_lbl} ({raw_int})"
+                    elif op == "CheckBox" and raw_int in (0, 1):
+                        cur_lbl = "Enabled" if raw_int == 1 else "Disabled"
+                        disp_val = f"{cur_lbl} ({raw_int})"
+                    else:
+                        cur_lbl = None
+                        disp_val = str(raw_int)
+
+                base_field_name = c_field.split("[", 1)[0]
+                has_companion_str20 = bool(
+                    fmap and _find_companion_string_field(fmap, base_field_name)
+                )
+
+                row: Dict[str, Any] = {
+                    "varstore": sec_name,
+                    "hii_varstore": str(q.get("varstore") or hii_vs_name or ""),
+                    "offset": f"0x{off:04X}",
+                    "offset_int": off,
+                    "width": w,
+                    "field": c_field,
+                    "op": op,
+                    "prompt": prompt,
+                    "current_value": cur_val,
+                    "current_option_label": cur_lbl,
+                    "display_value": disp_val,
+                    "suppressed": suppressed,
+                    "inverted_boolean_polarity": inv_bool,
+                    "breadcrumb": str(q.get("breadcrumb") or ""),
+                }
+                if opts:
+                    row["options"] = [
+                        {"label": str(o.get("label", "")), "value": o.get("value")}
+                        for o in opts
+                    ]
+                if op == "Numeric" and q.get("min") is not None:
+                    row["numeric_bounds"] = {
+                        "min": q.get("min"),
+                        "max": q.get("max"),
+                        "step": q.get("step"),
+                    }
+                if q.get("help"):
+                    row["help"] = str(q["help"]).strip()[:220]
+
+                if has_settings_txt:
+                    p_norm = _normalize_prompt_key(prompt)
+                    in_txt = p_norm in by_prompt_norm
+                    row["in_setting_txt"] = in_txt
+                    if in_txt:
+                        row["setting_txt_labels"] = by_prompt_norm[p_norm]
+                        row["runtime_status"] = "active_on_host_cpu"
+                        row["runtime_cpu_suppressed"] = False
+                    elif suppressed and op == "Numeric" and has_companion_str20:
+                        row["runtime_status"] = "suppressed_dual_textbox_backing_int"
+                        row["runtime_cpu_suppressed"] = False
+                    else:
+                        row["runtime_status"] = "runtime_cpu_or_platform_suppressed"
+                        row["runtime_cpu_suppressed"] = True
+                        runtime_suppressed_hits.append(
+                            {
+                                "varstore": sec_name,
+                                "hii_varstore": row["hii_varstore"],
+                                "offset": row["offset"],
+                                "field": c_field,
+                                "prompt": prompt,
+                                "suppressed_in_ifr": suppressed,
+                            }
+                        )
+
+                if inv_bool:
+                    inverted_polarity_hits.append(
+                        {
+                            "varstore": sec_name,
+                            "offset": row["offset"],
+                            "field": c_field,
+                            "prompt": prompt,
+                            "options": row.get("options", []),
+                        }
+                    )
+                rows.append(row)
+        elif sdef:
+            # Standalone .CMO + C-struct decode fallback when --hii is omitted
+            for dec_row in decode_section_fields(sec_buf, sdef, non_zero_only=False):
+                rows.append(
+                    {
+                        "varstore": sec_name,
+                        "hii_varstore": hii_vs_name,
+                        "offset": dec_row["offset"],
+                        "offset_int": int(dec_row["offset"], 16),
+                        "width": dec_row["size"],
+                        "field": dec_row["field"],
+                        "type": dec_row["type"],
+                        "count": dec_row["count"],
+                        "current_value": dec_row["value"],
+                        "display_value": repr(dec_row["value"]),
+                    }
+                )
+
+        raw_cnt = len(rows)
+        total_raw_items += raw_cnt
+        if compact_arrays:
+            rows = compact_repeated_catalog_items(rows)
+        total_emitted_items += len(rows)
+        catalog_by_varstore[sec_name] = rows
+
+        vis_cnt = sum(1 for r in rows if not r.get("suppressed", False))
+        act_txt_cnt = sum(1 for r in rows if r.get("in_setting_txt") is True) if has_settings_txt else None
+        sup_cpu_cnt = sum(1 for r in rows if r.get("runtime_cpu_suppressed") is True) if has_settings_txt else None
+        varstore_summaries.append(
+            {
+                "varstore": sec_name,
+                "hii_varstore": hii_vs_name,
+                "actual_bytes": sec_info["actual_size"],
+                "schema_bytes": sec_info["schema_size"],
+                "size_match": sec_info["size_match"],
+                "hii_triangulated": bool(hii_qs),
+                "raw_item_count": raw_cnt,
+                "item_count": len(rows),
+                "visible_count": vis_cnt,
+                "active_in_setting_txt_count": act_txt_cnt,
+                "runtime_cpu_suppressed_count": sup_cpu_cnt,
+            }
+        )
+
+    return {
+        "status": "ok",
+        "source": parsed["source_label"],
+        "board_name": parsed["header"]["board_name"],
+        "build_token": parsed["header"]["build_token"],
+        "format_version": parsed["header"]["format_version"],
+        "triangulation": {
+            "cmo_binary_and_c_schema": True,
+            "hii_ifr_database": hii_db is not None,
+            "setting_txt_runtime_visibility": has_settings_txt,
+            "compact_arrays": compact_arrays,
+        },
+        "varstore_cmo_map": dict(HII_TO_CMO_VARSTORE_MAP),
+        "setting_txt_summary": (
+            {
+                "timestamp": settings_txt_data.get("timestamp"),
+                "line_count": settings_txt_data.get("line_count"),
+                "entry_count": settings_txt_data.get("entry_count"),
+            }
+            if isinstance(settings_txt_data, dict)
+            else None
+        ),
+        "varstore_count": len(varstore_summaries),
+        "raw_item_count": total_raw_items,
+        "item_count": total_emitted_items,
+        "inverted_polarity_count": len(inverted_polarity_hits),
+        "inverted_polarity_fields": inverted_polarity_hits,
+        "runtime_cpu_suppressed_count": len(runtime_suppressed_hits) if has_settings_txt else None,
+        "runtime_cpu_suppressed_items": runtime_suppressed_hits[:60] if has_settings_txt else None,
+        "unmapped_hii_varstores": sorted(unmapped_hii_varstores),
+        "varstores": varstore_summaries,
+        "catalog": catalog_by_varstore,
+    }
+
+
+def diff_parsed_profiles(
+    parsed_a: Dict[str, Any],
+    parsed_b: Dict[str, Any],
+    hii_db: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     """Compute field-level diff across all $ProfileData sections between two profiles."""
+    hii_idx = _build_hii_offset_index(hii_db, available_sections=parsed_a["sections"]) if hii_db else {}
     diffs: List[Dict[str, Any]] = []
     all_secs = list(dict.fromkeys(parsed_a["section_order"] + parsed_b["section_order"]))
     for sname in all_secs:
@@ -1197,17 +1749,28 @@ def diff_parsed_profiles(parsed_a: Dict[str, Any], parsed_b: Dict[str, Any]) -> 
             for f in sdef["fields_ordered"]:
                 fn = f["name"]
                 if rows_a[fn]["value"] != rows_b[fn]["value"]:
-                    diffs.append(
-                        {
-                            "varstore": sname,
-                            "offset": rows_a[fn]["offset"],
-                            "size": rows_a[fn]["size"],
-                            "type": rows_a[fn]["type"],
-                            "field": fn,
-                            "old": rows_a[fn]["value"],
-                            "new": rows_b[fn]["value"],
-                        }
-                    )
+                    entry: Dict[str, Any] = {
+                        "varstore": sname,
+                        "offset": rows_a[fn]["offset"],
+                        "size": rows_a[fn]["size"],
+                        "type": rows_a[fn]["type"],
+                        "field": fn,
+                        "old": rows_a[fn]["value"],
+                        "new": rows_b[fn]["value"],
+                    }
+                    qs = hii_idx.get((sname, int(f["offset"])), [])
+                    for q in qs:
+                        opts = {o.get("value"): o.get("label") for o in (q.get("options") or []) if isinstance(o, dict)}
+                        if opts:
+                            entry["prompt"] = q.get("prompt")
+                            if rows_a[fn]["value"] in opts:
+                                entry["old_option_label"] = opts[rows_a[fn]["value"]]
+                            if rows_b[fn]["value"] in opts:
+                                entry["new_option_label"] = opts[rows_b[fn]["value"]]
+                            if _is_inverted_boolean_options(q.get("options") or []):
+                                entry["inverted_boolean_polarity"] = True
+                            break
+                    diffs.append(entry)
         else:
             for idx in range(min(len(ba), len(bb))):
                 if ba[idx] != bb[idx]:
@@ -1386,6 +1949,10 @@ def _read_effective_mem_fail_count(
                     ival = struct.unpack_from(fmt, sec_buf, finfo["offset"])[0]
                     if ival in (0, (1 << (sz * 8)) - 1):
                         return True, None
+                    if sec_name == "VARSTORE_OCMR_SETTINGS":
+                        # OCMR MemOverclockFailCnt uses Setup.efi 0x68 step_1based (min=0, base2=1, step2=1):
+                        # 0=Auto, 1=human "0", 2=human "1", 3=human "2", ...
+                        return True, ival - 1
                     return True, ival
     if "mem_overclock_fail_count" in spec:
         raw_fc = spec["mem_overclock_fail_count"]
@@ -1507,6 +2074,7 @@ def apply_patch_spec(
     spec: Dict[str, Any],
     slot: Optional[str] = None,
     setup_efi_path: Optional[pathlib.Path] = None,
+    hii_path: Optional[Union[pathlib.Path, Dict[str, Any]]] = None,
     dry_run: bool = False,
 ) -> Dict[str, Any]:
     """Execute declarative JSON patch spec across all 11 Fail-Closed Safety Gates."""
@@ -1610,13 +2178,17 @@ def apply_patch_spec(
         f"Unmodified {len(orig_dec)}B template + EfiCompress round-trip 100% identical",
     )
 
-    # Optional Setup.efi 0x68-byte descriptor map for automatic cross-verification
+    # Optional Setup.efi 0x68-byte descriptor map & HII OneOf option-label index for Gate 6/8 verification
     setup_desc_by_val_off: Dict[int, Dict[str, Any]] = {}
     if setup_efi_path is not None:
         ocmr_sz = parsed["sections"].get("VARSTORE_OCMR_SETTINGS", {}).get("actual_size")
         scan_res = scan_setup_efi_descriptors(setup_efi_path.read_bytes(), expected_vs_size=ocmr_sz)
         for d in scan_res["descriptors"]:
             setup_desc_by_val_off[d["val_offset"]] = d
+
+    loaded_hii_db: Optional[Dict[str, Any]] = _load_hii_db(hii_path) if hii_path is not None else None
+    hii_offset_idx = _build_hii_offset_index(loaded_hii_db, available_sections=parsed["sections"])
+    hii_labels_verified = 0
 
     # --- Gate 5: Pre-Flight Split-Disk Refclk & Virtualization/TPM Guardrails ---
     pcie_refclk_locked = bool(spec.get("pcie_refclk_locked", True))
@@ -1676,9 +2248,14 @@ def apply_patch_spec(
                 raise ValueError(f"[Gate 7 FAIL] {label}: DRAM_VDD={volts:.5f}V exceeds ceiling {cap:.5f}V")
 
     for idx_p, p in enumerate(patches):
-        sec_name = p["varstore"]
+        raw_sec_name = str(p["varstore"])
+        sec_name = (
+            raw_sec_name
+            if raw_sec_name in parsed["sections"]
+            else (resolve_cmo_varstore_name(raw_sec_name, available_sections=parsed["sections"]) or raw_sec_name)
+        )
         if sec_name not in parsed["sections"]:
-            raise ValueError(f"[Gate 6 FAIL] Patch #{idx_p}: unknown varstore {sec_name!r}")
+            raise ValueError(f"[Gate 6 FAIL] Patch #{idx_p}: unknown varstore {raw_sec_name!r}")
         sec_buf: bytearray = parsed["sections"][sec_name]["bytes"]
         sdef = parsed["struct_defs"][sec_name]
         fmap = sdef["fields"]
@@ -1735,20 +2312,80 @@ def apply_patch_spec(
                     f"[Gate 6 FAIL] Pre-condition cur mismatch on {sec_name}.{field_name}@0x{actual_off:04X}: "
                     f"current={cur_val} != expected_current={exp_cur}"
                 )
+
+            exp_opt_lbl = p.get("expected_option_label")
+            resolved_hii_label: Optional[str] = None
+            if exp_opt_lbl is not None and loaded_hii_db is None:
+                raise ValueError(
+                    f"[Gate 6 FAIL] Patch #{idx_p} ({sec_name}.{field_name}) declares "
+                    f"expected_option_label={exp_opt_lbl!r}, which requires --hii <hii.json>"
+                )
+            if loaded_hii_db is not None:
+                hii_qs = [
+                    q
+                    for q in hii_offset_idx.get((sec_name, actual_off), [])
+                    if q.get("options") or q.get("op") == "CheckBox"
+                ]
+                if exp_opt_lbl is not None and not hii_qs:
+                    raise ValueError(
+                        f"[Gate 6 FAIL] No HII OneOf/CheckBox options found at {sec_name}@0x{actual_off:04X} "
+                        f"({field_name}) to verify expected_option_label={exp_opt_lbl!r}"
+                    )
+                if hii_qs:
+                    opt_labels_by_val: Dict[int, List[str]] = {}
+                    has_explicit_oneof = False
+                    for q in hii_qs:
+                        q_opts = [o for o in (q.get("options") or []) if isinstance(o, dict)]
+                        if q_opts:
+                            has_explicit_oneof = True
+                            for o in q_opts:
+                                ov = o.get("value")
+                                if isinstance(ov, int):
+                                    opt_labels_by_val.setdefault(ov, []).append(str(o.get("label", "")))
+                        elif q.get("op") == "CheckBox":
+                            opt_labels_by_val.setdefault(0, []).append("Disabled")
+                            opt_labels_by_val.setdefault(1, []).append("Enabled")
+                    cand_labels = opt_labels_by_val.get(new_val, [])
+                    if cand_labels:
+                        resolved_hii_label = cand_labels[0]
+                    valid_summary = ", ".join(
+                        f"{lbls[0]}={val}" for val, lbls in opt_labels_by_val.items() if lbls
+                    )
+                    if exp_opt_lbl is not None:
+                        want_norm = _normalize_prompt_key(str(exp_opt_lbl))
+                        if not any(_normalize_prompt_key(lbl) == want_norm for lbl in cand_labels):
+                            raise ValueError(
+                                f"[Gate 6 FAIL] Inverted/mismatched HII option label on "
+                                f"{sec_name}.{field_name}@0x{actual_off:04X}: value={new_val} decodes to "
+                                f"{cand_labels or '<unlisted>'} != expected_option_label={exp_opt_lbl!r} "
+                                f"(valid options: {valid_summary})"
+                            )
+                        hii_labels_verified += 1
+                    elif (
+                        has_explicit_oneof
+                        and not bool(p.get("allow_unlisted_hii_value", False))
+                        and new_val not in opt_labels_by_val
+                    ):
+                        raise ValueError(
+                            f"[Gate 6 FAIL] Value {new_val} is not a valid HII OneOf option on "
+                            f"{sec_name}.{field_name}@0x{actual_off:04X} (valid options: {valid_summary})"
+                        )
+
             struct.pack_into(fmt, sec_buf, actual_off, new_val)
             touched.add(field_name)
-            applied_log.append(
-                {
-                    "kind": kind,
-                    "varstore": sec_name,
-                    "field": f"{field_name}[{arr_idx}]" if kind == "array_elem" else field_name,
-                    "offset": f"0x{actual_off:04X}",
-                    "width": width,
-                    "old": cur_val,
-                    "new": new_val,
-                    "description": desc,
-                }
-            )
+            log_entry: Dict[str, Any] = {
+                "kind": kind,
+                "varstore": sec_name,
+                "field": f"{field_name}[{arr_idx}]" if kind == "array_elem" else field_name,
+                "offset": f"0x{actual_off:04X}",
+                "width": width,
+                "old": cur_val,
+                "new": new_val,
+                "description": desc,
+            }
+            if resolved_hii_label is not None:
+                log_entry["hii_option_label"] = resolved_hii_label
+            applied_log.append(log_entry)
 
         elif kind == "string20":
             field_name = p["field"]
@@ -1855,6 +2492,13 @@ def apply_patch_spec(
                 else:
                     formula = efi_formula
 
+            if (
+                formula is None
+                and sec_name == "VARSTORE_OCMR_SETTINGS"
+                and val_field.lower() in ("memoverclockfailcnt", "memoverclockfailcount")
+            ):
+                formula = dict(OCMR_MEM_OVERCLOCK_FAIL_CNT_FORMULA)
+
             if formula is None:
                 raise ValueError(
                     f"[Gate 8 FAIL] Dual-field {val_field} requires 'formula' in spec or --setup-efi"
@@ -1907,8 +2551,11 @@ def apply_patch_spec(
 
     _pass_gate(
         6,
-        "4-Tuple Pre-Patch Schema & Current-Value Assertions",
-        f"Verified {len(applied_log)} patch items against packed schema offsets, widths & current bytes",
+        "4-Tuple Pre-Patch Schema, Current-Value & HII Option Assertions",
+        (
+            f"Verified {len(applied_log)} patch items against packed schema offsets, widths & current bytes"
+            + (f" (+ {hii_labels_verified} HII option label assertions)" if loaded_hii_db is not None else "")
+        ),
     )
 
     # Gate 8 Orphan / Half-Patched Dual-Field Check + Gate 7 Post-Patch Voltage Sweep
@@ -2023,13 +2670,18 @@ def apply_patch_spec(
         f"MCR={list(set(mcr_vals.values()))}, PowerDown={list(set(pde_vals.values()))}, UCLK={list(set(uclk_vals.values()))}",
     )
 
-    # --- Gate 11 (Validated Pre-Write): AM5 Pre-Watchdog PMU, SPD M-Die/A-Die & Unit Guardrails ---
+    # --- Gate 11 (Validated Pre-Write): AM5 Pre-Watchdog PMU, SPD M-Die/A-Die, Polarity & Topology Guardrails ---
     confirm_physical_adie = bool(
         spec.get("confirm_physical_adie")
         or spec.get("--confirm-physical-adie")
         or spec.get("confirmed_hynix_adie")
     )
     allow_class1_phy = bool(spec.get("allow_class1_phy_override", False))
+    allow_disable_opcache = bool(
+        spec.get("allow_disable_opcache_or_streaming", False)
+        or spec.get("allow_opcache_streaming_disable", False)
+    )
+    allow_srat_l3_numa = bool(spec.get("allow_srat_l3_numa", False))
     dram_mts = float(spec.get("dram_mts", 6000.0)) or 6000.0
     mclk_mhz = dram_mts / 2.0
     dram_total_gb = int(spec.get("dram_total_gb", 64))
@@ -2037,7 +2689,12 @@ def apply_patch_spec(
 
     class2_touched: set = set()
     for idx_p, p in enumerate(patches):
-        sec_name = p["varstore"]
+        raw_sec_name = str(p["varstore"])
+        sec_name = (
+            raw_sec_name
+            if raw_sec_name in parsed["sections"]
+            else (resolve_cmo_varstore_name(raw_sec_name, available_sections=parsed["sections"]) or raw_sec_name)
+        )
         fn = str(p["field"])
         low_fn = fn.lower()
         raw_target = p.get("human_value") if "human_value" in p else p.get("value")
@@ -2049,6 +2706,26 @@ def apply_patch_spec(
                 num_target = float(int(s_target, 0)) if s_target.lower().startswith("0x") else float(s_target)
             except ValueError:
                 num_target = None
+
+        # 11.0 Inverted CBS Boolean Disable Trap (Opcache Control / Streaming Stores Control: 0=Enabled, 1=Disabled)
+        if not allow_disable_opcache and ("opcachectrl" in low_fn or "streamingstoresctrl" in low_fn):
+            if num_target == 1.0 or s_target.lower() in ("disabled", "disable"):
+                raise ValueError(
+                    f"[Gate 11 FAIL] Inverted CBS polarity hazard blocked on {sec_name}.{fn}=1 (Disabled): "
+                    "in AMD CBS, 0=Enabled, 1=Disabled, 255=Auto — writing 1 disables Zen OpCache / Streaming Stores "
+                    "and severely degrades IPC (use 0 for Enabled, or set allow_disable_opcache_or_streaming=true to override)"
+                )
+
+        # 11.0b Harmful X3D Topology Trap (ACPI SRAT L3 Cache As NUMA Domain = Enabled splits socket into 2 NUMA nodes)
+        if cpu_is_x3d and not allow_srat_l3_numa and (
+            "sratl3" in low_fn or ("acpisrat" in low_fn and "numa" in low_fn)
+        ):
+            if num_target == 1.0 or s_target.lower() in ("enabled", "enable"):
+                raise ValueError(
+                    f"[Gate 11 FAIL] Harmful X3D topology override blocked on {sec_name}.{fn}=1 (Enabled): "
+                    "ACPI SRAT L3 Cache As NUMA Domain splits a single AM5 socket into 2 OS NUMA nodes, breaking "
+                    "Windows 11 game scheduling and amd3dvcacheSvc CCD1 parking (keep Auto/Disabled, or set allow_srat_l3_numa=true to override)"
+                )
 
         # 11.1 Class 1 Pre-Watchdog Early-PMU DDRPHY / ODT / Addressing Overrides
         if not allow_class1_phy:
@@ -2245,7 +2922,8 @@ def _build_synthetic_profile_dec(
         "  UINT8  BankSwapModeDdr;\r\n"
         "  UINT8  AodMemTimingARdPtrMp0CtlDdr;\r\n"
         "  UINT8  AodMemTimingARdPtrMp0Ddr;\r\n"
-        "  UINT16 MemOverClockFailCnt;\r\n"
+        "  UINT8  MemOverclockFailCnt;\r\n"
+        "  UINT8  AiCacheBoost;\r\n"
         "  UINT8  PowerDownEn;\r\n"
         "  UINT8  MemContextRestoreDdr;\r\n"
         "  UINT8  UclkDiv1Mode;\r\n"
@@ -2258,7 +2936,7 @@ def _build_synthetic_profile_dec(
         "  UINT16 TrcdString[20];\r\n"
         "  UINT16 Trfc1String[20];\r\n"
         "  UINT16 TrefString[20];\r\n"
-        "  UINT16 MemOverClockFailCntString[20];\r\n"
+        "  UINT16 MemOverclockFailCntString[20];\r\n"
         "} VARSTORE_OCMR_SETTINGS;\r\n"
         "\r\n"
         "typedef struct {\r\n"
@@ -2268,6 +2946,11 @@ def _build_synthetic_profile_dec(
         "  UINT8  CbsCmnGnbCppcDynamicPreferredCores;\r\n"
         "  UINT8  CbsCmnMemTimingTrfc1CtrlDdr;\r\n"
         "  UINT16 CbsCmnMemTimingTrfc1Ddr;\r\n"
+        "  UINT8  CbsCmnCpuOpcacheCtrl;\r\n"
+        "  UINT8  CbsCmnCpuStreamingStoresCtrl;\r\n"
+        "  UINT8  CbsCmnDfCmnAcpiSratL3Numa;\r\n"
+        "  UINT8  CbsCmnCpuLatencyUnderLoad;\r\n"
+        "  UINT8  CbsCmnGnbGfxNbAzalia;\r\n"
         "} CBS_CONFIG;\r\n"
         "\r\n"
         "typedef struct {\r\n"
@@ -2280,7 +2963,40 @@ def _build_synthetic_profile_dec(
         "  UINT8  SvmMode;\r\n"
         "  UINT8  NativeAspm;\r\n"
         "  UINT8  HdAudioController;\r\n"
-        "} SETUP_DATA;\r\n\r\n"
+        "  UINT8  OnBoardPXENIC;\r\n"
+        "} SETUP_DATA;\r\n"
+        "\r\n"
+        "typedef struct {\r\n"
+        "  UINT8  PbsUnusedGppClocksOff;\r\n"
+        "} AMD_PBS_SETUP_OPTION;\r\n"
+        "\r\n"
+        "typedef struct {\r\n"
+        "  UINT8  CpuFanProfile;\r\n"
+        "  UINT8  Plc0_1FanProfile;\r\n"
+        "} ASUS_QFAN_SETUP_DATA;\r\n"
+        "\r\n"
+        "typedef struct {\r\n"
+        "  UINT8  QCodeLed;\r\n"
+        "  UINT8  AuraModeSelectS5;\r\n"
+        "} SETUP_LED_DATA;\r\n"
+        "\r\n"
+        "typedef struct {\r\n"
+        "  UINT8  LegacyUsbSupport;\r\n"
+        "  UINT8  UsbEmu[4];\r\n"
+        "} USB_SUPPORT_SETUP;\r\n"
+        "\r\n"
+        "typedef struct {\r\n"
+        "  UINT8  Enable;\r\n"
+        "  UINT8  Ipv4Pxe;\r\n"
+        "} NETWORK_STACK;\r\n"
+        "\r\n"
+        "typedef struct {\r\n"
+        "  UINT8  CpuTempMonitor;\r\n"
+        "} ASUS_HWM_SETUP_ONEOF;\r\n"
+        "\r\n"
+        "typedef struct {\r\n"
+        "  UINT8  QuietBoot;\r\n"
+        "} AMITSESETUP;\r\n\r\n"
     )
 
     struct_defs, unparsed = parse_packed_c_schema(schema)
@@ -2307,7 +3023,8 @@ def _build_synthetic_profile_dec(
     ocmr[f["BankSwapModeDdr"]["offset"]] = 255
     ocmr[f["AodMemTimingARdPtrMp0CtlDdr"]["offset"]] = 255
     ocmr[f["AodMemTimingARdPtrMp0Ddr"]["offset"]] = 0
-    struct.pack_into("<H", ocmr, f["MemOverClockFailCnt"]["offset"], 0)
+    ocmr[f["MemOverclockFailCnt"]["offset"]] = 0
+    ocmr[f["AiCacheBoost"]["offset"]] = 0
     ocmr[f["PowerDownEn"]["offset"]] = 255
     ocmr[f["MemContextRestoreDdr"]["offset"]] = 255
     ocmr[f["UclkDiv1Mode"]["offset"]] = 255
@@ -2317,7 +3034,7 @@ def _build_synthetic_profile_dec(
     _put_str20(ocmr, f["TrcdString"]["offset"], "40")
     _put_str20(ocmr, f["Trfc1String"]["offset"], "Auto")
     _put_str20(ocmr, f["TrefString"]["offset"], "Auto")
-    _put_str20(ocmr, f["MemOverClockFailCntString"]["offset"], "Auto")
+    _put_str20(ocmr, f["MemOverclockFailCntString"]["offset"], "Auto")
 
     cbs_def = struct_defs["CBS_CONFIG"]
     cbs = bytearray(cbs_def["size"])
@@ -2328,6 +3045,11 @@ def _build_synthetic_profile_dec(
     cbs[fcbs["CbsCmnGnbCppcDynamicPreferredCores"]["offset"]] = 255
     cbs[fcbs["CbsCmnMemTimingTrfc1CtrlDdr"]["offset"]] = 0
     struct.pack_into("<H", cbs, fcbs["CbsCmnMemTimingTrfc1Ddr"]["offset"], 50)
+    cbs[fcbs["CbsCmnCpuOpcacheCtrl"]["offset"]] = 255
+    cbs[fcbs["CbsCmnCpuStreamingStoresCtrl"]["offset"]] = 255
+    cbs[fcbs["CbsCmnDfCmnAcpiSratL3Numa"]["offset"]] = 255
+    cbs[fcbs["CbsCmnCpuLatencyUnderLoad"]["offset"]] = 255
+    cbs[fcbs["CbsCmnGnbGfxNbAzalia"]["offset"]] = 15
 
     aod_def = struct_defs["AOD_CONFIG_RPL"]
     aod = bytearray(aod_def["size"])
@@ -2336,7 +3058,14 @@ def _build_synthetic_profile_dec(
     aod[faod["AodUclkDiv1Mode"]["offset"]] = 255
     struct.pack_into("<I", aod, faod["AodNbioSocketPPTLimit"]["offset"], 0)
 
-    setup = bytearray([1, 2, 1])
+    setup = bytearray([1, 2, 1, 1])
+    pbs = bytearray([1])
+    qfan = bytearray([4, 0])
+    led = bytearray([2, 0])
+    usb = bytearray([1, 0, 0, 0, 0])
+    net = bytearray([0, 0])
+    hwm = bytearray([1])
+    amitse = bytearray([1])
 
     def _fmt_sec(name: str, data: bytes) -> str:
         lines = []
@@ -2351,6 +3080,13 @@ def _build_synthetic_profile_dec(
         + _fmt_sec("CBS_CONFIG", bytes(cbs))
         + _fmt_sec("AOD_CONFIG_RPL", bytes(aod))
         + _fmt_sec("SETUP_DATA", bytes(setup))
+        + _fmt_sec("AMD_PBS_SETUP_OPTION", bytes(pbs))
+        + _fmt_sec("ASUS_QFAN_SETUP_DATA", bytes(qfan))
+        + _fmt_sec("SETUP_LED_DATA", bytes(led))
+        + _fmt_sec("USB_SUPPORT_SETUP", bytes(usb))
+        + _fmt_sec("NETWORK_STACK", bytes(net))
+        + _fmt_sec("ASUS_HWM_SETUP_ONEOF", bytes(hwm))
+        + _fmt_sec("AMITSESETUP", bytes(amitse))
     )
     body_bytes = body_txt.encode("ascii")
     total_len = 0x48 + len(body_bytes)
@@ -2724,15 +3460,16 @@ def run_self_test() -> int:
                     {
                         "kind": "dual_textbox",
                         "varstore": "VARSTORE_OCMR_SETTINGS",
-                        "field": "MemOverClockFailCnt",
-                        "val_offset": f_ocmr["MemOverClockFailCnt"]["offset"],
-                        "width": 2,
-                        "str_field": "MemOverClockFailCntString",
-                        "str_offset": f_ocmr["MemOverClockFailCntString"]["offset"],
+                        "field": "MemOverclockFailCnt",
+                        "val_offset": f_ocmr["MemOverclockFailCnt"]["offset"],
+                        "width": 1,
+                        "str_field": "MemOverclockFailCntString",
+                        "str_offset": f_ocmr["MemOverclockFailCntString"]["offset"],
                         "expected_current_int": 0,
                         "expected_current_str": "Auto",
                         "human_value": "2",
-                        "formula": {"min": 1, "max": 10, "step": 1, "scale": 1, "base2": 1, "step2": 1},
+                        "expected_encoded_int": 3,
+                        "formula": dict(OCMR_MEM_OVERCLOCK_FAIL_CNT_FORMULA),
                     },
                     {
                         "kind": "dual_textbox",
@@ -2747,6 +3484,48 @@ def run_self_test() -> int:
                         "human_value": "420",
                         "formula": {"min": 1, "max": 4095, "step": 1, "scale": 1, "base2": 1, "step2": 1},
                     },
+                ],
+            ),
+            (
+                "Inverted CBS Opcache Control = 1 (Disabled)",
+                [
+                    {
+                        "kind": "int",
+                        "varstore": "CBS_CONFIG",
+                        "field": "CbsCmnCpuOpcacheCtrl",
+                        "offset": f_cbs["CbsCmnCpuOpcacheCtrl"]["offset"],
+                        "width": 1,
+                        "expected_current": 255,
+                        "value": 1,
+                    }
+                ],
+            ),
+            (
+                "Inverted CBS Streaming Stores Control = 1 (Disabled)",
+                [
+                    {
+                        "kind": "int",
+                        "varstore": "CBS_CONFIG",
+                        "field": "CbsCmnCpuStreamingStoresCtrl",
+                        "offset": f_cbs["CbsCmnCpuStreamingStoresCtrl"]["offset"],
+                        "width": 1,
+                        "expected_current": 255,
+                        "value": 1,
+                    }
+                ],
+            ),
+            (
+                "Harmful X3D ACPI SRAT L3 Cache As NUMA Domain = 1 (Enabled)",
+                [
+                    {
+                        "kind": "int",
+                        "varstore": "CBS_CONFIG",
+                        "field": "CbsCmnDfCmnAcpiSratL3Numa",
+                        "offset": f_cbs["CbsCmnDfCmnAcpiSratL3Numa"]["offset"],
+                        "width": 1,
+                        "expected_current": 255,
+                        "value": 1,
+                    }
                 ],
             ),
             (
@@ -2778,7 +3557,7 @@ def run_self_test() -> int:
                 ],
             ),
             (
-                "Class 2 UMC subtiming (tREFI=65535) while MemOverClockFailCnt=Auto",
+                "Class 2 UMC subtiming (tREFI=65535) while MemOverclockFailCnt=Auto",
                 [
                     {
                         "kind": "dual_textbox",
@@ -2803,7 +3582,12 @@ def run_self_test() -> int:
             except ValueError as e:
                 assert "Gate 11" in str(e), f"Expected Gate 11 error on {g11_label}, got: {e}"
 
-        # Verify <160 ns tRFC passes Gate 11 ONLY when confirm_physical_adie=True AND MemOverClockFailCnt <= 2
+        # Verify MemOverclockFailCnt min=0 step_1based encoding ("Auto"->0, "0"->1, "2"->3+"2")
+        assert encode_asus_dual_textbox("Auto", OCMR_MEM_OVERCLOCK_FAIL_CNT_FORMULA) == (0, "Auto")
+        assert encode_asus_dual_textbox("0", OCMR_MEM_OVERCLOCK_FAIL_CNT_FORMULA) == (1, "0")
+        assert encode_asus_dual_textbox("2", OCMR_MEM_OVERCLOCK_FAIL_CNT_FORMULA) == (3, "2")
+
+        # Verify <160 ns tRFC passes Gate 11 ONLY when confirm_physical_adie=True AND MemOverclockFailCnt <= 2 (stored_int=3)
         adie_ok_spec = dict(
             valid_spec,
             confirm_physical_adie=True,
@@ -2811,15 +3595,15 @@ def run_self_test() -> int:
                 {
                     "kind": "dual_textbox",
                     "varstore": "VARSTORE_OCMR_SETTINGS",
-                    "field": "MemOverClockFailCnt",
-                    "val_offset": f_ocmr["MemOverClockFailCnt"]["offset"],
-                    "width": 2,
-                    "str_field": "MemOverClockFailCntString",
-                    "str_offset": f_ocmr["MemOverClockFailCntString"]["offset"],
+                    "field": "MemOverclockFailCnt",
+                    "val_offset": f_ocmr["MemOverclockFailCnt"]["offset"],
+                    "width": 1,
+                    "str_field": "MemOverclockFailCntString",
+                    "str_offset": f_ocmr["MemOverclockFailCntString"]["offset"],
                     "expected_current_int": 0,
                     "expected_current_str": "Auto",
                     "human_value": "2",
-                    "formula": {"min": 1, "max": 10, "step": 1, "scale": 1, "base2": 1, "step2": 1},
+                    "expected_encoded_int": 3,
                 },
                 {
                     "kind": "dual_textbox",
@@ -2839,13 +3623,306 @@ def run_self_test() -> int:
         res_adie = apply_patch_spec(stock_cmo, None, adie_ok_spec, dry_run=True)
         assert res_adie["status"] == "ok" and len(res_adie["gates"]) == 11
 
+        # Build synthetic 11-VarStore HII database + UTF-16LE 1_setting.txt to verify 3-way catalog & Gate 6 --hii
+        f_qfan = parsed["struct_defs"]["ASUS_QFAN_SETUP_DATA"]["fields"]
+        f_led = parsed["struct_defs"]["SETUP_LED_DATA"]["fields"]
+        f_usb = parsed["struct_defs"]["USB_SUPPORT_SETUP"]["fields"]
+        synth_hii: Dict[str, Any] = {
+            "questions": [
+                {
+                    "varstore": "VARSTORE_OCMR_SETTINGS_NAME",
+                    "offset": f_ocmr["AiOcTuner"]["offset"],
+                    "width": 1,
+                    "op": "OneOf",
+                    "prompt": "Ai Overclock Tuner",
+                    "suppressed": False,
+                    "breadcrumb": "Extreme Tweaker",
+                    "options": [{"label": "Auto", "value": 0}, {"label": "DOCP I", "value": 5}, {"label": "DOCP Tweaked", "value": 11}],
+                },
+                {
+                    "varstore": "VARSTORE_OCMR_SETTINGS_NAME",
+                    "offset": f_ocmr["AiCacheBoost"]["offset"],
+                    "width": 1,
+                    "op": "OneOf",
+                    "prompt": "AI Cache Boost",
+                    "suppressed": False,
+                    "breadcrumb": "Extreme Tweaker",
+                    "options": [{"label": "Disabled", "value": 0}, {"label": "Enabled", "value": 1}],
+                },
+                {
+                    "varstore": "AmdSetupRPL",
+                    "offset": f_cbs["CbsCmnCpuOpcacheCtrl"]["offset"],
+                    "width": 1,
+                    "op": "OneOf",
+                    "prompt": "Opcache Control",
+                    "suppressed": False,
+                    "breadcrumb": "Advanced > AMD CBS > CPU Common Options",
+                    "options": [{"label": "Disabled", "value": 1}, {"label": "Enabled", "value": 0}, {"label": "Auto", "value": 255}],
+                },
+                {
+                    "varstore": "AmdSetupRPL",
+                    "offset": f_cbs["CbsCmnCpuStreamingStoresCtrl"]["offset"],
+                    "width": 1,
+                    "op": "OneOf",
+                    "prompt": "Streaming Stores Control",
+                    "suppressed": False,
+                    "breadcrumb": "Advanced > AMD CBS > CPU Common Options",
+                    "options": [{"label": "Disabled", "value": 1}, {"label": "Enabled", "value": 0}, {"label": "Auto", "value": 255}],
+                },
+                {
+                    "varstore": "AmdSetupRPL",
+                    "offset": f_cbs["CbsCmnCpuLatencyUnderLoad"]["offset"],
+                    "width": 1,
+                    "op": "OneOf",
+                    "prompt": "Latency Under Load",
+                    "suppressed": False,
+                    "breadcrumb": "Advanced > AMD CBS > CPU Common Options",
+                    "options": [{"label": "Disabled", "value": 0}, {"label": "Enabled", "value": 1}, {"label": "Auto", "value": 255}],
+                },
+                {
+                    "varstore": "AmdSetupRPL",
+                    "offset": f_cbs["CbsCmnGnbGfxNbAzalia"]["offset"],
+                    "width": 1,
+                    "op": "OneOf",
+                    "prompt": "NB Azalia",
+                    "suppressed": False,
+                    "breadcrumb": "Advanced > AMD CBS > NBIO > GFX",
+                    "options": [{"label": "Disabled", "value": 0}, {"label": "Enabled", "value": 1}, {"label": "Auto", "value": 15}],
+                },
+                {
+                    "varstore": "AodSetupRpl",
+                    "offset": f_aod["AodUclkDiv1Mode"]["offset"],
+                    "width": 1,
+                    "op": "OneOf",
+                    "prompt": "UCLK DIV1 MODE",
+                    "suppressed": False,
+                    "breadcrumb": "Advanced > AMD Overclocking",
+                    "options": [{"label": "Auto", "value": 255}, {"label": "UCLK=MEMCLK", "value": 1}],
+                },
+                {
+                    "varstore": "Setup",
+                    "offset": 3,
+                    "width": 1,
+                    "op": "OneOf",
+                    "prompt": "Onboard PCIE LAN PXE ROM",
+                    "suppressed": False,
+                    "breadcrumb": "Advanced > Onboard Devices Configuration",
+                    "options": [{"label": "Disabled", "value": 0}, {"label": "Enabled", "value": 1}],
+                },
+                {
+                    "varstore": "AMD_PBS_SETUP",
+                    "offset": 0,
+                    "width": 1,
+                    "op": "OneOf",
+                    "prompt": "Unused GPP Clocks Off",
+                    "suppressed": False,
+                    "breadcrumb": "Advanced > AMD PBS",
+                    "options": [{"label": "Disabled", "value": 0}, {"label": "Enabled", "value": 1}],
+                },
+                {
+                    "varstore": "AsusQFanSetupData",
+                    "offset": f_qfan["Plc0_1FanProfile"]["offset"],
+                    "width": 1,
+                    "op": "OneOf",
+                    "prompt": "Plc0_1 Fan Profile",
+                    "suppressed": False,
+                    "breadcrumb": "Monitor > Q-Fan Configuration",
+                    "options": [
+                        {"label": "Standard", "value": 0},
+                        {"label": "Silent", "value": 1},
+                        {"label": "Turbo", "value": 2},
+                        {"label": "Manual", "value": 3},
+                        {"label": "Full Speed", "value": 4},
+                    ],
+                },
+                {
+                    "varstore": "SetupLedData",
+                    "offset": f_led["QCodeLed"]["offset"],
+                    "width": 1,
+                    "op": "OneOf",
+                    "prompt": "Q-Code LED Function",
+                    "suppressed": False,
+                    "breadcrumb": "Advanced > Onboard Devices Configuration > LED lighting",
+                    "options": [{"label": "Disabled", "value": 0}, {"label": "POST Code Only", "value": 1}, {"label": "Auto", "value": 2}],
+                },
+                {
+                    "varstore": "NetworkStackVar",
+                    "offset": 0,
+                    "width": 1,
+                    "op": "OneOf",
+                    "prompt": "Network Stack",
+                    "suppressed": False,
+                    "breadcrumb": "Advanced > Network Stack Configuration",
+                    "options": [{"label": "Disabled", "value": 0}, {"label": "Enabled", "value": 1}],
+                },
+                {
+                    "varstore": "AsusHwmSetupOneof",
+                    "offset": 0,
+                    "width": 1,
+                    "op": "OneOf",
+                    "prompt": "CPU Temperature",
+                    "suppressed": False,
+                    "breadcrumb": "Monitor",
+                    "options": [{"label": "Ignore", "value": 0}, {"label": "Monitor", "value": 1}],
+                },
+                {
+                    "varstore": "AMITSESETUP",
+                    "offset": 0,
+                    "width": 1,
+                    "op": "OneOf",
+                    "prompt": "Boot Logo Display",
+                    "suppressed": False,
+                    "breadcrumb": "Boot",
+                    "options": [{"label": "Disabled", "value": 0}, {"label": "Auto", "value": 1}],
+                },
+            ]
+            + [
+                {
+                    "varstore": "UsbSupport",
+                    "offset": f_usb["UsbEmu"]["offset"] + i,
+                    "width": 1,
+                    "op": "OneOf",
+                    "prompt": f"UsbEmu{i + 1}",
+                    "suppressed": False,
+                    "breadcrumb": "Advanced > USB Configuration",
+                    "options": [{"label": "Auto", "value": 0}, {"label": "Floppy", "value": 1}],
+                }
+                for i in range(4)
+            ]
+        }
+        hii_path = tmp_dir / "hii.json"
+        hii_path.write_text(json.dumps(synth_hii), encoding="utf-8")
+
+        # UTF-16LE (FF FE BOM) 1_setting.txt omitting Zen 5-only AI Cache Boost & Latency Under Load
+        st_lines = (
+            "[2026/12/14 09:00:00]\r\n"
+            "Ai Overclock Tuner [DOCP Tweaked]\r\n"
+            "Opcache Control [Auto]\r\n"
+            "Streaming Stores Control [Auto]\r\n"
+            "NB Azalia [Auto]\r\n"
+            "UCLK DIV1 MODE [Auto]\r\n"
+            "Onboard PCIE LAN PXE ROM [Enabled]\r\n"
+            "Unused GPP Clocks Off [Enabled]\r\n"
+            "Plc0_1 Fan Profile [Standard]\r\n"
+            "Q-Code LED Function [Auto]\r\n"
+            "Network Stack [Disabled]\r\n"
+            "CPU Temperature [Monitor]\r\n"
+            "Boot Logo Display [Auto]\r\n"
+            "UsbEmu1 [Auto]\r\n"
+            "UsbEmu2 [Auto]\r\n"
+            "UsbEmu3 [Auto]\r\n"
+            "UsbEmu4 [Auto]\r\n"
+        )
+        setting_txt_path = tmp_dir / "1_setting.txt"
+        setting_txt_path.write_bytes(b"\xff\xfe" + st_lines.encode("utf-16-le"))
+        st_parsed = parse_asus_settings_txt(setting_txt_path.read_bytes())
+
+        cat_res = build_profile_catalog(
+            parsed=parsed,
+            hii_db=synth_hii,
+            settings_txt_data=st_parsed,
+            compact_arrays=True,
+        )
+        assert cat_res["varstore_count"] == 11, f"Expected 11 VarStores in catalog, got {cat_res['varstore_count']}"
+        assert all(v["hii_triangulated"] for v in cat_res["varstores"]), "All 11 VarStores must triangulate with HII"
+        assert cat_res["inverted_polarity_count"] == 2
+        sup_prompts = {x["prompt"] for x in (cat_res["runtime_cpu_suppressed_items"] or [])}
+        assert sup_prompts == {"AI Cache Boost", "Latency Under Load"}, f"Unexpected suppressed set: {sup_prompts}"
+        assert len(cat_res["catalog"]["USB_SUPPORT_SETUP"]) == 2
+        assert cat_res["catalog"]["USB_SUPPORT_SETUP"][1]["compacted_extra_repeats"] == 2
+        assert cat_res["catalog"]["SETUP_LED_DATA"][0]["current_option_label"] == "Auto"
+
+        # Verify Gate 6 --hii expected_option_label blocks inverted 1="Disabled" when caller expected "Enabled"
+        # and blocks non-monotonic Q-Fan 3="Manual" when caller expected "Full Speed" (4)
+        bad_hii_opcache = dict(
+            valid_spec,
+            allow_disable_opcache_or_streaming=True,  # isolate Gate 6 check before Gate 11
+            patches=[
+                {
+                    "kind": "int",
+                    "varstore": "CBS_CONFIG",
+                    "field": "CbsCmnCpuOpcacheCtrl",
+                    "offset": f_cbs["CbsCmnCpuOpcacheCtrl"]["offset"],
+                    "width": 1,
+                    "expected_current": 255,
+                    "value": 1,
+                    "expected_option_label": "Enabled",
+                }
+            ],
+        )
+        try:
+            apply_patch_spec(stock_cmo, None, bad_hii_opcache, hii_path=hii_path, dry_run=True)
+            raise AssertionError("Gate 6 --hii failed to catch inverted Opcache Control 1 != Enabled")
+        except ValueError as e:
+            assert "Gate 6" in str(e) and "expected_option_label" in str(e)
+
+        bad_hii_qfan = dict(
+            valid_spec,
+            patches=[
+                {
+                    "kind": "int",
+                    "varstore": "AsusQFanSetupData",
+                    "field": "Plc0_1FanProfile",
+                    "offset": f_qfan["Plc0_1FanProfile"]["offset"],
+                    "width": 1,
+                    "expected_current": 0,
+                    "value": 3,
+                    "expected_option_label": "Full Speed",
+                }
+            ],
+        )
+        try:
+            apply_patch_spec(stock_cmo, None, bad_hii_qfan, hii_path=hii_path, dry_run=True)
+            raise AssertionError("Gate 6 --hii failed to catch Q-Fan 3=Manual != Full Speed (4)")
+        except ValueError as e:
+            assert "Gate 6" in str(e)
+
+        good_hii_spec = dict(
+            valid_spec,
+            patches=[
+                {
+                    "kind": "int",
+                    "varstore": "CBS_CONFIG",
+                    "field": "CbsCmnCpuOpcacheCtrl",
+                    "offset": f_cbs["CbsCmnCpuOpcacheCtrl"]["offset"],
+                    "width": 1,
+                    "expected_current": 255,
+                    "value": 0,
+                    "expected_option_label": "Enabled",
+                },
+                {
+                    "kind": "int",
+                    "varstore": "AsusQFanSetupData",
+                    "field": "Plc0_1FanProfile",
+                    "offset": f_qfan["Plc0_1FanProfile"]["offset"],
+                    "width": 1,
+                    "expected_current": 0,
+                    "value": 4,
+                    "expected_option_label": "Full Speed",
+                },
+            ],
+        )
+        res_hii_ok = apply_patch_spec(stock_cmo, None, good_hii_spec, hii_path=hii_path, dry_run=True)
+        assert res_hii_ok["status"] == "ok"
+        assert res_hii_ok["changes"][0]["hii_option_label"] == "Enabled"
+        assert res_hii_ok["changes"][1]["hii_option_label"] == "Full Speed"
+
+        # Verify CLI --json acceptance across all 6 subcommands
+        p_cli = build_arg_parser()
+        assert p_cli.parse_args(["inspect", str(stock_cmo), "--json"]).json is True
+        assert p_cli.parse_args(["verify-schema", str(stock_cmo), "--setting-txt", str(setting_txt_path), "--json"]).json is True
+        assert p_cli.parse_args(["catalog", "--input", str(stock_cmo), "--hii", str(hii_path), "--setting-txt", str(setting_txt_path), "--compact-arrays", "--json"]).json is True
+        assert p_cli.parse_args(["diff", str(stock_cmo), str(stock_cmo), "--hii", str(hii_path), "--json"]).json is True
+        assert p_cli.parse_args(["patch", "-i", str(stock_cmo), "-s", "spec.json", "--hii", str(hii_path), "--dry-run", "--json"]).json is True
+        assert p_cli.parse_args(["quarantine-usb", "--path", str(stock_cmo), "--dry-run", "--json"]).json is True
+
         # Full positive patch & disk read-back round-trip
         res = apply_patch_spec(stock_cmo, tuned_cmo, valid_spec, dry_run=False)
         assert res["status"] == "ok" and len(res["gates"]) == 11
         assert all(g["passed"] for g in res["gates"])
 
         parsed_tuned = load_cmo_profile(tuned_cmo)
-        diff_res = diff_parsed_profiles(parsed, parsed_tuned)
+        diff_res = diff_parsed_profiles(parsed, parsed_tuned, hii_db=synth_hii)
         assert diff_res["changed_count"] == 18  # 4 dual-fields (8) + 2 arrays (2) + 8 single ints = 18
 
         # Test quarantine-usb (protects stock 123.CMO, quarantines experimental TUNED_V2.CMO with fsync)
@@ -2874,8 +3951,11 @@ def run_self_test() -> int:
                 "cmos_multi_slot": True,
                 "load_cmo_profile_helper": True,
                 "packed_schema_100pct": True,
+                "catalog_11_varstore_3way_triangulation": True,
                 "gates_verified": 11,
-                "gate11_pre_watchdog_guardrails": True,
+                "gate6_hii_option_label_verified": True,
+                "gate11_pre_watchdog_and_polarity_guardrails": True,
+                "mem_overclock_fail_cnt_min0_step1based_verified": True,
                 "quarantine_usb_verified": True,
                 "diff_fields_verified": diff_res["changed_count"],
             },
@@ -2951,9 +4031,13 @@ def cmd_inspect(args: argparse.Namespace) -> int:
             "sections": sec_summary,
         }
         if args.section:
-            sn = args.section
+            sn = (
+                args.section
+                if args.section in parsed["sections"]
+                else (resolve_cmo_varstore_name(args.section, available_sections=parsed["sections"]) or args.section)
+            )
             if sn not in parsed["sections"]:
-                raise SystemExit(f"Error: section {sn!r} not in profile")
+                raise SystemExit(f"Error: section {args.section!r} not in profile")
             entry["decoded_section"] = {
                 "varstore": sn,
                 "fields": decode_section_fields(
@@ -3045,13 +4129,11 @@ def cmd_verify_schema(args: argparse.Namespace) -> int:
         errors.append("EfiCompress -> EfiDecompress lossless round-trip failed")
 
     txt_line_count = None
+    txt_entry_count = None
     if args.settings_txt:
-        raw_txt = pathlib.Path(args.settings_txt).read_bytes()
-        if b"\x00" in raw_txt[:64] or raw_txt[:2] == b"\xff\xfe":
-            decoded_txt = raw_txt.decode("utf-16le", errors="replace").lstrip("\ufeff").replace("\x00", "")
-        else:
-            decoded_txt = raw_txt.decode("utf-8", errors="replace")
-        txt_line_count = len([ln for ln in decoded_txt.splitlines() if ln.strip()])
+        st_parsed = parse_asus_settings_txt(pathlib.Path(args.settings_txt).read_bytes())
+        txt_line_count = st_parsed["line_count"]
+        txt_entry_count = st_parsed["entry_count"]
 
     result = {
         "valid": len(errors) == 0,
@@ -3064,6 +4146,7 @@ def cmd_verify_schema(args: argparse.Namespace) -> int:
         "template_byte_identical": template_exact,
         "efi_compress_roundtrip_identical": compress_rt_ok,
         "settings_txt_lines": txt_line_count,
+        "settings_txt_entries": txt_entry_count,
         "errors": errors,
     }
     if args.json:
@@ -3080,25 +4163,117 @@ def cmd_verify_schema(args: argparse.Namespace) -> int:
     return 0 if result["valid"] else 1
 
 
+def _format_catalog_text(cat_res: Dict[str, Any]) -> str:
+    lines = [
+        f"=== SiliconForge 3-Way BIOS VarStore Catalog: {cat_res['board_name']} (token={cat_res['build_token']}) ===",
+        f"VarStores={cat_res['varstore_count']} | Items={cat_res['item_count']} (raw={cat_res['raw_item_count']}) | "
+        f"InvertedPolarity={cat_res['inverted_polarity_count']} | "
+        f"RuntimeCpuSuppressed={cat_res['runtime_cpu_suppressed_count']}",
+    ]
+    for vs in cat_res["varstores"]:
+        hii_lbl = f" <-> {vs['hii_varstore']}" if vs.get("hii_varstore") else ""
+        lines.append(
+            f"  [{vs['varstore']}{hii_lbl}] {vs['actual_bytes']}B | items={vs['item_count']} "
+            f"(visible={vs['visible_count']}, in_1_setting={vs['active_in_setting_txt_count']}, "
+            f"cpu_suppressed={vs['runtime_cpu_suppressed_count']})"
+        )
+    for sec_name, rows in cat_res["catalog"].items():
+        lines.append(f"\n# {sec_name} ({len(rows)} items)")
+        for r in rows:
+            sup_t = " [SUPPRESSED]" if r.get("suppressed") else ""
+            inv_t = " [INVERTED:0=Enabled,1=Disabled]" if r.get("inverted_boolean_polarity") else ""
+            cpu_t = " [CPU_SUPPRESSED]" if r.get("runtime_cpu_suppressed") else ""
+            rep_t = f" [+{r['compacted_extra_repeats']} repeats]" if r.get("compacted_extra_repeats") else ""
+            lbl = r.get("prompt") or r.get("field")
+            lines.append(
+                f"  [{r['offset']} w={r['width']} {r['field']}]{sup_t}{inv_t}{cpu_t}{rep_t} "
+                f"{lbl} = {r.get('display_value')}"
+            )
+            if r.get("breadcrumb"):
+                lines.append(f"    Menu: {r['breadcrumb']}")
+    return "\n".join(lines)
+
+
+def cmd_catalog(args: argparse.Namespace) -> int:
+    in_path = _resolve_file_arg(args.file, args.input, "--input")
+    if not in_path.is_file():
+        raise SystemExit(f"Error: input profile not found: {in_path}")
+    parsed = load_cmo_profile(in_path, slot=args.slot)
+    hii_db = _load_hii_db(args.hii) if args.hii else None
+    st_data: Optional[Dict[str, Any]] = None
+    if args.setting_txt:
+        st_path = pathlib.Path(args.setting_txt)
+        if not st_path.is_file():
+            raise SystemExit(f"Error: 1_setting.txt file not found: {st_path}")
+        st_data = parse_asus_settings_txt(st_path.read_bytes())
+
+    cat_res = build_profile_catalog(
+        parsed=parsed,
+        hii_db=hii_db,
+        settings_txt_data=st_data,
+        varstore_filter=args.varstore,
+        visible_only=args.visible_only,
+        compact_arrays=args.compact_arrays,
+    )
+    cat_res["input_path"] = str(in_path.resolve())
+
+    if args.out:
+        out_p = pathlib.Path(args.out).resolve()
+        if out_p.is_dir() or (not out_p.suffix and not out_p.exists()):
+            out_p.mkdir(parents=True, exist_ok=True)
+            json_p = out_p / "catalog.json"
+            json_p.write_text(json.dumps(cat_res, indent=2, ensure_ascii=False), encoding="utf-8")
+            for sec_name, rows in cat_res["catalog"].items():
+                sec_lines = [f"# {sec_name} ({len(rows)} items)"]
+                for r in rows:
+                    sup_t = " [SUPPRESSED]" if r.get("suppressed") else ""
+                    inv_t = " [INVERTED:0=Enabled,1=Disabled]" if r.get("inverted_boolean_polarity") else ""
+                    cpu_t = " [CPU_SUPPRESSED]" if r.get("runtime_cpu_suppressed") else ""
+                    sec_lines.append(
+                        f"[{r['offset']} w={r['width']} {r['field']}]{sup_t}{inv_t}{cpu_t} "
+                        f"{r.get('prompt') or r['field']} = {r.get('display_value')}"
+                    )
+                (out_p / f"inv_{sec_name}.txt").write_text("\n".join(sec_lines) + "\n", encoding="utf-8")
+            cat_res["output_dir"] = str(out_p)
+            cat_res["output_path"] = str(json_p)
+        else:
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            if out_p.suffix.lower() in (".txt", ".md") and not args.json:
+                out_p.write_text(_format_catalog_text(cat_res) + "\n", encoding="utf-8")
+            else:
+                out_p.write_text(json.dumps(cat_res, indent=2, ensure_ascii=False), encoding="utf-8")
+            cat_res["output_path"] = str(out_p)
+
+    if args.json:
+        print(json.dumps(cat_res, indent=2, ensure_ascii=False))
+    else:
+        print(_format_catalog_text(cat_res))
+    return 0
+
+
 def cmd_diff(args: argparse.Namespace) -> int:
     path_a = _resolve_file_arg(args.file_a, args.a, "--a")
     path_b = _resolve_file_arg(args.file_b, args.b, "--b")
     parsed_a = load_cmo_profile(path_a, slot=args.slot_a)
     parsed_b = load_cmo_profile(path_b, slot=args.slot_b)
-    res = diff_parsed_profiles(parsed_a, parsed_b)
+    hii_db = _load_hii_db(args.hii) if args.hii else None
+    res = diff_parsed_profiles(parsed_a, parsed_b, hii_db=hii_db)
     res["source_a"] = f"{path_a.name} ({parsed_a['source_label']})"
     res["source_b"] = f"{path_b.name} ({parsed_b['source_label']})"
     if args.json:
-        print(json.dumps(res, indent=2))
+        print(json.dumps(res, indent=2, ensure_ascii=False))
     else:
         print(f"Diff: {res['source_a']} -> {res['source_b']} ({res['changed_count']} changed fields)")
         for ch in res["changes"]:
             if "status" in ch:
                 print(f"  [{ch['varstore']}] {ch['status']}")
             else:
+                lbl_note = ""
+                if "old_option_label" in ch or "new_option_label" in ch:
+                    lbl_note = f" ({ch.get('old_option_label', '?')} -> {ch.get('new_option_label', '?')})"
                 print(
                     f"  [{ch['varstore']}] {ch['offset']} {ch['field']:<38}: "
-                    f"{ch['old']!r} -> {ch['new']!r}"
+                    f"{ch['old']!r} -> {ch['new']!r}{lbl_note}"
                 )
     return 0
 
@@ -3113,8 +4288,13 @@ def cmd_patch(args: argparse.Namespace) -> int:
         spec["cpu_is_x3d"] = args.cpu_is_x3d
     if args.confirm_physical_adie:
         spec["confirm_physical_adie"] = True
+    if args.allow_disable_opcache_or_streaming:
+        spec["allow_disable_opcache_or_streaming"] = True
+    if args.allow_srat_l3_numa:
+        spec["allow_srat_l3_numa"] = True
     out_path = pathlib.Path(args.output) if args.output else None
     setup_p = pathlib.Path(args.setup_efi) if args.setup_efi else None
+    hii_p = pathlib.Path(args.hii) if args.hii else None
     try:
         res = apply_patch_spec(
             input_path=in_path,
@@ -3122,9 +4302,10 @@ def cmd_patch(args: argparse.Namespace) -> int:
             spec=spec,
             slot=args.slot,
             setup_efi_path=setup_p,
+            hii_path=hii_p,
             dry_run=args.dry_run,
         )
-    except (ValueError, RuntimeError) as exc:
+    except (FileNotFoundError, ValueError, RuntimeError) as exc:
         if args.json:
             print(json.dumps({"status": "failed", "error": str(exc)}, indent=2))
         else:
@@ -3181,14 +4362,20 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="bios_cmo_tool.py",
         description=(
-            "SiliconForge ASUS UEFI .CMO / .CMOS offline profile inspector, schema verifier, "
-            "differ, 11-gate fail-closed patch engine, and USB quarantine utility."
+            "SiliconForge ASUS UEFI .CMO / .CMOS offline profile inspector, 3-way 11-VarStore "
+            "cataloger, schema verifier, differ, 11-gate fail-closed patch engine, and USB quarantine utility (v1.0.4)."
         ),
     )
     parser.add_argument(
         "--self-test",
         action="store_true",
-        help="Run offline synthetic $ProfileData + #pragma pack(1) + EfiCompress + 11-gate patch self-test.",
+        help="Run offline synthetic $ProfileData + #pragma pack(1) + EfiCompress + 3-way catalog + 11-gate patch self-test.",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        default=False,
+        help="Output structured JSON.",
     )
     sub = parser.add_subparsers(dest="subcommand")
 
@@ -3198,11 +4385,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p_ins.add_argument("--slot", help="Slot name or index when inspecting a .CMOS container.")
     p_ins.add_argument("--extract-slot", help="Extract a single .CMO slot from a .CMOS container to --output.")
     p_ins.add_argument("-o", "--output", "--out", dest="output", help="Output .CMO path when --extract-slot is used.")
-    p_ins.add_argument("--section", help="Decode fields of a specific $ProfileData(<SECTION>) varstore.")
+    p_ins.add_argument("--section", help="Decode fields of a specific $ProfileData(<SECTION>) varstore (or alias).")
     p_ins.add_argument("--non-zero", action="store_true", help="Show only non-zero / non-empty fields.")
     p_ins.add_argument("--setup-efi", help="Optional extracted Setup.efi to scan 0x68-byte OCMR descriptors.")
     p_ins.add_argument("--ocmr-guid", default=OCMR_DEFAULT_GUID, help="VarStore GUID for Setup.efi table scan.")
-    p_ins.add_argument("--json", action="store_true", help="Output structured JSON.")
+    p_ins.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Output structured JSON.")
 
     p_ver = sub.add_parser(
         "verify-schema",
@@ -3213,8 +4400,44 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p_ver.add_argument("--slot", help="Slot name or index when verifying a .CMOS container.")
     p_ver.add_argument("--expected-board", help="Assert exact motherboard model string (@0x0F).")
     p_ver.add_argument("--expected-build-token", help="Assert exact 8-byte hex BIOS build token (@0x38).")
-    p_ver.add_argument("--settings-txt", help="Optional 1_setting.txt (UTF-16LE/UTF-8) baseline dump to check.")
-    p_ver.add_argument("--json", action="store_true", help="Output structured JSON.")
+    p_ver.add_argument(
+        "--setting-txt",
+        "--settings-txt",
+        dest="settings_txt",
+        help="Optional 1_setting.txt (UTF-16LE/UTF-8) baseline dump to check.",
+    )
+    p_ver.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Output structured JSON.")
+
+    p_cat = sub.add_parser(
+        "catalog",
+        help="Build 3-way (.CMO binary + .CAP HII JSON + UTF-16LE 1_setting.txt) 11-VarStore BIOS catalog.",
+    )
+    p_cat.add_argument("file", nargs="?", help="Path to .CMO or .CMOS profile.")
+    p_cat.add_argument("-i", "--input", help="Path to .CMO or .CMOS profile.")
+    p_cat.add_argument("--slot", help="Slot name or index if reading from a .CMOS container.")
+    p_cat.add_argument("--hii", help="Optional HII JSON database (from bios_firmware_hii.py extract-hii) or .CAP image.")
+    p_cat.add_argument(
+        "--setting-txt",
+        "--settings-txt",
+        dest="setting_txt",
+        help="Optional ASUS Ctrl+F2 1_setting.txt (UTF-16LE/UTF-8) to flag runtime CPU-suppressed questions.",
+    )
+    p_cat.add_argument("--varstore", help="Optional VarStore filter (CMO section, HII CamelCase name, OCMR/CBS/AOD, or regex).")
+    p_cat.add_argument("--visible-only", action="store_true", help="Exclude IFR SuppressIf backing items.")
+    p_cat.add_argument(
+        "--compact-arrays",
+        action="store_true",
+        help="Collapse repetitive multi-core (Core 2..63), P-state/Rank, USB emulation, and port array entries.",
+    )
+    p_cat.add_argument(
+        "-o",
+        "--out",
+        "--output",
+        "--out-dir",
+        dest="out",
+        help="Optional output JSON/text file path or directory for catalog artifacts.",
+    )
+    p_cat.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Output structured JSON.")
 
     p_dif = sub.add_parser("diff", help="Compare two .CMO/.CMOS profiles at C-struct field granularity.")
     p_dif.add_argument("file_a", nargs="?", help="Baseline .CMO/.CMOS path.")
@@ -3223,7 +4446,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p_dif.add_argument("--b", "--target", dest="b", help="Target .CMO/.CMOS path.")
     p_dif.add_argument("--slot-a", help="Slot name/index in baseline .CMOS.")
     p_dif.add_argument("--slot-b", help="Slot name/index in target .CMOS.")
-    p_dif.add_argument("--json", action="store_true", help="Output structured JSON.")
+    p_dif.add_argument("--hii", help="Optional HII JSON database to annotate changed OneOf option labels.")
+    p_dif.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Output structured JSON.")
 
     p_pat = sub.add_parser("patch", help="Apply a JSON patch spec enforcing all 11 Fail-Closed BIOS Safety Gates.")
     p_pat.add_argument("file", nargs="?", help="Stock input .CMO/.CMOS path (never overwritten).")
@@ -3232,6 +4456,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p_pat.add_argument("-o", "--output", "--out", dest="output", help="New output .CMO path (e.g. TUNED.CMO).")
     p_pat.add_argument("--slot", help="Slot name/index if reading from a .CMOS container.")
     p_pat.add_argument("--setup-efi", help="Optional extracted Setup.efi to verify 0x68-byte textbox formulas.")
+    p_pat.add_argument(
+        "--hii",
+        help="Optional HII JSON database to verify expected_option_label and prevent inverted 0=Enabled polarity traps.",
+    )
     p_pat.add_argument("--dry-run", action="store_true", help="Validate all gates in memory without writing disk.")
     p_pat.add_argument(
         "--pcie-refclk-locked",
@@ -3245,14 +4473,24 @@ def build_arg_parser() -> argparse.ArgumentParser:
         dest="cpu_is_x3d",
         action="store_true",
         default=None,
-        help="Enforce strict 1.30000V X3D VSOC ceiling.",
+        help="Enforce strict 1.30000V X3D VSOC ceiling and X3D SRAT NUMA guardrail.",
     )
     p_pat.add_argument(
         "--confirm-physical-adie",
         action="store_true",
         help="Explicitly confirm physical SK Hynix A-die ('042...20A' sticker) before permitting tRFC < 160 ns.",
     )
-    p_pat.add_argument("--json", action="store_true", help="Output structured JSON.")
+    p_pat.add_argument(
+        "--allow-disable-opcache-or-streaming",
+        action="store_true",
+        help="Explicitly override Gate 11 block on setting CbsCmnCpuOpcacheCtrl=1 or CbsCmnCpuStreamingStoresCtrl=1 (Disabled).",
+    )
+    p_pat.add_argument(
+        "--allow-srat-l3-numa",
+        action="store_true",
+        help="Explicitly override Gate 11 block on enabling ACPI SRAT L3 Cache As NUMA Domain on X3D.",
+    )
+    p_pat.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Output structured JSON.")
 
     p_qua = sub.add_parser(
         "quarantine-usb",
@@ -3270,7 +4508,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p_qua.add_argument("--force", action="store_true", help="Override stock-backup filename protection guard.")
     p_qua.add_argument("--no-volume-flush", action="store_true", help="Skip PowerShell Write-VolumeCache drive flush.")
     p_qua.add_argument("--dry-run", action="store_true", help="Preview quarantine action without modifying disk.")
-    p_qua.add_argument("--json", action="store_true", help="Output structured JSON.")
+    p_qua.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Output structured JSON.")
 
     return parser
 
@@ -3284,6 +4522,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         return cmd_inspect(args)
     if args.subcommand == "verify-schema":
         return cmd_verify_schema(args)
+    if args.subcommand == "catalog":
+        return cmd_catalog(args)
     if args.subcommand == "diff":
         return cmd_diff(args)
     if args.subcommand == "patch":

@@ -14,6 +14,13 @@ Zero-C-dependency Python 3 stdlib CLI for AMI Aptio V and UEFI PI firmware image
 
 from __future__ import annotations
 
+import os
+import sys
+
+# Enforce zero bytecode emission before importing stdlib modules.
+sys.dont_write_bytecode = True
+os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
+
 import argparse
 import hashlib
 import json
@@ -21,7 +28,6 @@ import lzma
 import pathlib
 import re
 import struct
-import sys
 import tempfile
 import uuid
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -74,6 +80,175 @@ VENDOR_BIOS_SEARCH_HOTKEYS = {
     "asrock": "F4 (ASRock UEFI Search)",
     "auto": "ASUS: F9 | MSI: Ctrl+F | Gigabyte: Alt+F | ASRock: F4",
 }
+
+# Canonical 11-VarStore HII IFR VarStore <-> ASUS $ProfileData(<STRUCT>) .CMO section mapping
+# plus short CLI aliases (OCMR, CBS, AOD, PBS, Setup).
+HII_TO_CMO_VARSTORE_MAP: Dict[str, str] = {
+    "Setup": "SETUP_DATA",
+    "VARSTORE_OCMR_SETTINGS_NAME": "VARSTORE_OCMR_SETTINGS",
+    "AmdSetupRPL": "CBS_CONFIG",
+    "AodSetupRpl": "AOD_CONFIG_RPL",
+    "AMD_PBS_SETUP": "AMD_PBS_SETUP_OPTION",
+    "AsusQFanSetupData": "ASUS_QFAN_SETUP_DATA",
+    "SetupLedData": "SETUP_LED_DATA",
+    "UsbSupport": "USB_SUPPORT_SETUP",
+    "NetworkStackVar": "NETWORK_STACK",
+    "AsusHwmSetupOneof": "ASUS_HWM_SETUP_ONEOF",
+    "AMITSESETUP": "AMITSESETUP",
+}
+
+VARSTORE_ALIAS_TO_CMO_MAP: Dict[str, str] = {
+    **HII_TO_CMO_VARSTORE_MAP,
+    "OCMR": "VARSTORE_OCMR_SETTINGS",
+    "CBS": "CBS_CONFIG",
+    "AOD": "AOD_CONFIG_RPL",
+    "PBS": "AMD_PBS_SETUP_OPTION",
+    "SETUP_DATA": "SETUP_DATA",
+    "VARSTORE_OCMR_SETTINGS": "VARSTORE_OCMR_SETTINGS",
+    "CBS_CONFIG": "CBS_CONFIG",
+    "AOD_CONFIG_RPL": "AOD_CONFIG_RPL",
+    "AMD_PBS_SETUP_OPTION": "AMD_PBS_SETUP_OPTION",
+    "ASUS_QFAN_SETUP_DATA": "ASUS_QFAN_SETUP_DATA",
+    "SETUP_LED_DATA": "SETUP_LED_DATA",
+    "USB_SUPPORT_SETUP": "USB_SUPPORT_SETUP",
+    "NETWORK_STACK": "NETWORK_STACK",
+    "ASUS_HWM_SETUP_ONEOF": "ASUS_HWM_SETUP_ONEOF",
+}
+
+CMO_TO_HII_VARSTORE_MAP: Dict[str, str] = {
+    cmo_sec: hii_vs for hii_vs, cmo_sec in HII_TO_CMO_VARSTORE_MAP.items()
+}
+
+_VARSTORE_ALIAS_LOWER_MAP: Dict[str, str] = {
+    k.lower(): v for k, v in VARSTORE_ALIAS_TO_CMO_MAP.items()
+}
+
+_ARRAY_REPEAT_TOKEN_RE = re.compile(
+    r"(?:\b(Core|CCD|UsbEmu|Port|P-?State|Rank|DIMM|Channel|Root\s*Port|GPP\s*Port|Fan\s*Step|Mass\s*Storage\s*Device)"
+    r"(\s*#?\s*)(\d+)\b|\b([PR])([0-3])\b)",
+    re.I,
+)
+
+
+def resolve_cmo_varstore_name(name: Optional[str]) -> Optional[str]:
+    """Resolve an HII VarStore name (including CamelCase) or short alias (OCMR/CBS/AOD) to canonical .CMO section."""
+    if not name:
+        return None
+    s = str(name).strip()
+    if not s:
+        return None
+    if s in VARSTORE_ALIAS_TO_CMO_MAP:
+        return VARSTORE_ALIAS_TO_CMO_MAP[s]
+    return _VARSTORE_ALIAS_LOWER_MAP.get(s.lower())
+
+
+def resolve_hii_varstore_name(name: Optional[str]) -> Optional[str]:
+    """Resolve a .CMO section name or short alias back to its primary HII IFR VarStore name."""
+    cmo = resolve_cmo_varstore_name(name)
+    if cmo and cmo in CMO_TO_HII_VARSTORE_MAP:
+        return CMO_TO_HII_VARSTORE_MAP[cmo]
+    return None
+
+
+def _normalize_prompt_key(prompt: str) -> str:
+    return " ".join((prompt or "").strip().lower().split())
+
+
+def parse_asus_settings_txt(raw_bytes: bytes) -> Dict[str, Any]:
+    """
+    Decode ASUS Ctrl+F2 `1_setting.txt` (UTF-16LE FF FE BOM or UTF-8) into structured
+    prompt -> current option label mappings for runtime CPU-generation visibility checks.
+    """
+    if not raw_bytes:
+        return {"timestamp": None, "line_count": 0, "entry_count": 0, "entries": [], "by_prompt_norm": {}}
+    if raw_bytes.startswith(b"\xff\xfe"):
+        txt = raw_bytes[2:].decode("utf-16-le", errors="replace")
+    elif raw_bytes.startswith(b"\xfe\xff"):
+        txt = raw_bytes[2:].decode("utf-16-be", errors="replace")
+    elif b"\x00" in raw_bytes[:64]:
+        txt = raw_bytes.decode("utf-16-le", errors="replace")
+    else:
+        txt = raw_bytes.decode("utf-8", errors="replace")
+    txt = txt.lstrip("\ufeff").replace("\x00", "")
+
+    timestamp: Optional[str] = None
+    entries: List[Dict[str, str]] = []
+    by_norm: Dict[str, List[str]] = {}
+    non_empty_lines = 0
+
+    for raw_ln in txt.splitlines():
+        ln = raw_ln.strip()
+        if not ln:
+            continue
+        non_empty_lines += 1
+        if timestamp is None and re.match(r"^\[\d{4}/\d{2}/\d{2}\s+\d{2}:\d{2}:\d{2}\]$", ln):
+            timestamp = ln.strip("[]")
+            continue
+        m = re.match(r"^(.*?)\s*\[([^\]]*)\]\s*$", ln)
+        if m and m.group(1).strip():
+            p_txt = m.group(1).strip()
+            v_txt = m.group(2).strip()
+            entries.append({"prompt": p_txt, "current_label": v_txt})
+            by_norm.setdefault(_normalize_prompt_key(p_txt), []).append(v_txt)
+
+    return {
+        "timestamp": timestamp,
+        "line_count": non_empty_lines,
+        "entry_count": len(entries),
+        "entries": entries,
+        "by_prompt_norm": by_norm,
+    }
+
+
+def _build_array_compaction_template(prompt: str, breadcrumb: str = "") -> Optional[str]:
+    """Return normalized array-family key if `prompt` belongs to a multi-index hardware array, else None."""
+    if not _ARRAY_REPEAT_TOKEN_RE.search(prompt or ""):
+        return None
+
+    def _sub(m: re.Match[str]) -> str:
+        if m.group(1) is not None:
+            return f"{m.group(1).lower()}{m.group(2)}<N>"
+        return f"{m.group(4).upper()}<N>"
+
+    norm_p = _ARRAY_REPEAT_TOKEN_RE.sub(_sub, prompt or "")
+    norm_b = _ARRAY_REPEAT_TOKEN_RE.sub(_sub, breadcrumb or "")
+    return f"{_normalize_prompt_key(norm_b)}||{_normalize_prompt_key(norm_p)}"
+
+
+def compact_repeated_questions(
+    items: List[Dict[str, Any]],
+    keep_head: int = 2,
+) -> List[Dict[str, Any]]:
+    """
+    Collapse repetitive multi-core (Core 2..63), P-state/Rank (P2..P3 / R2..R3),
+    USB emulation (UsbEmu3..32), and chipset port (Port 3..20) entries while preserving
+    the first `keep_head` (default 2) concrete representatives and 100% of unique schemas.
+    """
+    seen_counts: Dict[Tuple[str, str, str], int] = {}
+    last_kept: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
+    out: List[Dict[str, Any]] = []
+
+    for item in items:
+        tmpl = _build_array_compaction_template(
+            str(item.get("prompt") or item.get("field") or ""),
+            str(item.get("breadcrumb") or ""),
+        )
+        if tmpl is None:
+            out.append(item)
+            continue
+        vs_key = str(item.get("cmo_section") or item.get("varstore") or "")
+        op_key = str(item.get("op") or item.get("type") or "")
+        g_key = (vs_key, op_key, tmpl)
+        cnt = seen_counts.get(g_key, 0) + 1
+        seen_counts[g_key] = cnt
+        if cnt <= keep_head:
+            cloned = dict(item)
+            last_kept[g_key] = cloned
+            out.append(cloned)
+        else:
+            rep = last_kept[g_key]
+            rep["compacted_extra_repeats"] = int(rep.get("compacted_extra_repeats", 0)) + 1
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -499,7 +674,13 @@ def parse_hii_ifr_package(
             vs_guid = str(uuid.UUID(bytes_le=body[2:18]))
             vs_id, vs_sz = struct.unpack_from("<HH", body, 18)
             vs_name = body[22:].split(b"\x00")[0].decode("ascii", errors="ignore")
-            varstores[vs_id] = {"id": vs_id, "name": vs_name, "guid": vs_guid, "size": vs_sz}
+            varstores[vs_id] = {
+                "id": vs_id,
+                "name": vs_name,
+                "cmo_section": resolve_cmo_varstore_name(vs_name),
+                "guid": vs_guid,
+                "size": vs_sz,
+            }
 
         elif op == 0x26 and length >= 25:  # EFI_IFR_VARSTORE_EFI
             vs_id = struct.unpack_from("<H", body, 2)[0]
@@ -511,11 +692,18 @@ def parse_hii_ifr_package(
             else:
                 vs_sz = 0
                 vs_name = body[24:].split(b"\x00")[0].decode("ascii", errors="ignore")
-            varstores[vs_id] = {"id": vs_id, "name": vs_name or f"EFI_{vs_id}", "guid": vs_guid, "size": vs_sz}
+            eff_vs_name = vs_name or f"EFI_{vs_id}"
+            varstores[vs_id] = {
+                "id": vs_id,
+                "name": eff_vs_name,
+                "cmo_section": resolve_cmo_varstore_name(eff_vs_name),
+                "guid": vs_guid,
+                "size": vs_sz,
+            }
 
         elif op in (0x05, 0x06, 0x07, 0x1C) and length >= 13:
             prompt_id, help_id, q_id, vs_id, var_off, q_flags = struct.unpack_from("<HHHHHB", body, 2)
-            vs_meta = varstores.get(vs_id, {"name": f"VS_{vs_id}", "guid": "", "size": 0})
+            vs_meta = varstores.get(vs_id, {"name": f"VS_{vs_id}", "cmo_section": None, "guid": "", "size": 0})
             op_name = {0x05: "OneOf", 0x06: "CheckBox", 0x07: "Numeric", 0x1C: "String"}[op]
             width = 1
             min_v: Optional[int] = None
@@ -556,6 +744,7 @@ def parse_hii_ifr_package(
                 "form_id": _active_form_id(),
                 "varstore_id": vs_id,
                 "varstore": vs_meta["name"],
+                "cmo_section": vs_meta.get("cmo_section") or resolve_cmo_varstore_name(vs_meta["name"]),
                 "varstore_guid": vs_meta["guid"],
                 "varstore_size": vs_meta["size"],
                 "offset": var_off,
@@ -726,7 +915,17 @@ def extract_hii_database(
                             and not APU_VARSTORE_REGEX.search(q["formset_title"])
                         ]
                     if active_varstores:
-                        qs = [q for q in qs if q["varstore"] in active_varstores]
+                        resolved_active_cmo = {
+                            c for c in (resolve_cmo_varstore_name(v) for v in active_varstores) if c
+                        }
+                        lower_active = {v.lower() for v in active_varstores}
+                        qs = [
+                            q
+                            for q in qs
+                            if q["varstore"] in active_varstores
+                            or q["varstore"].lower() in lower_active
+                            or (q.get("cmo_section") and q["cmo_section"] in resolved_active_cmo)
+                        ]
                     if qs:
                         fs_summary = dict(fs_parsed)
                         fs_summary["string_count"] = len(en_strings)
@@ -741,6 +940,7 @@ def extract_hii_database(
     return {
         "firmware_stats": fw_stats,
         "filter_apu": filter_apu,
+        "varstore_cmo_map": dict(HII_TO_CMO_VARSTORE_MAP),
         "formset_count": len(formsets),
         "question_count": len(all_questions),
         "formsets": formsets,
@@ -893,42 +1093,73 @@ def search_hii_questions(
     filter_apu: bool = False,
     visible_only: bool = False,
     limit: int = 50,
+    settings_txt_data: Optional[Dict[str, Any]] = None,
+    present_in_settings_txt: bool = False,
+    compact_arrays: bool = False,
 ) -> List[Dict[str, Any]]:
     q_re = re.compile(query, re.I) if query else None
     vs_re = re.compile(varstore, re.I) if varstore else None
+    vs_target_cmo = resolve_cmo_varstore_name(varstore) if varstore else None
     fm_re = re.compile(form, re.I) if form else None
+    by_prompt_norm = (
+        settings_txt_data.get("by_prompt_norm", {}) if isinstance(settings_txt_data, dict) else {}
+    )
 
     hits: List[Dict[str, Any]] = []
-    for item in hii_db.get("questions", []):
-        if visible_only and item.get("suppressed"):
+    for raw_item in hii_db.get("questions", []):
+        if visible_only and raw_item.get("suppressed"):
             continue
+        raw_vs = str(raw_item.get("varstore", ""))
+        cmo_sec = raw_item.get("cmo_section") or resolve_cmo_varstore_name(raw_vs)
         if filter_apu and (
-            APU_VARSTORE_REGEX.search(item.get("varstore", ""))
-            or APU_VARSTORE_REGEX.search(item.get("formset_title", ""))
+            APU_VARSTORE_REGEX.search(raw_vs)
+            or APU_VARSTORE_REGEX.search(str(raw_item.get("formset_title", "")))
         ):
             continue
-        if offset is not None and item.get("offset") != offset:
+        if offset is not None and raw_item.get("offset") != offset:
             continue
-        if vs_re and not vs_re.search(item.get("varstore", "")):
-            continue
-        if fm_re and not fm_re.search(item.get("breadcrumb", "")):
+        if vs_re:
+            vs_match = bool(vs_re.search(raw_vs)) or bool(cmo_sec and vs_re.search(str(cmo_sec)))
+            if not vs_match and vs_target_cmo and cmo_sec == vs_target_cmo:
+                vs_match = True
+            if not vs_match:
+                continue
+        if fm_re and not fm_re.search(str(raw_item.get("breadcrumb", ""))):
             continue
         if q_re:
-            opt_text = " ".join(o.get("label", "") for o in item.get("options", []))
+            opt_text = " ".join(o.get("label", "") for o in raw_item.get("options", []))
             haystack = " | ".join(
                 [
-                    item.get("prompt", ""),
-                    item.get("help", ""),
-                    item.get("breadcrumb", ""),
-                    item.get("varstore", ""),
+                    str(raw_item.get("prompt", "")),
+                    str(raw_item.get("help", "")),
+                    str(raw_item.get("breadcrumb", "")),
+                    raw_vs,
+                    str(cmo_sec or ""),
                     opt_text,
                 ]
             )
             if not q_re.search(haystack):
                 continue
+
+        item = dict(raw_item)
+        item["cmo_section"] = cmo_sec
+        if settings_txt_data is not None:
+            p_norm = _normalize_prompt_key(str(item.get("prompt", "")))
+            in_txt = p_norm in by_prompt_norm
+            item["in_settings_txt"] = in_txt
+            if in_txt:
+                item["settings_txt_labels"] = by_prompt_norm[p_norm]
+            if present_in_settings_txt and not in_txt:
+                continue
+
         hits.append(item)
-        if limit > 0 and len(hits) >= limit:
+        if not compact_arrays and limit > 0 and len(hits) >= limit:
             break
+
+    if compact_arrays:
+        hits = compact_repeated_questions(hits)
+        if limit > 0:
+            hits = hits[:limit]
     return hits
 
 
@@ -1108,15 +1339,54 @@ def _build_synthetic_cap_image() -> bytes:
 
 
 def run_self_test() -> int:
+    # 0) Verify canonical 11-VarStore CamelCase <-> .CMO section & short alias mapping
+    expected_aliases = {
+        "SetupLedData": "SETUP_LED_DATA",
+        "AMD_PBS_SETUP": "AMD_PBS_SETUP_OPTION",
+        "AsusQFanSetupData": "ASUS_QFAN_SETUP_DATA",
+        "UsbSupport": "USB_SUPPORT_SETUP",
+        "NetworkStackVar": "NETWORK_STACK",
+        "AsusHwmSetupOneof": "ASUS_HWM_SETUP_ONEOF",
+        "VARSTORE_OCMR_SETTINGS_NAME": "VARSTORE_OCMR_SETTINGS",
+        "AmdSetupRPL": "CBS_CONFIG",
+        "AodSetupRpl": "AOD_CONFIG_RPL",
+        "AMITSESETUP": "AMITSESETUP",
+        "OCMR": "VARSTORE_OCMR_SETTINGS",
+        "CBS": "CBS_CONFIG",
+        "AOD": "AOD_CONFIG_RPL",
+        "Setup": "SETUP_DATA",
+    }
+    for alias_k, exp_cmo in expected_aliases.items():
+        got_cmo = resolve_cmo_varstore_name(alias_k)
+        assert got_cmo == exp_cmo, f"Alias {alias_k!r} resolved to {got_cmo!r}, expected {exp_cmo!r}"
+        assert resolve_cmo_varstore_name(alias_k.lower()) == exp_cmo
+
+    assert resolve_hii_varstore_name("SETUP_LED_DATA") == "SetupLedData"
+    assert resolve_hii_varstore_name("AMD_PBS_SETUP_OPTION") == "AMD_PBS_SETUP"
+    assert resolve_hii_varstore_name("OCMR") == "VARSTORE_OCMR_SETTINGS_NAME"
+
     cap_bytes = _build_synthetic_cap_image()
 
     with tempfile.TemporaryDirectory(prefix="sf_hii_test_") as tmp:
         tmp_dir = pathlib.Path(tmp)
         cap_path = tmp_dir / "SYNTHETIC.CAP"
         dxe_dir = tmp_dir / "dxe_out"
+        hii_json_path = tmp_dir / "hii_db.json"
+        settings_txt_path = tmp_dir / "1_setting.txt"
         cap_path.write_bytes(cap_bytes)
 
-        # 1) Test extract-dxe
+        # Synthetic UTF-16LE (FF FE BOM) ASUS 1_setting.txt (excludes Zen 5 Curve Shaper on Zen 4)
+        utf16_lines = (
+            "[2026/12/13 10:07:34]\r\n"
+            "UCLK DIV1 MODE [UCLK=MEMCLK]\r\n"
+            "VDDSOC Voltage [1.20000]\r\n"
+        )
+        settings_txt_path.write_bytes(b"\xff\xfe" + utf16_lines.encode("utf-16-le"))
+        parsed_st = parse_asus_settings_txt(settings_txt_path.read_bytes())
+        assert parsed_st["entry_count"] == 2
+        assert parsed_st["by_prompt_norm"]["uclk div1 mode"] == ["UCLK=MEMCLK"]
+
+        # 1) Test extract-dxe (and CLI --json acceptance across all subcommands)
         manifest = extract_target_dxe_modules(cap_bytes, dxe_dir, source_path_str=str(cap_path))
         assert manifest["extracted_count"] == 2, f"Expected 2 DXEs, got {manifest['extracted_count']}"
         by_ui = {m["ui_name"]: m for m in manifest["modules"]}
@@ -1124,17 +1394,35 @@ def run_self_test() -> int:
         assert pathlib.Path(by_ui["ProfileData"]["pe32_path"]).is_file()
         assert by_ui["Setup"]["asus_0x68_descriptors_count"] == 1
 
+        p_chk = build_arg_parser()
+        ns_dxe = p_chk.parse_args(["extract-dxe", str(cap_path), "-o", str(dxe_dir), "--json"])
+        assert ns_dxe.json is True
+        ns_hii = p_chk.parse_args(["extract-hii", str(cap_path), "-o", str(hii_json_path), "--json"])
+        assert ns_hii.json is True
+        ns_src = p_chk.parse_args(
+            ["search-hii", str(cap_path), "-q", "UCLK", "--varstore", "OCMR", "--setting-txt", str(settings_txt_path), "--compact-arrays", "--json"]
+        )
+        assert ns_src.json is True and ns_src.compact_arrays is True
+
         # 2) Test extract-hii (without and with --filter-apu)
         db_all = extract_hii_database(cap_bytes, filter_apu=False)
         assert db_all["question_count"] == 5, f"Expected 5 questions, got {db_all['question_count']}"
+        assert db_all["varstore_cmo_map"]["SetupLedData"] == "SETUP_LED_DATA"
 
         db_filtered = extract_hii_database(cap_bytes, filter_apu=True)
         assert db_filtered["question_count"] == 4, "APU AmdSetupPHX filter failed"
 
-        # 3) Test search-hii breadcrumb, options, suppressed Numeric & String[20] (max_chars=20 -> 40B)
-        uclk_hits = search_hii_questions(db_filtered, query="UCLK DIV1")
+        # 3) Test search-hii breadcrumb, cmo_section alias lookup, options, suppressed Numeric & String[20]
+        uclk_hits = search_hii_questions(
+            db_filtered,
+            query="UCLK DIV1",
+            varstore="OCMR",
+            settings_txt_data=parsed_st,
+        )
         assert len(uclk_hits) == 1
         uh = uclk_hits[0]
+        assert uh["cmo_section"] == "VARSTORE_OCMR_SETTINGS"
+        assert uh["in_settings_txt"] is True
         assert uh["breadcrumb"] == "Extreme Tweaker > DRAM Timing Control"
         assert uh["offset"] == 0x072F and uh["width"] == 1
         assert uh["suppressed"] is False and uh["parent_form_suppressed"] is False
@@ -1150,8 +1438,13 @@ def run_self_test() -> int:
         vsoc_sup = [x for x in vsoc_all if x["suppressed"]]
         assert len(vsoc_sup) == 1 and vsoc_sup[0]["op"] == "Numeric" and vsoc_sup[0]["max"] == 270
 
-        # 4) Test SuppressIf propagation across parent EFI_IFR_REF (0x0F) to child Form 306 ("Curve Shaper")
-        cs_all = search_hii_questions(db_filtered, query="Curve Shaper", visible_only=False)
+        # 4) Test SuppressIf propagation & 1_setting.txt runtime suppression on child Form 306 ("Curve Shaper")
+        cs_all = search_hii_questions(
+            db_filtered,
+            query="Curve Shaper",
+            visible_only=False,
+            settings_txt_data=parsed_st,
+        )
         assert len(cs_all) == 1
         cs_q = cs_all[0]
         assert cs_q["form_id"] == 306
@@ -1159,8 +1452,20 @@ def run_self_test() -> int:
         assert cs_q["direct_suppressed"] is False
         assert cs_q["parent_form_suppressed"] is True
         assert cs_q["suppressed"] is True, "Parent SuppressIf on EFI_IFR_REF failed to propagate to Form 306"
+        assert cs_q["in_settings_txt"] is False
         cs_vis = search_hii_questions(db_filtered, query="Curve Shaper", visible_only=True)
         assert len(cs_vis) == 0, "Platform-hidden Form 306 leaked through visible_only=True"
+
+        # 5) Test --compact-arrays collapsing Core 2..5 while keeping Core 0..1 + unique questions
+        synth_repeats = [
+            {"varstore": "AmdSetupRPL", "cmo_section": "CBS_CONFIG", "op": "OneOf", "breadcrumb": "PBO > CO", "prompt": f"Core {i} Curve Optimizer Sign"}
+            for i in range(6)
+        ] + [
+            {"varstore": "SetupLedData", "cmo_section": "SETUP_LED_DATA", "op": "OneOf", "breadcrumb": "Onboard", "prompt": "Q-Code LED Function"}
+        ]
+        compacted = compact_repeated_questions(synth_repeats)
+        assert len(compacted) == 3, f"Expected 2 Core reps + 1 unique LED item, got {len(compacted)}"
+        assert compacted[1]["compacted_extra_repeats"] == 4
 
     print(
         json.dumps(
@@ -1173,6 +1478,8 @@ def run_self_test() -> int:
                 "efi_ifr_string_40b_verified": True,
                 "suppress_if_ref_propagation_verified": True,
                 "apu_formset_filter_verified": True,
+                "varstore_camelcase_cmo_aliases_verified": True,
+                "utf16le_settings_txt_and_compact_arrays_verified": True,
             },
             indent=2,
         )
@@ -1247,6 +1554,7 @@ def cmd_extract_hii(args: argparse.Namespace) -> int:
             "formset_count": db["formset_count"],
             "question_count": db["question_count"],
             "varstores": sorted({q["varstore"] for q in db["questions"]}),
+            "varstore_cmo_map": dict(HII_TO_CMO_VARSTORE_MAP),
         }
         if args.json:
             print(json.dumps(summary, indent=2))
@@ -1270,6 +1578,13 @@ def cmd_search_hii(args: argparse.Namespace) -> int:
     else:
         db = extract_hii_database(src_path.read_bytes(), filter_apu=args.filter_apu)
 
+    settings_txt_data: Optional[Dict[str, Any]] = None
+    if args.setting_txt:
+        st_path = pathlib.Path(args.setting_txt)
+        if not st_path.is_file():
+            raise SystemExit(f"Error: file not found: {st_path}")
+        settings_txt_data = parse_asus_settings_txt(st_path.read_bytes())
+
     off_val = int(args.offset, 0) if args.offset is not None else None
     hits = search_hii_questions(
         hii_db=db,
@@ -1280,20 +1595,36 @@ def cmd_search_hii(args: argparse.Namespace) -> int:
         filter_apu=args.filter_apu,
         visible_only=args.visible_only,
         limit=args.limit,
+        settings_txt_data=settings_txt_data,
+        present_in_settings_txt=args.present_in_settings_txt,
+        compact_arrays=args.compact_arrays,
     )
     hotkey = VENDOR_BIOS_SEARCH_HOTKEYS[args.vendor]
-    payload = {
+    payload: Dict[str, Any] = {
         "source": str(src_path.resolve()),
         "bios_search_hotkey": hotkey,
+        "varstore_cmo_map": dict(HII_TO_CMO_VARSTORE_MAP),
         "match_count": len(hits),
         "matches": hits,
     }
+    if settings_txt_data is not None:
+        payload["settings_txt_entries"] = settings_txt_data["entry_count"]
+
     if args.json:
         print(json.dumps(payload, indent=2, ensure_ascii=False))
     else:
         print(f"HII/IFR Search Matches: {len(hits)} (In-BIOS Search Hotkey: {hotkey})")
         for h in hits:
             sup_tag = " [SUPPRESSED]" if h.get("suppressed") else ""
+            vis_tag = ""
+            if "in_settings_txt" in h:
+                vis_tag = " [1_setting:YES]" if h["in_settings_txt"] else " [1_setting:NO]"
+            rep_tag = (
+                f" [+{h['compacted_extra_repeats']} repeats]"
+                if h.get("compacted_extra_repeats")
+                else ""
+            )
+            cmo_tag = f"->{h['cmo_section']}" if h.get("cmo_section") and h["cmo_section"] != h["varstore"] else ""
             rng = ""
             if h["op"] == "Numeric" and h["min"] is not None:
                 rng = f" range=[{h['min']}..{h['max']} step={h['step']}]"
@@ -1303,8 +1634,8 @@ def cmd_search_hii(args: argparse.Namespace) -> int:
                     opts += ", ..."
                 rng = f" options=({opts})"
             print(
-                f"  - [{h['varstore']}@{h['offset_hex']} w={h['width']}B qid={h['question_id_hex']}] "
-                f"{h['op']}{sup_tag}: {h['prompt']!r}"
+                f"  - [{h['varstore']}{cmo_tag}@{h['offset_hex']} w={h['width']}B qid={h['question_id_hex']}] "
+                f"{h['op']}{sup_tag}{vis_tag}{rep_tag}: {h['prompt']!r}"
             )
             print(f"    Menu Path : {h.get('breadcrumb') or h.get('form_title')}")
             if rng:
@@ -1319,13 +1650,19 @@ def build_arg_parser() -> argparse.ArgumentParser:
         prog="bios_firmware_hii.py",
         description=(
             "SiliconForge Universal UEFI (.CAP/.ROM/.BIO) LZMA Firmware Volume, PE32+ DXE, "
-            "and HII/IFR JSON Extractor (companion to REA MCP)."
+            "and HII/IFR JSON Extractor (companion to REA MCP, v1.0.4)."
         ),
     )
     parser.add_argument(
         "--self-test",
         action="store_true",
         help="Run offline synthetic LZMA FV + FFSv2 + PE32+ + HII/IFR unit test and exit 0.",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        default=False,
+        help="Output structured JSON.",
     )
     sub = parser.add_subparsers(dest="subcommand")
 
@@ -1345,7 +1682,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     p_dxe.add_argument("--pattern", help="Custom regex filter over UI name, GUID, or module strings.")
     p_dxe.add_argument("--all-pe", action="store_true", help="Extract every PE32+/TE module in the image.")
-    p_dxe.add_argument("--json", action="store_true", help="Print JSON manifest to stdout.")
+    p_dxe.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Print JSON manifest to stdout.")
 
     p_hii = sub.add_parser(
         "extract-hii",
@@ -1359,8 +1696,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Exclude non-desktop APU FormSets/VarStores (PHX/STX/KRK) on desktop AM5 images.",
     )
-    p_hii.add_argument("--active-varstores", help="Comma-separated list of VarStore names to retain.")
-    p_hii.add_argument("--json", action="store_true", help="Print JSON summary when --output is set.")
+    p_hii.add_argument("--active-varstores", help="Comma-separated list of VarStore names or aliases to retain.")
+    p_hii.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Print JSON summary when --output is set.")
 
     p_src = sub.add_parser(
         "search-hii",
@@ -1376,7 +1713,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Path to HII JSON or .CAP / .ROM / .BIO firmware image.",
     )
     p_src.add_argument("-q", "--query", help="Regex or substring query matching prompt, help, menu, or options.")
-    p_src.add_argument("--varstore", help="Filter by VarStore name regex/substring.")
+    p_src.add_argument("--varstore", help="Filter by HII VarStore, .CMO section, or short alias (OCMR/CBS/AOD/Setup).")
     p_src.add_argument("--offset", help="Filter by exact VarOffset (int or hex e.g. 0x072F).")
     p_src.add_argument("--form", help="Filter by menu breadcrumb regex/substring.")
     p_src.add_argument(
@@ -1385,10 +1722,26 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default="auto",
         help="Board vendor for in-BIOS search hotkey guidance.",
     )
+    p_src.add_argument(
+        "--setting-txt",
+        "--settings-txt",
+        dest="setting_txt",
+        help="Optional ASUS Ctrl+F2 1_setting.txt (UTF-16LE/UTF-8) for runtime CPU-generation visibility checks.",
+    )
+    p_src.add_argument(
+        "--present-in-settings-txt",
+        action="store_true",
+        help="Retain only questions actively present in --setting-txt.",
+    )
+    p_src.add_argument(
+        "--compact-arrays",
+        action="store_true",
+        help="Collapse repetitive multi-core (Core 2..63), P-state/Rank, USB emulation, and port array entries.",
+    )
     p_src.add_argument("--filter-apu", action="store_true", help="Filter out APU (PHX/STX/KRK) items.")
     p_src.add_argument("--visible-only", action="store_true", help="Hide SuppressIf hidden backing items.")
     p_src.add_argument("--limit", type=int, default=50, help="Max results to return (0 = unlimited).")
-    p_src.add_argument("--json", action="store_true", help="Output structured JSON.")
+    p_src.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Output structured JSON.")
 
     return parser
 
