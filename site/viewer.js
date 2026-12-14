@@ -3,6 +3,8 @@
   const scene = document.querySelector('.scene')
   const sheet = document.querySelector('.hero')
   const story = document.querySelector('.assembly-story')
+  const panel = document.querySelector('.assembly-frame')
+  const header = panel.querySelector('header')
   const language = document.querySelector('.language')
   const destination = language.getAttribute('href')
   const { searchParams } = new URL(location.href)
@@ -94,8 +96,12 @@
   }
   let motionEnabled
   const initial = [0.61, 0.395, 1, 1, 0]
-  const closed = [0.63, 0.77, 0, 1, 0]
+  const closed = [-0.23, 1.04, 0, 1, 0]
   const clamp = (n, a, b) => Math.min(b, Math.max(a, n))
+  function smoothstep(x, lo = 0, hi = 1) {
+    const t = clamp((x - lo) / (hi - lo), 0, 1)
+    return t * t * (3 - 2 * t)
+  }
   const fraction = Number(searchParams.get('space'))
   let customSpace = searchParams.has('space') && fraction >= 0 && fraction <= 100
   let active = -1,
@@ -107,6 +113,8 @@
     const svg = 'http://www.w3.org/2000/svg'
     const path = document.createElementNS(svg, 'path')
     const point = document.createElementNS(svg, 'circle')
+    path.setAttribute('pathLength', '1')
+    path.setAttribute('stroke-dasharray', '1')
     diagram.append(path, point)
     return { path, point }
   })
@@ -134,7 +142,6 @@
       state[3] < 1.2 &&
       state[1] < 0.68
     diagram.style.visibility = visible ? 'visible' : 'hidden'
-    diagram.style.opacity = clamp((state[2] - 0.42) / 0.32, 0, 1)
     if (!visible) return
     const bounds = canvas.getBoundingClientRect(),
       box = scene.getBoundingClientRect()
@@ -145,6 +152,9 @@
       const endX = b.left - box.left + 4,
         endY = b.top - box.top + b.height / 2
       const { path, point } = labels[i]
+      const reveal = lineReveal(i)
+      path.setAttribute('stroke-dashoffset', 1 - reveal)
+      point.style.opacity = Math.min(1, 3 * reveal)
       point.setAttribute('cx', startX)
       point.setAttribute('cy', startY)
       point.setAttribute('r', i === active ? 5.5 : 3.6)
@@ -158,14 +168,39 @@
   }
   const still = document.querySelector('.still')
   const initialSources = still.srcset
+  const stacked = matchMedia('(max-width: 820px)')
+  let hovered = -1
+  function highlight(index) {
+    if (hovered === index) return
+    hovered = index
+    marks.forEach((mark, i) => {
+      mark.classList.toggle('pointed', i === index)
+      labels[i].point.classList.toggle('pointed', i === index)
+      labels[i].path.classList.toggle('pointed', i === index)
+    })
+  }
+  function lineReveal(i) {
+    if (dialog.open || !motionEnabled || active >= 0 || customSpace || stacked.matches) return 1
+    const start = 0.51 + (3 - i) * 0.074
+    return smoothstep(state[2], start, start + 0.24)
+  }
   function draw() {
     setPacked(dialog.open && state[2] < 0.13 && active === -1)
+    if (state[2] < 0.96) highlight(-1)
+    // Reclaim the callouts' space as the cover closes.
+    if (!dialog.open && !stacked.matches)
+      stage.style.setProperty('--center-shift', 8 * (1 - smoothstep(state[2], 0.25, 0.85)) + '%')
+    marks.forEach((mark, i) => {
+      const fade = mark === document.activeElement ? 1 : smoothstep(lineReveal(i), 0.44, 1)
+      mark.style.opacity = fade
+      mark.style.visibility = fade === 0 ? 'hidden' : ''
+    })
     if (model) annotate(model.render(...state, isolated ? active : -1))
     else {
       const k = Math.round(state[2] * 4)
       if (k !== 4 && still.srcset) still.removeAttribute('srcset')
       else if (k === 4 && !still.srcset) still.srcset = initialSources
-      const url = k === 4 ? '/kit.webp' : '/phase-' + k + '.webp'
+      const url = k === 4 ? '/kit.webp?v=3' : '/phase-' + k + '.webp?v=3'
       if (still.getAttribute('src') !== url) still.src = url
       if (k === 4) {
         const b = canvas.getBoundingClientRect(),
@@ -187,13 +222,12 @@
     cancelAnimationFrame(scrollFrame)
     scrollFrame = 0
   }
-  function animate(next, duration = 620, done) {
+  function animate(next, duration = 620) {
     stopMotion()
     if (!model) {
       state = next
       draw()
       sync()
-      done?.()
       return
     }
     const start = performance.now(),
@@ -207,7 +241,6 @@
       else {
         state = next
         sync()
-        done?.()
       }
     }
     tick(start)
@@ -313,7 +346,7 @@
     if (!ready)
       ready = new Promise((resolve) => {
         const script = document.createElement('script')
-        script.src = '/assembly.min.js'
+        script.src = '/assembly.min.js?v=3'
         script.onload = () => {
           try {
             interactive()
@@ -334,19 +367,43 @@
   controls.hidden = false
   enlarge.hidden = false
   const stage = scene.querySelector('.stage')
+  function pickAt(x, y) {
+    const r = canvas.getBoundingClientRect()
+    return model.pick((x - r.left) / r.width, (y - r.top) / r.height)
+  }
+  let probe
+  function clearHighlight() {
+    cancelAnimationFrame(probe)
+    highlight(-1)
+  }
+  stage.addEventListener('pointerleave', clearHighlight)
+  for (const [index, mark] of marks.entries()) {
+    mark.addEventListener('pointerenter', () => highlight(index))
+    mark.addEventListener('pointerleave', clearHighlight)
+  }
   for (const area of [scene, controls]) {
     for (const event of ['pointermove', 'pointerdown', 'focusin', 'keydown'])
       area.addEventListener(event, loadModel, { once: true, passive: true })
   }
   stage.addEventListener('pointerdown', (e) => {
     if (!e.isPrimary || e.button !== 0) return
+    clearHighlight()
     stopMotion()
     loadModel()
     stage.setPointerCapture(e.pointerId)
     drag = { x: e.clientX, y: e.clientY, a: state[0], b: state[1], moved: false }
   })
   stage.addEventListener('pointermove', (e) => {
-    if (!drag || !e.isPrimary) return
+    if (!e.isPrimary) return
+    if (!drag) {
+      if (model && e.pointerType === 'mouse' && state[2] >= 0.96 && !isolated) {
+        cancelAnimationFrame(probe)
+        probe = requestAnimationFrame(() => {
+          if (model && !drag && state[2] >= 0.96) highlight(pickAt(e.clientX, e.clientY))
+        })
+      }
+      return
+    }
     const x = e.clientX - drag.x,
       y = e.clientY - drag.y
     if (Math.abs(x) + Math.abs(y) < 5 && !drag.moved) return
@@ -369,8 +426,7 @@
     if (tap) {
       await loadModel()
       if (!model) return
-      const r = canvas.getBoundingClientRect()
-      const picked = model.pick((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height)
+      const picked = pickAt(e.clientX, e.clientY)
       if (picked >= 0) select(picked === active ? -1 : picked)
     }
   })
@@ -403,38 +459,67 @@
     animate(initial.slice(), 980)
   }
 
-  // The browser owns scrolling. Only the short sticky section drives the camera.
+  // The story is one viewport plus a finite run of native scroll. On phones
+  // any overflow above the model scrolls away before the frame pins.
   let scrollFrame = 0
-  let travel = 1
+  let pinAt = 0
+  let releaseAt = 1
   let previousY = window.scrollY
   let packedScale
   function measure() {
     if (dialog.open) return
     packedScale = Number(getComputedStyle(stage).getPropertyValue('--packed-scale')) || 1
-    const height = sheet.offsetHeight
-    // On a short phone, let a complete block of text leave before pinning the model.
-    let top = 0
-    const overflow = height - window.innerHeight
-    if (overflow > 0 && scene.offsetTop > 0) {
-      const offer = sheet.querySelector('.offer')
-      const breaks = ['p', '.cta'].map((selector) =>
-        offer.offsetTop + offer.querySelector(selector).offsetTop - 12)
-      top = -(breaks.find((y) => y >= overflow) ?? scene.offsetTop)
+    const viewport = document.documentElement.clientHeight
+    let lead = 0
+    if (stacked.matches && scene.offsetTop > 0) {
+      const overflow = header.offsetHeight + sheet.offsetHeight - viewport
+      if (overflow > 0) {
+        const offer = sheet.querySelector('.offer')
+        const breaks = ['h1', 'p', '.cta'].map((selector) =>
+          header.offsetHeight + offer.offsetTop + offer.querySelector(selector).offsetTop - 12)
+        lead = breaks.find((y) => y >= overflow) ?? header.offsetHeight + scene.offsetTop
+      }
     }
-    sheet.style.setProperty('--pin-top', top + 'px')
-    travel = Math.max(1, story.offsetTop + story.offsetHeight - height - top)
+    panel.style.setProperty('--lead', lead + 'px')
+    const pin = Math.max(0, panel.offsetHeight - viewport)
+    panel.style.setProperty('--pin', -pin + 'px')
+    pinAt = story.offsetTop + pin
+    releaseAt = Math.max(pinAt + 1, story.offsetTop + story.offsetHeight - viewport)
   }
-  function pose() {
-    const t = clamp(window.scrollY / travel, 0, 1)
-    const ease = t * t * (3 - 2 * t)
-    const arc = Math.sin(Math.PI * ease)
+  // The renderer opens the three physical gaps at different points along this
+  // path. Keep the camera on one arc, so reversing scroll retraces it exactly.
+  function assemblyPose(open, turn = smoothstep(open)) {
     return [
-      initial[0] + 0.32 * arc + (closed[0] - initial[0]) * ease,
-      initial[1] + (closed[1] - initial[1]) * ease,
-      1 - ease,
-      1 - (1 - packedScale) * ease - 0.025 * arc,
+      closed[0] + (initial[0] - closed[0]) * turn,
+      closed[1] + (initial[1] - closed[1]) * turn,
+      open,
+      packedScale + (1 - packedScale) * smoothstep(open, 0.1, 1),
       0,
     ]
+  }
+  function pose() {
+    const travel = releaseAt - pinAt
+    const start = pinAt * 0.55
+    const finish = pinAt + travel * 0.84
+    return assemblyPose(1 - clamp((window.scrollY - start) / (finish - start), 0, 1))
+  }
+  function openCartridge() {
+    if (!model || !motionEnabled) {
+      state = initial.slice()
+      draw()
+      return
+    }
+    // First turn the printed cover into the light, then lift the trays.
+    const start = performance.now()
+    function tick(now) {
+      const t = clamp((now - start) / 1780, 0, 1)
+      const open = clamp((t - 0.135) / 0.865, 0, 1)
+      state = assemblyPose(open, smoothstep(t, 0, 0.89))
+      draw()
+      if (t < 1) frame = requestAnimationFrame(tick)
+      else sync()
+    }
+    frame = requestAnimationFrame(tick)
   }
   function followScroll() {
     if (!motionEnabled || dialog.open || drag || scrollFrame) return
@@ -444,9 +529,10 @@
     function step(now) {
       scrollFrame = 0
       const target = pose()
-      const amount = 1 - Math.exp(-clamp(now - last, 8, 80) / 62)
+      const amount = 1 - Math.exp(-clamp(now - last, 4, 80) / 42)
       last = now
-      const settled = state.every((v, i) => Math.abs(v - target[i]) < 0.001)
+      const settled = window.scrollY >= releaseAt ||
+        state.every((v, i) => Math.abs(v - target[i]) < 0.001)
       state = settled ? target : state.map((v, i) => v + (target[i] - v) * amount)
       draw()
       if (!settled) scrollFrame = requestAnimationFrame(step)
@@ -456,7 +542,7 @@
   }
   function onScroll() {
     const y = window.scrollY
-    const away = previousY >= travel && y >= travel
+    const away = previousY >= releaseAt && y >= releaseAt
     previousY = y
     if (away || !motionEnabled || dialog.open) return
     followScroll()
@@ -469,12 +555,8 @@
   }
   function updateMotion() {
     motionEnabled = !reduced.matches || optedIn
-    motion.hidden = !reduced.matches
-    motion.setAttribute('aria-pressed', String(motionEnabled))
-    motion.setAttribute('aria-label', ru ? 'Анимация при прокрутке' : 'Scroll animation')
-    motion.title = motionEnabled
-      ? ru ? 'Отключить анимацию' : 'Disable animation'
-      : ru ? 'Включить анимацию' : 'Enable animation'
+    motion.parentElement.hidden = !reduced.matches
+    motion.checked = motionEnabled
     story.classList.toggle('scrolling', motionEnabled)
     measure()
   }
@@ -486,26 +568,22 @@
     draw()
     if (motionEnabled) loadModel()
   }
-  motion.addEventListener('click', async () => {
-    optedIn = !optedIn
+  motion.addEventListener('change', () => {
+    optedIn = motion.checked
     try {
       if (optedIn) localStorage.setItem(motionKey, 'on')
       else localStorage.removeItem(motionKey)
     } catch {
-      // The toggle still works for this page.
+      // The setting still works for this page.
     }
     changeMotion()
-    if (!motionEnabled) return
-    await loadModel()
-    if (model && motionEnabled && !window.scrollY && !dialog.open && active < 0 && !drag && !customSpace)
-      animate([closed[0], closed[1], 0, packedScale, 0], 720, () => animate(initial.slice(), 1000))
   })
   reduced.addEventListener('change', changeMotion)
   story.classList.add('enhanced')
   updateMotion()
   const intro = motionEnabled && !customSpace && active < 0 && window.scrollY === 0 &&
     ['', '#start', '#main'].includes(location.hash)
-  if (intro) state = [closed[0], closed[1], 0, packedScale, 0]
+  if (intro) state = assemblyPose(0)
   else if (motionEnabled && !customSpace && active < 0) state = pose()
   const observer = new ResizeObserver(onLayout)
   observer.observe(scene)
@@ -520,7 +598,7 @@
   if (motionEnabled) {
     loadModel().then(() => {
       if (intro && !window.scrollY && !dialog.open && active < 0 && !drag && !scrollFrame)
-        animate(initial.slice(), 1350)
+        openCartridge()
     })
   }
   draw()

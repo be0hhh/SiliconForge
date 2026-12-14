@@ -30,7 +30,7 @@
 <meta name="twitter:image:alt" content="SiliconForge for Windows 10 and 11. One skill. Your entire PC.">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any">
 <link rel="icon" href="/favicon.png" type="image/png" sizes="64x64">
-<link rel="stylesheet" href="/page.css?v=2">
+<link rel="stylesheet" href="/page.css?v=3">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -64,11 +64,14 @@
 }
 </script>
 <script defer src="/actions.js"></script>
-<script defer src="/viewer.js?v=2"></script>
+<script defer src="/viewer.js?v=3"></script>
 <noscript><link rel="stylesheet" href="/noscript.css"></noscript>
 </head>
 <body id="start">
 <a class="skip" href="#main">Skip to content</a>
+<main>
+<div class="assembly-story">
+<div class="assembly-frame">
 <header class="page">
  <a class="word" href="#start"><img src="/lockup.svg" width="254" height="32" alt="SiliconForge"></a>
  <nav aria-label="Contents">
@@ -78,9 +81,7 @@
  </nav>
  <div class="go"><a href="https://github.com/decoded-brain/SiliconForge">GitHub <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a><a class="language" href="/ru/" hreflang="ru" lang="ru" aria-label="RU · Русский">RU</a></div>
 </header>
-<main id="main">
-<div class="assembly-story">
-<section class="page hero" aria-label="SiliconForge">
+<section id="main" class="page hero" aria-label="SiliconForge">
  <div class="offer">
   <h1>One skill.<br>Your entire PC.</h1>
   <p>Tell your AI agent what you want to improve. SiliconForge gives it the tools to check your PC and build a tuning plan. Skip the hunt through tutorials and forums.</p>
@@ -90,15 +91,12 @@
  <div class="scene">
   <div class="stage">
     <picture>
-     <source media="(scripting: enabled) and (prefers-reduced-motion: no-preference)" srcset="/phase-0.webp">
-     <img class="still" src="/kit.webp" srcset="/small.webp 780w, /kit.webp 1600w" sizes="(max-width:820px) 100vw, 53vw" fetchpriority="high" alt="An exploded skill cartridge containing a guidebook, video, diagnostic instrument and action plan." width="1600" height="1600">
+     <source media="(scripting: enabled) and (prefers-reduced-motion: no-preference)" srcset="/phase-0.webp?v=3">
+     <img class="still" src="/kit.webp?v=3" srcset="/small.webp?v=3 780w, /kit.webp?v=3 1600w" sizes="(max-width:820px) 100vw, 53vw" fetchpriority="high" alt="An exploded skill cartridge containing a guidebook, video, diagnostic instrument and action plan." width="1600" height="1600">
     </picture>
     <canvas aria-hidden="true" role="img" aria-label="Interactive model. Drag or use arrow keys to rotate. Home resets the camera." tabindex="-1"></canvas>
   </div>
   <svg class="leaders" aria-hidden="true"></svg>
-  <button class="motion" type="button" hidden>
-   <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3 16 10 5 17Z"/><path d="M7 4V16M13 4V16"/></svg>
-  </button>
   <button class="enlarge" aria-label="Inspect in full screen" hidden><svg aria-hidden="true" viewBox="0 0 20 20" class="icon"><path d="M3 8V3H8M12 3H17V8M3 12V17H8M12 17H17V12"/></svg></button>
 
   <div class="parts" hidden role="group" aria-label="Inspect a layer">
@@ -118,6 +116,7 @@
   <button class="clear" hidden aria-label="Close detail"><svg aria-hidden="true" viewBox="0 0 20 20" class="icon"><path d="M4 4l12 12M4 16 16 4"/></svg></button>
  </div>
 </section>
+</div>
 </div>
 
 <section class="cases" id="cases">
@@ -225,7 +224,7 @@
  <div class="page">
  <div><h2>What your<br>agent does.</h2>
   <p class="deck">Before you download a collection of utilities or pay for a tune-up, ask your AI agent. SiliconForge helps it check which advice actually applies to your PC.</p>
-  <img src="/phase-0.webp" alt="The four layers fit together in one SiliconForge cartridge for Windows." width="1024" height="1024" loading="lazy">
+  <img src="/phase-0.webp?v=3" alt="The four layers fit together in one SiliconForge cartridge for Windows." width="1024" height="1024" loading="lazy">
  </div>
  <div class="steps"><ol>
  <li><h3>Understand the whole PC</h3><p>Your agent checks hardware, Windows, USB, boot drives, the network and traces of past tweaks without changing PC settings. Then it asks how you use the PC.</p></li>
@@ -257,7 +256,7 @@
 </section>
 </main>
 <dialog aria-label="Inside SiliconForge">
-  <div class="toolbar"><strong>SiliconForge</strong><span>Drag to rotate · Select a part</span><button class="dismiss" aria-label="Close"><svg aria-hidden="true" viewBox="0 0 20 20" class="icon"><path d="M4 4l12 12M4 16 16 4"/></svg></button></div>
+  <div class="toolbar"><strong>SiliconForge</strong><span>Drag to rotate · Select a part</span><label class="motion-setting" hidden><input type="checkbox" class="motion"> Scroll animation</label><button class="dismiss" aria-label="Close"><svg aria-hidden="true" viewBox="0 0 20 20" class="icon"><path d="M4 4l12 12M4 16 16 4"/></svg></button></div>
   <div class="spread">
    <div class="control" hidden>
     <div class="orientation"><button data-rotate="-1" aria-label="Rotate left"><svg aria-hidden="true" viewBox="0 0 20 20" class="icon"><path d="M8 4 2 10l6 6M2 10h16"/></svg></button><button data-home aria-label="Reset camera"><svg aria-hidden="true" viewBox="0 0 20 20" class="icon"><path d="M4 8a7 7 0 1 1 1 7M4 3v5h5"/></svg></button><button data-rotate="1" aria-label="Rotate right"><svg aria-hidden="true" viewBox="0 0 20 20" class="icon"><path d="M12 4l6 6-6 6M18 10H2"/></svg></button></div>
