@@ -5,7 +5,7 @@ license: MIT
 metadata:
   icon: memory
   logo: assets/logo.svg
-  version: "1.0.3"
+  version: "1.0.4"
 ---
 
 # SiliconForge (`silicon-forge`)
@@ -68,7 +68,8 @@ Inspect and report the critical invariants from the JSON output:
   - Flag active **VPN / tunnel (`WireGuard`/TUN/TAP) `InterfaceMetric` & `MTU`** overriding physical Ethernet metric with `OutboundPacketErrors > 0` or PPPoE/WAN fragmentation (`MTU > 1400`), enabled unused Wi-Fi adapters causing background scan DPCs while wired Ethernet is `Up`, and `.wslconfig` `networkingMode` (`NAT` vs `mirrored`).
   - Inspect physical NIC Class & NetAdapterCx WDF `D0` power posture (`Device Parameters\WDF\IdleInWorkingState`, Intel `*IdleRestriction`, `PnPCapabilities`, `*InterruptModeration`/`ITR`, `TxIntDelay`, `*ReceiveBuffers`, `*LsoV2*`, `*EEE`, `*FlowControl`), global `RSC`/`PacketCoalescingFilter`/`RSS`/`AutoTuningLevel`, and per-interface `TcpAckFrequency`/`TCPNoDelay`/`TcpDelAckTicks`.
 - **Split-Boot PCIe RefClk Lock (`pcie_refclk_locked`)**: When `IsSystem` (EFI System Partition) and `IsBoot` (Windows OS partition) reside on different physical disks or controllers, `pcie_refclk_locked` is `true` -- freeze `eCLK`, `BCLK`, `Spread Spectrum`, and `PCIe ASPM` at stock Auto to prevent `0xc000000f` boot desynchronization.
-- **Anti-Cheat, Virtualization, Storage & Tools**: Check `hvci_locked` (`vgk` / Riot Vanguard requires VBS/HVCI ON), WSL2/Docker/Hyper-V state, `HiberbootEnabled`, `ntfs_disable_8dot3`, true HAGS (`D3DKMTQueryAdapterInfo`), ReBAR, SSD free space (`< 20%` warning), TRIM (`DisableDeleteNotify == 0`), `MMAgent` (`MemoryCompression` vs `ApplicationLaunchPrefetching`), `SamsungRapid*.sys`, and installed tools (`OCCT`, `y-cruncher`, `MSI Afterburner`, `ZenTimings`, plus HVCI-safe `ZenStates-Core.dll` / `PawnIO` availability for optional ephemeral AMD dual-channel UMC/SPD/SMU telemetry).
+- **ISA Extensions, Elevated SMU Readiness & Orphan Onboard Devices**: Verify `avx512_os_xstate_enabled` (zero-elevation Win32 `GetEnabledXStateFeatures() & 0xE0 == 0xE0` confirming UEFI `AVX512 = Enabled` + OS XSTATE support without the broken `IsProcessorFeaturePresent(49)` ARM64 SDK constant), flag orphan `NB Azalia` PCIe HD-Audio devices (`AMD High Definition Audio` active with `0` audio endpoints when Raphael/Granite Ridge iGPU is disabled on a dGPU host), and distinguish `zenstates_pawnio_capable` (driver/DLL installed) from `smu_ready_in_current_shell` (`PawnIO` Ryzen SMN/SMU access requires an elevated Administrator shell, preventing non-elevated `CoreException` failures).
+- **Anti-Cheat, Virtualization, Storage & Tools**: Check `hvci_locked` (`vgk` / Riot Vanguard requires VBS/HVCI ON), WSL2/Docker/Hyper-V state, `HiberbootEnabled`, `ntfs_disable_8dot3`, true HAGS (`D3DKMTQueryAdapterInfo`), ReBAR, SSD free space (`< 20%` warning), TRIM (`DisableDeleteNotify == 0`), `MMAgent` (`MemoryCompression` vs `ApplicationLaunchPrefetching`), `SamsungRapid*.sys`, and installed tools (`OCCT`, `y-cruncher`, `MSI Afterburner`, `ZenTimings`, plus elevated `ZenStates-Core.dll` / `PawnIO` `smu_ready_in_current_shell` status for ephemeral AMD UMC/SPD/SMU telemetry).
 
 Confirm the user's primary **Usage Profile** before moving to Phase 2:
 
@@ -129,24 +130,25 @@ Load only the reference file(s) required for the active workflow.
 ### 3. UEFI / BIOS Tweaking, 11-Gate Patching & REA Multi-Vendor Binary Analysis
 
 1. Read [references/bios-uefi-rea-pipeline.md](references/bios-uefi-rea-pipeline.md).
-2. Enforce pre-flight hardware locks from Phase 1 (`pcie_refclk_locked` freezes `eCLK`/`BCLK`/`Spread Spectrum`/`PCIe ASPM`; preserve `SVM`/`VMX` for WSL2/Docker/HVCI/Vanguard; preserve `fTPM`/PTT, Secure Boot, and active PnP controllers). On elevated AMD Ryzen hosts where `ZenStates-Core.dll` (`PawnIO`) is detected, optionally run an **ephemeral read-only** dual-channel UMC (`Ch A` vs `Ch B` `tPHYRDL` skew), DDR5 SPD5118 temperature, and SMU per-core CO (`RSMU 0xD5`) check prior to BIOS planning.
+2. Enforce pre-flight hardware locks from Phase 1 (`pcie_refclk_locked` freezes `eCLK`/`BCLK`/`Spread Spectrum`/`PCIe ASPM`; preserve `SVM`/`VMX` for WSL2/Docker/HVCI/Vanguard; preserve `fTPM`/PTT, Secure Boot, and active PnP controllers). On elevated AMD Ryzen hosts where `smu_ready_in_current_shell` is `true` (`ZenStates-Core.dll` + `PawnIO` elevated), optionally run an **ephemeral read-only** dual-channel UMC (`Ch A` vs `Ch B` `tPHYRDL` skew), DDR5 SPD5118 temperature, and SMU per-core CO + PM Table (`$pt.Table`) check prior to BIOS planning. Always stage zero-POST-risk CPU/VRM/Fabric/`CBS` tweaks into an atomic `.CMO` checkpoint separate from experimental Class 2 DDR5 timing profiles.
 3. Route strictly by vendor tier:
    - **Tier 1 -- ASUS AMI Aptio V (`.CMO` / `.CMOS` + `1_setting.txt` + `.CAP`)**:
      1. Extract HII/IFR (`40B` `UINT16 String[20]` width & `SuppressIf`-propagated submenus) and `Setup` / `ProfileData` PE32+ DXEs from `.CAP`:
         ```powershell
-        python scripts/bios_firmware_hii.py extract-hii <BIOS.CAP> --out <scratch_hii.json>
+        python scripts/bios_firmware_hii.py extract-hii <BIOS.CAP> --out hii.json
         python scripts/bios_firmware_hii.py extract-dxe <BIOS.CAP> --out-dir <scratch_dxe>
         ```
-     2. Inspect the profile header/build token and verify 100% `#pragma pack(1)` struct-to-binary schema alignment:
+     2. Inspect the profile header/build token, verify 100% `#pragma pack(1)` struct-to-binary schema alignment, and run **3-way 11-VarStore triangulation** joining `.CMO` C-structs (`SetupLedData -> SETUP_LED_DATA`, `AMD_PBS_SETUP -> AMD_PBS_SETUP_OPTION`, `AsusQFanSetupData -> ASUS_QFAN_SETUP_DATA`, `UsbSupport`, `NetworkStackVar`), `.CAP` HII schemas, and UTF-16LE `1_setting.txt` runtime CPU visibility (filtering out runtime-suppressed Zen 5 items like `AI Cache Boost` / `Latency Under Load` on Zen 4):
         ```powershell
-        python scripts/bios_cmo_tool.py inspect <STOCK.CMOS>
-        python scripts/bios_cmo_tool.py verify-schema <STOCK.CMOS>
+        python scripts/bios_cmo_tool.py inspect <STOCK.CMO>
+        python scripts/bios_cmo_tool.py verify-schema <STOCK.CMO>
+        python scripts/bios_cmo_tool.py catalog --input <STOCK.CMO> --hii hii.json --setting-txt 1_setting.txt --compact-arrays --json
         ```
-     3. Verify `Setup.efi` `0x68`-byte descriptor scaling (using **REA `reverse-engineer-anything` MCP** `open_binary` / `procedure_pseudo_code` if offsets differ).
-     4. Apply the JSON patch specification across all **11 Fail-Closed Gates** (including **Gate 11**: blocking Class 1 pre-watchdog early-PMU DDRPHY/ODT/addressing POST-brick settings -- manual `ARdPtrInitVal`/`tPHYRDL`, `Crosshair Tweak`, `Bank Swap = Swap APU` on `>= 64 GB` Dual-Rank, and `tRFC < 160 ns` without explicit physical Hynix A-die confirmation because SPD5118 cannot distinguish 16Gb M-die from A-die; enforcing `<Timing>Ctrl` pairing, `OCMR` `W`/`A` vs `CBS`/`AOD` `mW`/`mA` PBO unit checks, and Class 2 UMC 1-group isolation under `Mem Over Clock Fail Count <= 2`):
+     3. Verify `Setup.efi` `0x68`-byte descriptor scaling (`MemOverclockFailCnt` `min=0` `step_1based`: human `2 -> stored 3 + "2"`; using **REA `reverse-engineer-anything` MCP** `open_binary` / `procedure_pseudo_code` if offsets differ).
+     4. Apply the JSON patch specification with `--hii hii.json` across all **11 Fail-Closed Gates** -- **Gate 6** verifies `expected_option_label` against `hii.json` to catch inverted-polarity booleans (`0 = Enabled` / `1 = Disabled` on `CBS_CONFIG` `Opcache Control` and `Streaming Stores Control`, plus non-monotonic `ASUS_QFAN_SETUP_DATA` `3=Manual` vs `4=Full Speed`), and **Gate 11** blocks disabling `Opcache`/`Streaming Stores` (`1`), blocks `ACPI SRAT L3 Cache As NUMA Domain = Enabled` on X3D, and blocks Class 1 pre-watchdog early-PMU DDRPHY/ODT/addressing POST-brick settings (manual `ARdPtrInitVal`/`tPHYRDL`, `Crosshair Tweak`, `Bank Swap = Swap APU` on `>= 64 GB` Dual-Rank, and `tRFC < 160 ns` without physical Hynix A-die confirmation; enforcing `<Timing>Ctrl` pairing, `OCMR` `W`/`A` vs `CBS`/`AOD` `mW`/`mA` PBO units, and Class 2 UMC 1-group isolation under `Mem Over Clock Fail Count <= 2`):
         ```powershell
-        python scripts/bios_cmo_tool.py patch <STOCK.CMOS> --spec <patch_spec.json> --out <TUNED.CMO>
-        python scripts/bios_cmo_tool.py diff <STOCK.CMOS> <TUNED.CMO>
+        python scripts/bios_cmo_tool.py patch <STOCK.CMO> --spec <patch_spec.json> --hii hii.json --out <TUNED.CMO>
+        python scripts/bios_cmo_tool.py diff <STOCK.CMO> <TUNED.CMO>
         ```
      5. If an experimental `.CMO` ever fails POST / requires `Clear CMOS`, immediately quarantine and flush it from the USB drive so it cannot be accidentally reloaded:
         ```powershell
@@ -159,47 +161,52 @@ Load only the reference file(s) required for the active workflow.
 
 ### 4. Safe GPU Overclocking, Undervolting & Fan Curves
 
-1. Read [references/overclocking-gpu.md](references/overclocking-gpu.md) and run `python scripts/stress_orchestrator.py check-tools` (ask before installing missing tools).
+1. Read [references/overclocking-gpu.md](references/overclocking-gpu.md) and run `python scripts/stress_orchestrator.py check-tools --json` (ask before installing missing tools).
 2. **NVIDIA GeForce (`VEN_10DE`) Automated Watchdog Pipeline**:
-   - Capture baseline telemetry (including NVAPI `FanCoolers` state; optional direct cooler control and `restore-fan-auto` back to VBIOS firmware auto are supported in `gpu_nvidia_oc.py`) and mandatory stock NVAPI backup:
+   - Capture baseline telemetry, unprivileged masked `ClockBoostMask[4:36]` -> `ClockBoostTable` VF readback (plus `nvlddmkm` Event `153` XML `$_.Properties` / `LiveKernelEvent` TDR diagnostics if investigating game hangs), and mandatory stock NVAPI backup:
      ```powershell
-     python scripts/gpu_nvidia_oc.py telemetry
+     python scripts/gpu_nvidia_oc.py telemetry --json
+     python scripts/gpu_nvidia_oc.py read-vf --json
+     python scripts/gpu_nvidia_oc.py diagnose-tdr --json
      python scripts/gpu_nvidia_oc.py backup --out stock_nvapi_backup.json
      ```
    - Run watchdog-supervised inline `nvcuda.dll` PTX sweeps (auto-restoring stock on timeout/TDR):
-     1. `python scripts/gpu_nvidia_oc.py sweep-vram --backup stock_nvapi_backup.json` -- 128-bit SplitMix integrity + `GB/s` GDDR ECC link-retry check + mandatory `P2 -> P0` `-400..-600 MHz` backoff guardband.
-     2. `python scripts/gpu_nvidia_oc.py sweep-core --backup stock_nvapi_backup.json` (and `apply-vf --backup stock_nvapi_backup.json` / `bench`) -- shapes the 127-point VF curve with a **zero-stretch horizontal UV plateau** (`v >= cap_mv`) and **partial-load 3D ceiling clamp** (`fracture_mhz - 90 MHz` across `>= 1015 mV` preventing light-load UE5 Vmin crashes).
+     1. `python scripts/gpu_nvidia_oc.py sweep-vram --backup stock_nvapi_backup.json` -- 128-bit SplitMix integrity + `GB/s` GDDR ECC link-retry check + mandatory `P2 -> P0` guardband (`400..1200 MHz`: `-400..-600 MHz` standard raster; **`-900..-1000 MHz` GDDR7 backoff** for DX12 `GPUUploadHeaps` + ReBAR + FrameGen workloads).
+     2. `python scripts/gpu_nvidia_oc.py sweep-core --backup stock_nvapi_backup.json --workload-mode dx12-tensor` (and `apply-vf --workload-mode dx12-tensor` / `--entry-offset-mhz` / `bench`) -- shapes the 127-point VF curve across **4 GPU Physics Guardrails**: zero-stretch horizontal UV plateau (`v >= cap_mv`), partial-load 3D ceiling clamp (`fracture_mhz - 90 MHz` raster; **`fracture_mhz - 200 MHz`** under `dx12-tensor` across `>= 1015 mV`), strict 127-point `F(V_i) >= F(V_{i-1})` monotonicity, and **Guardrail 4 proportional `795 -> 975 mV` mid-voltage knee ramp** preventing `850-965 mV` `DXGI_ERROR_DEVICE_HUNG` (`0x887A0006`) Vmin droop under concurrent DLSS 3/4 Transformer (`FP8/FP16` Tensor), Frame Generation, DX12 Async Compute, and Reflex Boost.
    - Generate standalone `gpu-3d-adaptive` (`20% -> 100%`) and standalone `gpu-vram` (`85%`) OCCT validation schedules (or combined `gpu-3d-vram`) and verify `WHEA == 0`:
      ```powershell
-     python scripts/stress_orchestrator.py occt-core-cycle-config --profile gpu-3d-adaptive
-     python scripts/stress_orchestrator.py occt-core-cycle-config --profile gpu-vram --vram-percent 85
-     python scripts/stress_orchestrator.py check-whea
+     python scripts/stress_orchestrator.py occt-core-cycle-config --profile gpu-3d-adaptive --json
+     python scripts/stress_orchestrator.py occt-core-cycle-config --profile gpu-vram --vram-percent 85 --json
+     python scripts/stress_orchestrator.py check-whea --json
      ```
-   - Stage validated profiles into MSI Afterburner `Profile3` / `Profile4` without touching `[Startup]` until verified and approved:
+   - Stage validated profiles into MSI Afterburner `Profile3` / `Profile4` (`discover_gpu_cfg` automatically excludes `VEN_0000` dummies and ranks the discrete GPU `.cfg` with `[Defaults].VFCurve` ahead of `126 B` `VEN_1002` AM5 iGPU stubs; supports `--stage-dir <DIR>` for non-elevated staging) without touching `[Startup]` until verified and approved:
      ```powershell
-     python scripts/afterburner_profile.py inspect
-     python scripts/afterburner_profile.py unlock-buttons
-     python scripts/afterburner_profile.py write-profile --slot 3 --offset-mhz <MHZ> --fracture-mhz <MHZ> --mem-offset-mhz <MHZ> --strip-sensor-polling
-     python scripts/afterburner_profile.py generate-apply-task --slot 3
+     python scripts/afterburner_profile.py inspect --json
+     python scripts/afterburner_profile.py unlock-buttons --json
+     python scripts/afterburner_profile.py write-profile --slot 3 --workload-mode dx12-tensor --offset-mhz <MHZ> --fracture-mhz <MHZ> --mem-offset-mhz <MHZ> --strip-sensor-polling --json
+     python scripts/afterburner_profile.py apply-live --slot 3 --resident-fan --json
+     python scripts/gpu_nvidia_oc.py read-vf --verify-slot Profile3 --json
+     python scripts/afterburner_profile.py generate-apply-task --slot 3 --json
      ```
-     Use zero-DPC apply-and-exit (`-Profile3 -q`) with VBIOS hardware auto fans, or resident `/s` mode when `--fan-curve` is active (`--strip-sensor-polling` sets `HwPollPeriod=2000`, `StartMinimized=1`, `NormalizedTotalPowerMonitoring=0`, `UnlockVoltageMonitoring=0`, and demotes non-GPU `Sources=` polling while preserving GPU temperature for `SwAutoFanControlCurve`).
-3. **AMD Radeon (`VEN_1002`) & Intel Arc (`VEN_8086`)**: Follow the Adrenalin/`ADLX`/Afterburner and Intel `IGCL` playbooks in [references/overclocking-gpu.md](references/overclocking-gpu.md), gated by `gpu-3d-adaptive` + `gpu-vram` + `check-whea`.
+     Use zero-DPC apply-and-exit (`-Profile3 -q`) with VBIOS hardware auto fans, or `apply-live --slot 3 --resident-fan --json` when `--fan-curve` is active (starts resident `/s` via `schtasks /Run` and dispatches `-Profile3` IPC without `-q` so non-`[Startup]` slots program NVAPI immediately; thermal-blindness guards enforce `HwPollPeriod <= 2000`, active `+GPU temperature` in `Sources=`, and `FanSync=1` whenever `SwAutoFanControl=1`).
+3. **AMD Radeon (`VEN_1002`) & Intel Arc (`VEN_8086`)**: Follow the Adrenalin/`ADLX`/Afterburner and Intel `IGCL` playbooks in [references/overclocking-gpu.md](references/overclocking-gpu.md), gated by `gpu-3d-adaptive` + `gpu-vram` + `check-whea --json`.
 
 ### 5. Safe CPU & RAM Overclocking with Crash-Resilient Convergence
 
-1. Read [references/overclocking-cpu-ram.md](references/overclocking-cpu-ram.md) and confirm `OCCT` + `y-cruncher` via `python scripts/stress_orchestrator.py check-tools`.
+1. Read [references/overclocking-cpu-ram.md](references/overclocking-cpu-ram.md) and confirm `OCCT` + `y-cruncher` via `python scripts/stress_orchestrator.py check-tools --json`.
 2. Apply bounded architecture-safe BIOS parameters (via Workflow 3):
-   - **CPU**: Respect `pcie_refclk_locked`; on AMD Ryzen/X3D disable `Medium Load Boostit` / aggressive `+200 MHz` dual-CCD overrides, keep `CPU LLC = Auto` and `DF Cstates = Auto` (using `SoC/Uncore OC Mode = Enabled` to pin `FCLK`/`UCLK` without breaking CCD1 parking), and seed per-core Curve Optimizer using **both** the **SP/VID Inverse-Headroom Rule** (conservative CO on highest-SP/highest-MHz and lowest-VID cores) **and** the **Weakest-Silicon Lowest-`SP` Outlier Rule** (cores `>= 3 SP` below CCD median carry high factory VID to compensate for leaky silicon and also require conservative `-8..-10` CO). On Dual-CCD X3D games, clamp worker pools (`RendererWorkerCount <= 8`) to V-Cache `CCD0`. On Intel LGA1700/1851 enforce Intel Default `ICCMax`/`PL1`/`PL2`, `Vcore <= 1.40V`, and `IA CEP` + `AC/DC Loadline` alignment.
+   - **CPU**: Respect `pcie_refclk_locked`; on AMD Ryzen/X3D disable `Medium Load Boostit` / aggressive `+200 MHz` dual-CCD overrides, keep `CPU LLC = Auto` and `DF Cstates = Auto` (`SoC/Uncore OC Mode = Enabled` pins `FCLK`/`UCLK` without breaking CCD1 parking), and enforce **Asymmetric Per-CCD Curve Optimizer Regimes**: (a) on frequency-uncapped `CCD1` / non-X3D dies, apply **both** the **SP/VID Inverse-Headroom Rule** (`0..-3` on `#1/#2` peak-SP cores, conservative CO on lowest-VID cores; optionally pair `+100 MHz` Boost Override with `OCMR` `Per-Core Boost Clock Limit` clamping `#1/#2` peak cores to stock Fmax) **and** the **Weakest-Silicon Lowest-`SP` Outlier Rule** (`-8..-10` on cores `>= 3 SP` below CCD median); (b) on Fmax-fuse-locked 3D V-Cache `CCD0` (`5250 MHz` Zen 4 X3D fuse), apply **Shared-Rail `SVI3 Vdd` Anchor-Core VID-Proportional Equalization** (`CO_c = CO_min - round((VID_c - VID_min) / 4.5 mV)` pulling high-VID anchor cores deeper so `V_rail = max_c VID_eff,c` drops while holding min-VID cores above the `~1.004 V` `DLDO` floor), gated by SMU `SetClock - EffectiveClock` and CCD-pinned `y-cruncher` Pi throughput. On Dual-CCD X3D games, clamp worker pools (`RendererWorkerCount <= 8` on 8+8 / `<= 6` on 6+6 inside active `%LOCALAPPDATA%` configs such as `s.1.0.cod26.txt` preserving `\n` LF) to V-Cache `CCD0`. On Intel LGA1700/1851 enforce Intel Default `ICCMax`/`PL1`/`PL2`, `Vcore <= 1.40V`, and `IA CEP` + `AC/DC Loadline` alignment.
    - **RAM / IMC**: Enforce `UCLK=MEMCLK 1:1` (`3000 MHz` for DDR5-6000), `MCR == Power Down Enable` lockstep, thermal-aware `tREFI` (`50000-65535` only when SPD `<= 50 C`, `32768` if `> 58-60 C`), `VSOC <= 1.30V` on X3D, and Gate 11 Class 2 single-group iteration with `Mem Over Clock Fail Count <= 2`.
-3. **CPU Per-Core & RAM/IMC Convergence Gates**:
+3. **CPU Per-Core, `DLDO` Clock-Stretching & RAM/IMC Convergence Gates**:
    ```powershell
-   python scripts/stress_orchestrator.py occt-core-cycle-config
-   python scripts/stress_orchestrator.py parse-occt-crash
-   python scripts/stress_orchestrator.py ycruncher-cmd
-   python scripts/stress_orchestrator.py parse-ycruncher-log --logfile <ycruncher.log>
-   python scripts/stress_orchestrator.py check-whea
+   python scripts/stress_orchestrator.py occt-core-cycle-config --cores 0,1,2,3,4,5,6,7 --custom-mode cycle --json
+   python scripts/stress_orchestrator.py parse-occt-crash --json
+   python scripts/stress_orchestrator.py ycruncher-bench-cmd --digits 500m --affinity-mask 0x0000FFFF --json
+   python scripts/stress_orchestrator.py ycruncher-cmd --json
+   python scripts/stress_orchestrator.py parse-ycruncher-log --logfile <ycruncher.log> --json
+   python scripts/stress_orchestrator.py check-whea --json
    ```
-   Require zero errors, zero `FFTv4` iteration speed regression, and `WHEA == 0`.
+   OCCT 17 per-CCD schedules MUST mark non-selected cores `State=0` (`Excluded`, never `State=1` standby rotation; `--custom-mode cycle|all-active`). Verify `y-cruncher` Chudnovsky Pi throughput via `parse-ycruncher-pi --json` (`ycruncher-bench-cmd` launches `Binaries\*.exe` directly under `/affinity` without `-PF:none` or `-NW`) so silent `DLDO` clock stretching is caught alongside zero `VT3`/`FFTv4` regression and `WHEA == 0`.
 
 ---
 
@@ -240,6 +247,8 @@ Never recommend or apply any item below, and warn immediately when `anti_pattern
 - **`MaintenanceDisabled = 1` & Live `fsutil 8dot3name strip`**: Setting `Schedule\Maintenance\MaintenanceDisabled = 1` kills the Windows Maintenance coordinator and **silently stops periodic NVMe/SATA SSD TRIM** even while `ScheduledDefrag` appears `Ready`. Running `fsutil 8dot3name strip` on a live installed OS corrupts MSI installer short paths (use only `fsutil 8dot3name set 1`).
 - **`service-list-builder` Whitelist Wipes, `NSudo` `.exee`/`.dlll` Renaming, `mcupdate_*.dll` Removal & `SysMain` Stop**: Bulk-disabling unlisted services, stripping PnP `UpperFilters`/`LowerFilters`, or renaming `System32` binaries/microcode breaks WSL2, Hyper-V, VPNs, anti-cheat, SFC/DISM servicing, and CPU errata fixes for zero gain over sleeping `Manual` services (`0%` DPC). Keep `SysMain` running with `MemoryCompression = True` (disable only `ApplicationLaunchPrefetching`).
 - **Harmful Network "Tweaks" -- Disabling `RSS`, `TCP/UDP Checksum Offload`, `ms_pacer`, or `AutoTuningLevel`, Shrinking `*ReceiveBuffers` (`128/256`), or Intel `*IdleRestriction = '0'`**: Disabling `RSS` forces all network DPCs onto CPU0; disabling `Checksum Offload` wastes CPU cycles and degrades RSS hashing; unbinding `ms_pacer` breaks QoS/DSCP (`0%` bandwidth is reserved by default); disabling `AutoTuningLevel` clamps TCP `RWIN` to `64 KB` and stalls exchange/WAN feeds; shrinking `*ReceiveBuffers` causes burst drops and `+40-300 ms` TCP HoL stalls (`2048` slots add `0 us` delay under `ITR=0`); setting inverted Intel `*IdleRestriction = '0'` *enables* 5s RTD3 NIC sleep (`'1'` blocks sleep).
-- **`Curve Shaper` via `SMUDebugTool` on Zen 4 & Startup SMU Daemons**: Zen 4 SMU microcode rejects Curve Shaper (`RSMU 0x84/0xA6 -> CMD_REJECTED_PREREQ 0xFD`) despite a misleading zero-filled `SMUDebugTool` UI tab; never use `SMUDebugTool` `Apply on Startup` for 24/7 persistence (use `ZenStates-Core`/`PawnIO` only for ephemeral readback and commit 24/7 settings in UEFI).
+- **`Curve Shaper` via `SMUDebugTool` on Zen 4, Runtime-Suppressed Zen 5 HII Variables & Startup SMU Daemons**: Zen 4 SMU microcode rejects Curve Shaper (`RSMU 0x84/0xA6 -> CMD_REJECTED_PREREQ 0xFD`) and ignores Zen 5-only HII variables (`AI Cache Boost`, `Latency Under Load`, absent from runtime `1_setting.txt`); never use `SMUDebugTool` `Apply on Startup` for 24/7 persistence (use elevated `ZenStates-Core`/`PawnIO` only for ephemeral readback/convergence and commit 24/7 settings in UEFI).
+- **`ACPI SRAT L3 Cache As NUMA Domain = Enabled`, Inverted `Opcache = 1` / `Streaming Stores = 1` & Unverified Deep CO Without `DLDO` Stretch Checks**: Enabling `SRAT L3 Cache As NUMA Domain` on X3D splits one socket into 2 OS NUMA nodes, breaking Windows game scheduling and `amd3dvcacheSvc` CCD1 parking; writing `1` to `CBS_CONFIG` `Opcache Control` (`@0x002B`) or `Streaming Stores Control` (`@0x002C`) actually sets **`Disabled (1)`** (`0 = Enabled`), severely degrading IPC; and pushing blanket `-25/-30` CO without `EffectiveClock` + `y-cruncher` Pi `DLDO` clock-stretching checks raises fake overlay `SetClock` while dropping real compute/gaming throughput by `9-14%` at `WHEA == 0`.
+- **Flat Low-Voltage (`800-975 mV`) GPU VF Curves Under DX12+Tensor, Unmasked `GetClockBoostTable` Readback & `SwAutoFanControl = 1` with `HwPollPeriod = 60000`**: Applying flat high-voltage CUDA/raster offsets (`+300..+400 MHz`) across `850-965 mV` causes deterministic `DXGI_ERROR_DEVICE_HUNG` (`0x887A0006` / `nvlddmkm` Event `153`) Vmin droop under concurrent DLSS Transformer (`FP8/FP16` Tensor) + FrameGen + DX12 Async Compute; calling NVAPI `ClockClientGetClockBoostTable` (`0x23F1B133`) without `ClockBoostMask[4:36]` (`0x507B4B59`) returns `rc=0` with false all-zero offsets; and combining `SwAutoFanControl=1` with `HwPollPeriod=60000` (`60 s`), disabled `-GPU temperature` in `Sources=`, or `FanSync=0` blinds software fan control during rapid die heating.
 - **Dangerous Storage, GPU & Security Hacks (`CacheIsPowerProtected = 1` without UPS, `DisableDynamicPstate = 1`, Exploit/Defender/HVCI Disable)**: `CacheIsPowerProtected = 1` suppresses NVMe/SATA `FLUSH_CACHE` barriers, corrupting NTFS and WSL2 `ext4.vhdx` on crashes/resets; `DisableDynamicPstate = 1` forces 24/7 desktop GPU `P0` idle heat instead of per-game *Prefer Maximum Performance*; never disable Defender RTP, `DEP/CFG/ASLR`, `fTPM`/Secure Boot, `SVM`/`VMX` on WSL2 hosts, HVCI when `hvci_locked` is true, or `pagefile.sys`.
 - **Forbidden Boot, Timer, Affinity & Pre-Watchdog BIOS Overrides**: `bcdedit` timer overrides (`useplatformclock yes` forcing slow MMIO HPET over TSC, `disabledynamictick yes`, `tscsyncpolicy`), `msisadrv` disablement, `IDLEDISABLE = 1` (clamps Zen 4/5 PBO single-core boost to base clock), `Win32PrioritySeparation` myths, `ReservedCpuSets`/`AutoGpuAffinity`/protected-handle affinity exploits, AM5 Class 1 early-PMU POST-brick overrides (`ARdPtrInitVal`, `Crosshair Tweak`, `Bank Swap = Swap APU` on 64 GB Dual-Rank, unconfirmed `< 160 ns` `tRFC`, `DF Cstates = Disabled` on 2-CCD X3D), overwriting stock `.CMO`/`.CMOS`, unverified binary BIOS profiles, mutating `eCLK`/`BCLK`/`ASPM` under `pcie_refclk_locked`, exceeding `VSOC <= 1.30V` (X3D) or `Vcore <= 1.40V` (Intel), desyncing `MCR` from `Power Down Enable`, negative VF cliffs causing NAFLL stretch, or unvalidated `[Startup]` OC promotion.

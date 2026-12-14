@@ -4,17 +4,24 @@ SiliconForge NVIDIA GeForce Safe Overclocking, VF-Curve & PTX Watchdog Engine.
 
 Zero-external-dependency Python 3 CLI implementing:
   - Unprivileged nvml.dll + nvapi64.dll live telemetry (microvolt GetCurrentVoltage
-    0x465F9BCF, clocks, temperatures, power, fan RPM, throttle bitmasks).
+    0x465F9BCF, clocks, temperatures, power, fan RPM, throttle bitmasks), masked
+    127-point VF hardware readback (read-vf), and nvlddmkm / LiveKernelEvent TDR
+    crash forensics (diagnose-tdr).
   - Elevated nvapi64.dll ClockBoostTable (0x0733E009 + ClockBoostMask 0x507B4B59,
     127 core VF kHz deltas + Mem P0/P2), CoreVoltageBoostSet(0%) (0xB9306D9B),
     and ClientPowerPoliciesSetStatus (0xAD95F5ED), gated behind mandatory stock
     JSON backup before any hardware write.
-  - Three built-in GPU physics guardrails:
-      1) P2 -> P0 VRAM guardband (-400..-600 MHz automatic backoff from CUDA P2 max).
+  - Four built-in GPU physics guardrails:
+      1) P2 -> P0 VRAM guardband (-400..-1200 MHz automatic backoff from CUDA P2 max,
+         covering -900..-1000 MHz DX12 GPUUploadHeaps + ReBAR GDDR7 margin).
       2) Zero-stretch horizontal UV plateau (delta = target_mhz - base_mhz for
          v >= cap_mv, preventing negative cliffs that trigger NAFLL clock stretching).
-      3) Partial-load 3D boost ceiling clamp (fracture_mhz - 90 MHz flat ceiling
-         across >= 1015 mV with smooth 770..795 mV entry ramp to prevent UE5 Vmin TDRs).
+      3) Partial-load 3D boost ceiling clamp (fracture_mhz - 90 MHz raster or
+         fracture_mhz - 200 MHz dx12-tensor flat ceiling across >= 1015 mV with
+         smooth 770..795 mV entry ramp to prevent partial-load Vmin TDRs).
+      4) Mid-voltage knee (795 -> 975 mV) proportional voltage-margin ramp & strict
+         127-point F(V_i) >= F(V_{i-1}) monotonicity for concurrent DX12 Async Compute +
+         DLSS 4 Transformer (FP8/FP16 Tensor) + Frame Generation + Reflex Boost loads.
   - Isolated nvcuda.dll inline-PTX worker (--worker) supervised by a 25..45 s
     watchdog timeout that restores stock NVAPI clocks immediately on hang/error.
 """
@@ -27,13 +34,17 @@ import ctypes
 import json
 import math
 import pathlib
+import re
 import statistics
 import struct
 import subprocess
 import sys
 import threading
 import time
+import xml.etree.ElementTree as ET
 from typing import Any
+
+sys.dont_write_bytecode = True
 
 
 # ============================================================================
@@ -88,25 +99,67 @@ NVAPI_MEM_MAX_KHZ = 3_000_000
 
 DEFAULT_BACKUP_PATH = pathlib.Path("nvapi_stock_backup.json")
 DEFAULT_AB_PROFILES_DIR = pathlib.Path(r"C:\Program Files (x86)\MSI Afterburner\Profiles")
+AB_CURVE_SENTINEL_CLK_BOOST = -502296
+VF_CHECKPOINT_VOLTAGES_MV = (
+    450.0,
+    770.0,
+    795.0,
+    850.0,
+    900.0,
+    925.0,
+    960.0,
+    975.0,
+    1000.0,
+    1010.0,
+    1015.0,
+    1040.0,
+    1240.0,
+)
+VF_FALLBACK_CHECKPOINT_INDICES = (0, 51, 55, 64, 72, 76, 81, 84, 88, 90, 95, 126)
 
 
 def nvapi_struct_version(ver: int, size_bytes: int) -> int:
     return ((ver & 0xFFFF) << 16) | (size_bytes & 0xFFFF)
 
 
+def count_mask_bits(mask_bytes: bytes) -> int:
+    return sum(bin(b).count("1") for b in mask_bytes)
+
+
+def normalize_workload_mode(workload_mode: str | None) -> str:
+    m = (workload_mode or "raster").strip().lower()
+    if m in ("raster", "standard"):
+        return "raster"
+    if m == "dx12-tensor":
+        return "dx12-tensor"
+    raise ValueError(f"Unsupported workload_mode: {workload_mode!r} (expected 'raster' or 'dx12-tensor')")
+
+
+def normalize_ab_slot_name(slot_raw: str) -> str:
+    s = str(slot_raw).strip()
+    if s in ("1", "2", "3", "4", "5"):
+        return f"Profile{s}"
+    if s.lower() == "startup":
+        return "Startup"
+    if s.lower().startswith("profile") and s[7:] in ("1", "2", "3", "4", "5"):
+        return f"Profile{s[7:]}"
+    return s
+
+
 # ============================================================================
 # Pure Offline VF Curve & ClockBoostTable Builders (Used by CLI & --self-test)
 # ============================================================================
 def clamp_p2_to_p0_guardband_mhz(guardband_mhz: int) -> int:
-    """Enforces the -400..-600 MHz P2 -> P0 GDDR6X/GDDR7 3D guardband."""
-    return max(400, min(600, int(guardband_mhz)))
+    """Enforces the -400..-1200 MHz P2 -> P0 GDDR6X/GDDR7 3D & DX12 GPUUploadHeaps guardband."""
+    return max(400, min(1200, int(guardband_mhz)))
 
 
 def compute_p0_safe_vram_offset_mhz(cuda_p2_ceiling_mhz: int, guardband_mhz: int = 500) -> dict[str, int]:
     """
     Converts maximum clean CUDA P2 VRAM offset into a 24/7 3D P0-safe VRAM offset.
     NVIDIA shifts memory down by -200 MHz in P2 whenever a CUDA context is active;
-    backing off 400..600 MHz covers the +200 MHz P0 jump plus 3D case thermal soak.
+    backing off 400..1200 MHz covers the +200 MHz P0 jump, 3D thermal soak, and
+    optional -900..-1000 MHz DX12 GPUUploadHeaps + ReBAR GDDR7 signal-integrity margin.
     """
     gb = clamp_p2_to_p0_guardband_mhz(guardband_mhz)
     p2 = int(cuda_p2_ceiling_mhz)
@@ -133,30 +186,111 @@ def decode_afterburner_vf_blob(hex_str: str) -> list[tuple[float, float, float]]
     return pts
 
 
-def load_defaults_vf_points_from_cfg(cfg_path: pathlib.Path) -> list[tuple[float, float]]:
-    """Reads 127 stock (v_mv, base_mhz) points from MSI Afterburner [Defaults].VFCurve (read-only)."""
+def _parse_ab_cfg(cfg_path: pathlib.Path) -> configparser.ConfigParser:
     txt = cfg_path.read_text(encoding="latin1")
     parser = configparser.ConfigParser(strict=False)
     parser.optionxform = str
     parser.read_string(txt)
-    if "Defaults" not in parser or "VFCurve" not in parser["Defaults"]:
+    return parser
+
+
+def load_defaults_vf_points_from_cfg(cfg_path: pathlib.Path) -> list[tuple[float, float]]:
+    """Reads 127 stock (v_mv, base_mhz) points from MSI Afterburner [Defaults].VFCurve (read-only)."""
+    parser = _parse_ab_cfg(cfg_path)
+    if "Defaults" not in parser or "VFCurve" not in parser["Defaults"] or not parser["Defaults"]["VFCurve"].strip():
         raise ValueError(f"[Defaults].VFCurve missing in {cfg_path}")
     triples = decode_afterburner_vf_blob(parser["Defaults"]["VFCurve"])
     return [(v_mv, base_mhz) for v_mv, base_mhz, _ in triples]
 
 
-def discover_afterburner_defaults_points(explicit_cfg: pathlib.Path | None = None) -> list[tuple[float, float]] | None:
+def discover_nvidia_afterburner_cfg(
+    profiles_dir: pathlib.Path | None = None,
+    explicit_cfg: pathlib.Path | None = None,
+) -> pathlib.Path | None:
+    """
+    Locates the active discrete NVIDIA VEN_10DE*.cfg profile (excluding VEN_0000/DEV_0000
+    placeholders and .bak backups, preferring discrete PCIe BUS_1+ profiles with valid
+    [Defaults].VFCurve and largest profile size).
+    """
+    if explicit_cfg is not None:
+        return explicit_cfg if explicit_cfg.exists() else None
+    pdir = profiles_dir if profiles_dir is not None else DEFAULT_AB_PROFILES_DIR
+    if not pdir.exists():
+        return None
+    scored: list[tuple[tuple[int, int, int], pathlib.Path]] = []
+    for cand in sorted(pdir.glob("VEN_10DE*.cfg")):
+        uname = cand.name.upper()
+        if uname.startswith("VEN_0000") or "DEV_0000" in uname or ".BAK" in uname:
+            continue
+        try:
+            sz = cand.stat().st_size
+            pts = load_defaults_vf_points_from_cfg(cand)
+            has_vf = 1 if (len(pts) == CLOCK_BOOST_CORE_POINTS and pts[0][0] > 0) else 0
+        except Exception:
+            sz = cand.stat().st_size if cand.exists() else 0
+            has_vf = 0
+        m_bus = re.search(r"&BUS_(\d+)&", uname)
+        bus_num = int(m_bus.group(1)) if m_bus else -1
+        discrete_bus = 1 if bus_num >= 1 else 0
+        if has_vf:
+            scored.append(((has_vf, discrete_bus, sz), cand))
+    if not scored:
+        return None
+    scored.sort(key=lambda item: item[0], reverse=True)
+    return scored[0][1]
+
+
+def discover_afterburner_defaults_points(
+    explicit_cfg: pathlib.Path | None = None,
+    profiles_dir: pathlib.Path | None = None,
+) -> list[tuple[float, float]] | None:
     if explicit_cfg is not None:
         return load_defaults_vf_points_from_cfg(explicit_cfg)
-    if DEFAULT_AB_PROFILES_DIR.exists():
-        for cand in sorted(DEFAULT_AB_PROFILES_DIR.glob("VEN_10DE*.cfg")):
-            try:
-                pts = load_defaults_vf_points_from_cfg(cand)
-                if len(pts) == CLOCK_BOOST_CORE_POINTS and pts[0][0] > 0:
-                    return pts
-            except Exception:
-                continue
+    best_cfg = discover_nvidia_afterburner_cfg(profiles_dir=profiles_dir)
+    if best_cfg is not None:
+        try:
+            return load_defaults_vf_points_from_cfg(best_cfg)
+        except Exception:
+            return None
     return None
+
+
+def load_afterburner_slot_vf_from_cfg(cfg_path: pathlib.Path, slot_raw: str) -> dict[str, Any]:
+    """Loads expected 127 core VF deltas (MHz) and MemClkBoost (MHz) from [<Slot>] in VEN_10DE*.cfg."""
+    slot_name = normalize_ab_slot_name(slot_raw)
+    parser = _parse_ab_cfg(cfg_path)
+    if slot_name not in parser:
+        raise ValueError(f"Section [{slot_name}] not found in {cfg_path}")
+    sec = parser[slot_name]
+    vf_hex = sec.get("VFCurve", "").strip()
+    core_clk_raw = sec.get("CoreClkBoost", "").strip()
+    mem_clk_raw = sec.get("MemClkBoost", "").strip()
+    pwr_raw = sec.get("PowerLimit", "").strip()
+    vboost_raw = sec.get("CoreVoltageBoost", "").strip()
+
+    if vf_hex:
+        triples = decode_afterburner_vf_blob(vf_hex)
+        slot_deltas_mhz = [round(d, 3) for _, _, d in triples]
+        base_pts = [(v, b) for v, b, _ in triples]
+    elif core_clk_raw and int(core_clk_raw) != AB_CURVE_SENTINEL_CLK_BOOST:
+        unif_mhz = round(int(core_clk_raw) / 1000.0, 3)
+        slot_deltas_mhz = [unif_mhz] * CLOCK_BOOST_CORE_POINTS
+        base_pts = load_defaults_vf_points_from_cfg(cfg_path) if "Defaults" in parser else []
+    else:
+        raise ValueError(
+            f"Section [{slot_name}] in {cfg_path} has neither a populated VFCurve nor a scalar CoreClkBoost"
+        )
+
+    return {
+        "slot": slot_name,
+        "cfg_path": str(cfg_path),
+        "core_clk_boost_raw": core_clk_raw,
+        "slot_deltas_mhz": slot_deltas_mhz,
+        "base_points": base_pts,
+        "mem_offset_mhz": round(int(mem_clk_raw) / 1000.0, 3) if mem_clk_raw else None,
+        "power_limit_pct": int(pwr_raw) if pwr_raw else None,
+        "voltage_boost_pct": int(vboost_raw) if vboost_raw else None,
+    }
 
 
 def build_safe_vf_curve(
@@ -166,34 +300,64 @@ def build_safe_vf_curve(
     fracture_mhz: float | None = None,
     ceiling_mhz: float | None = None,
     partial_load_guardband_mhz: float = 90.0,
+    entry_offset_mhz: float | None = None,
+    ramp_end_mv: float = 975.0,
+    workload_mode: str = "raster",
 ) -> dict[str, Any]:
     """
     Builds a 127-point VF curve (in both MHz float deltas and NVAPI kHz int32 deltas)
-    enforcing SiliconForge's physics guardrails:
+    enforcing all four SiliconForge GPU physics guardrails:
       1. Idle / Decode Protection: v_mv < 770 mV -> delta = 0.0 MHz.
-      2. Smooth Entry Ramp: 770 mV <= v_mv < 795 mV -> linear ramp to offset_mhz.
-      3. Partial-Load 3D Boost Ceiling Clamp:
-         Effective ceiling = min(ceiling_mhz, fracture_mhz - 90 MHz).
-         Clamps base_mhz + delta <= effective_ceiling across all upper bins (>= 1015 mV),
-         preventing cool-chip 20..50% UE5 voltage spikes from exceeding silicon Vmin.
-      4. Zero-Stretch Horizontal UV Plateau:
-         For v_mv >= cap_mv, delta = target_mhz - base_mhz (true horizontal flat line,
-         NEVER negative -1000 MHz cliffs that cause 24% NAFLL clock stretching).
+      2. Smooth Entry Ramp: 770 mV <= v_mv < 795 mV -> linear ramp 0 -> eff_entry_mhz.
+      3. Guardrail 4 Mid-Voltage Knee Proportional Ramp (795 -> ramp_end_mv, default 975 mV):
+         Linearly scales eff_entry_mhz -> offset_mhz across 795..975 mV so concurrent
+         DLSS 4 Transformer (FP8/FP16 Tensor) + FrameGen + DX12 Async Compute + Reflex Boost
+         never starve 850..965 mV mid-knee bins (in dx12-tensor mode, eff_entry_mhz defaults
+         to 0.60 * offset_mhz and partial-load ceiling guardband widens to fracture_mhz - 200 MHz).
+      4. Zero-Stretch Horizontal UV Plateau + Partial-Load Ceiling Clamp + Strict Monotonicity:
+         For v_mv >= cap_mv, delta = uv_target_mhz - base_mhz; across all bins, base_mhz + delta
+         is clamped <= effective_ceiling and enforced strictly non-decreasing F(V_i) >= F(V_{i-1})
+         with 1 kHz (round(..., 3)) quantization parity.
     """
     if len(base_points) != CLOCK_BOOST_CORE_POINTS:
         raise ValueError(f"Expected {CLOCK_BOOST_CORE_POINTS} VF points, got {len(base_points)}")
 
+    mode = normalize_workload_mode(workload_mode)
+    peak_offset = float(offset_mhz)
+    if mode == "dx12-tensor":
+        eff_entry_mhz = round(peak_offset * 0.60, 1) if entry_offset_mhz is None else float(entry_offset_mhz)
+        eff_guardband_mhz = max(float(partial_load_guardband_mhz), 200.0)
+    else:
+        eff_entry_mhz = peak_offset if entry_offset_mhz is None else float(entry_offset_mhz)
+        eff_guardband_mhz = float(partial_load_guardband_mhz)
+
+    ramp_end = float(ramp_end_mv)
+    if ramp_end < 795.0:
+        raise ValueError(f"ramp_end_mv ({ramp_end}) must be >= 795.0 mV")
+    if abs(eff_entry_mhz - peak_offset) > 1e-6 and ramp_end <= 795.0:
+        raise ValueError("ramp_end_mv must be > 795.0 mV when entry_offset_mhz differs from offset_mhz")
+
     eff_ceiling: float | None = None
     if fracture_mhz is not None:
-        eff_ceiling = float(fracture_mhz) - float(partial_load_guardband_mhz)
+        eff_ceiling = float(fracture_mhz) - eff_guardband_mhz
     if ceiling_mhz is not None:
         eff_ceiling = float(ceiling_mhz) if eff_ceiling is None else min(eff_ceiling, float(ceiling_mhz))
+
+    def _raw_shaped_delta(v_mv: float) -> float:
+        if v_mv < 770.0:
+            return 0.0
+        if v_mv < 795.0:
+            return eff_entry_mhz * ((v_mv - 770.0) / 25.0)
+        if ramp_end > 795.0 and v_mv < ramp_end:
+            frac = (v_mv - 795.0) / (ramp_end - 795.0)
+            return eff_entry_mhz + (peak_offset - eff_entry_mhz) * frac
+        return peak_offset
 
     uv_target_mhz: float | None = None
     if cap_mv is not None:
         if cap_mv < 795.0:
             raise ValueError(f"cap_mv ({cap_mv}) must be >= 795.0 mV")
-        eligible = [b + float(offset_mhz) for (v, b) in base_points if v <= float(cap_mv) + 0.1]
+        eligible = [b + _raw_shaped_delta(v) for (v, b) in base_points if v <= float(cap_mv) + 0.1]
         if not eligible:
             raise ValueError(f"No VF points found at or below cap_mv={cap_mv}")
         uv_target_mhz = eligible[-1]
@@ -203,36 +367,55 @@ def build_safe_vf_curve(
     deltas_mhz: list[float] = []
     deltas_khz: list[int] = []
     resulting_mhz: list[float] = []
+    prev_total_mhz = -1.0
+    prev_res_mhz = -1.0
 
     for v_mv, base_mhz in base_points:
+        d_mhz = _raw_shaped_delta(v_mv)
         if v_mv < 770.0:
             d_mhz = 0.0
         elif v_mv < 795.0:
-            frac = (v_mv - 770.0) / 25.0
-            d_mhz = float(offset_mhz) * frac
             if eff_ceiling is not None and (base_mhz + d_mhz) > eff_ceiling:
                 d_mhz = max(0.0, eff_ceiling - base_mhz)
         else:
-            d_mhz = float(offset_mhz)
             if cap_mv is not None and uv_target_mhz is not None and v_mv >= float(cap_mv) - 1e-4:
                 # Guardrail 2: Horizontal UV plateau (delta = target_mhz - base_mhz)
                 d_mhz = uv_target_mhz - base_mhz
             if eff_ceiling is not None and (base_mhz + d_mhz) > eff_ceiling:
-                # Guardrail 3: Partial-load 3D boost ceiling clamp across >= 1015 mV (and any overshoot bin)
+                # Guardrail 3/4: Partial-load 3D / DX12-Tensor ceiling clamp
                 d_mhz = eff_ceiling - base_mhz
+
+        # Strict monotonicity pass: prevent any negative frequency step across i = 0..126
+        if (base_mhz + d_mhz) + 1e-4 < prev_total_mhz:
+            d_mhz = prev_total_mhz - base_mhz
 
         d_khz = max(NVAPI_CORE_MIN_KHZ, min(NVAPI_CORE_MAX_KHZ, int(round(d_mhz * 1000.0))))
         actual_d_mhz = d_khz / 1000.0
+        res_mhz = round(base_mhz + actual_d_mhz, 3)
+        while res_mhz < prev_res_mhz and d_khz < NVAPI_CORE_MAX_KHZ:
+            d_khz += 1
+            actual_d_mhz = d_khz / 1000.0
+            res_mhz = round(base_mhz + actual_d_mhz, 3)
+
+        prev_total_mhz = max(prev_total_mhz, base_mhz + actual_d_mhz)
+        prev_res_mhz = res_mhz
         deltas_mhz.append(round(actual_d_mhz, 3))
         deltas_khz.append(d_khz)
-        resulting_mhz.append(round(base_mhz + actual_d_mhz, 3))
+        resulting_mhz.append(res_mhz)
 
     return {
-        "offset_mhz": float(offset_mhz),
+        "workload_mode": mode,
+        "offset_mhz": peak_offset,
+        "entry_offset_mhz": round(eff_entry_mhz, 3),
+        "ramp_end_mv": round(ramp_end, 1),
+        "applied_ceiling_guardband_mhz": round(eff_guardband_mhz, 1) if fracture_mhz is not None else None,
         "cap_mv": float(cap_mv) if cap_mv is not None else None,
         "uv_target_mhz": round(uv_target_mhz, 2) if uv_target_mhz is not None else None,
         "fracture_mhz": float(fracture_mhz) if fracture_mhz is not None else None,
         "effective_ceiling_mhz": round(eff_ceiling, 2) if eff_ceiling is not None else None,
+        "monotonic_non_decreasing": all(
+            resulting_mhz[i] >= resulting_mhz[i - 1] for i in range(1, len(resulting_mhz))
+        ),
         "deltas_mhz": deltas_mhz,
         "deltas_khz": deltas_khz,
         "resulting_mhz": resulting_mhz,
@@ -251,6 +434,10 @@ def pack_clock_boost_table(
         raise ValueError(f"ClockBoostTable must be {CLOCK_BOOST_TABLE_SIZE} bytes, got {len(template_buf)}")
     if len(mask_32b) != 32:
         raise ValueError(f"ClockBoostMask slice must be 32 bytes, got {len(mask_32b)}")
+    if count_mask_bits(mask_32b) == 0:
+        raise ValueError(
+            "ClockBoostMask slice [4:36] is all-zero: refuses to pack an unmasked ClockBoostTable."
+        )
 
     if isinstance(core_offsets_khz, int):
         core_list = [int(core_offsets_khz)] * CLOCK_BOOST_CORE_POINTS
@@ -279,10 +466,22 @@ def pack_clock_boost_table(
     return bytes(arr)
 
 
-def unpack_clock_boost_table(buf: bytes) -> dict[str, Any]:
-    """Unpacks 127 core VF kHz deltas and Mem P0/P2 kHz deltas from a 9248-byte ClockBoostTable."""
+def unpack_clock_boost_table(buf: bytes, require_nonzero_mask: bool = True) -> dict[str, Any]:
+    """
+    Unpacks 127 core VF kHz deltas and Mem P0/P2 kHz deltas from a 9248-byte ClockBoostTable.
+    Fails closed when buf[4:36] mask bytes are all-zero, preventing silent rc=0 all-zero
+    readback bugs when ClockClientGetClockBoostMask (0x507B4B59) was not pre-populated.
+    """
     if len(buf) != CLOCK_BOOST_TABLE_SIZE:
         raise ValueError(f"ClockBoostTable must be {CLOCK_BOOST_TABLE_SIZE} bytes, got {len(buf)}")
+    mask_bytes = buf[4:36]
+    mask_bit_count = count_mask_bits(mask_bytes)
+    if require_nonzero_mask and mask_bit_count == 0:
+        raise ValueError(
+            "ClockBoostTable[4:36] mask is all-zero: populate 32-byte ClockBoostMask (0x507B4B59) "
+            "before calling ClockClientGetClockBoostTable (0x23F1B133), otherwise NVAPI returns rc=0 "
+            "with false all-zero offsets."
+        )
     hdr = struct.unpack_from("<I", buf, 0)[0]
     core_khz = [
         struct.unpack_from("<i", buf, CLOCK_BOOST_FIRST_DELTA_OFFSET + i * CLOCK_BOOST_ENTRY_STRIDE)[0]
@@ -296,7 +495,8 @@ def unpack_clock_boost_table(buf: bytes) -> dict[str, Any]:
     )[0]
     return {
         "header": hdr,
-        "mask_hex": buf[4:36].hex(),
+        "mask_hex": mask_bytes.hex(),
+        "mask_bit_count": mask_bit_count,
         "core_khz": core_khz,
         "mem_p0_khz": mem_p0_khz,
         "mem_p2_khz": mem_p2_khz,
@@ -472,7 +672,12 @@ class NvidiaHardwareBridge:
         rc, bm = self._call_struct(NVAPI_ID_CLOCK_BOOST_MASK, 1, CLOCK_BOOST_MASK_SIZE)
         if rc != 0:
             raise RuntimeError(f"ClockClientGetClockBoostMask failed: rc={rc}")
-        return bm[4:36]
+        mask = bm[4:36]
+        if count_mask_bits(mask) == 0:
+            raise RuntimeError(
+                "ClockClientGetClockBoostMask returned an all-zero [4:36] bitmask; refusing unmasked boost table access."
+            )
+        return mask
 
     def get_boost_table(self) -> tuple[bytes, bytes, dict[str, Any]]:
         mask = self.get_mask()
@@ -481,7 +686,7 @@ class NvidiaHardwareBridge:
         rc, bt = self._call_struct(NVAPI_ID_GET_CLOCK_BOOST_TABLE, 1, CLOCK_BOOST_TABLE_SIZE, bytes(pre))
         if rc != 0:
             raise RuntimeError(f"ClockClientGetClockBoostTable failed: rc={rc}")
-        return bt, mask, unpack_clock_boost_table(bt)
+        return bt, mask, unpack_clock_boost_table(bt, require_nonzero_mask=True)
 
     def set_boost_table(
         self,
@@ -1201,6 +1406,384 @@ def run_supervised_worker(
 
 
 # ============================================================================
+# Offline Masked VF Readback Merger, Slot Verifier & TDR XML Event Forensics
+# ============================================================================
+def merge_live_vf_readback(
+    bt_info: dict[str, Any],
+    base_points: list[tuple[float, float]] | None = None,
+    include_all_points: bool = False,
+) -> dict[str, Any]:
+    """
+    Merges unpacked masked NVAPI ClockBoostTable deltas with optional 127 stock
+    (v_mv, base_mhz) points from Afterburner [Defaults].VFCurve.
+    """
+    core_khz = bt_info["core_khz"]
+    if len(core_khz) != CLOCK_BOOST_CORE_POINTS:
+        raise ValueError(f"Expected {CLOCK_BOOST_CORE_POINTS} core_khz points, got {len(core_khz)}")
+    if base_points is not None and len(base_points) != CLOCK_BOOST_CORE_POINTS:
+        raise ValueError(f"Expected {CLOCK_BOOST_CORE_POINTS} base_points, got {len(base_points)}")
+
+    all_pts: list[dict[str, Any]] = []
+    for idx in range(CLOCK_BOOST_CORE_POINTS):
+        dkhz = int(core_khz[idx])
+        dmhz = round(dkhz / 1000.0, 3)
+        if base_points is not None:
+            v_mv, b_mhz = base_points[idx]
+            all_pts.append(
+                {
+                    "idx": idx,
+                    "v_mv": round(float(v_mv), 2),
+                    "stock_base_mhz": round(float(b_mhz), 3),
+                    "live_delta_khz": dkhz,
+                    "live_delta_mhz": dmhz,
+                    "live_target_mhz": round(float(b_mhz) + dmhz, 3),
+                }
+            )
+        else:
+            all_pts.append(
+                {
+                    "idx": idx,
+                    "v_mv": None,
+                    "stock_base_mhz": None,
+                    "live_delta_khz": dkhz,
+                    "live_delta_mhz": dmhz,
+                    "live_target_mhz": None,
+                }
+            )
+
+    checkpoints: list[dict[str, Any]] = []
+    seen_indices: set[int] = set()
+    if base_points is not None:
+        for target_mv in VF_CHECKPOINT_VOLTAGES_MV:
+            best_idx = min(
+                range(CLOCK_BOOST_CORE_POINTS),
+                key=lambda i: abs(base_points[i][0] - target_mv),
+            )
+            if best_idx not in seen_indices:
+                seen_indices.add(best_idx)
+                checkpoints.append(dict(all_pts[best_idx], requested_checkpoint_mv=target_mv))
+    else:
+        for idx in VF_FALLBACK_CHECKPOINT_INDICES:
+            checkpoints.append(dict(all_pts[idx]))
+
+    monotonic_ok: bool | None = None
+    min_step_mhz: float | None = None
+    if base_points is not None:
+        steps = [
+            round(all_pts[i]["live_target_mhz"] - all_pts[i - 1]["live_target_mhz"], 3)
+            for i in range(1, CLOCK_BOOST_CORE_POINTS)
+        ]
+        min_step_mhz = min(steps)
+        monotonic_ok = all(s >= -0.001 for s in steps)
+
+    res: dict[str, Any] = {
+        "mask_hex": bt_info["mask_hex"],
+        "mask_bit_count": bt_info["mask_bit_count"],
+        "mem_p0_offset_mhz": round(bt_info["mem_p0_khz"] / 1000.0, 3),
+        "mem_p2_offset_mhz": round(bt_info["mem_p2_khz"] / 1000.0, 3),
+        "has_defaults_base_curve": base_points is not None,
+        "monotonic_non_decreasing": monotonic_ok,
+        "min_adjacent_target_step_mhz": min_step_mhz,
+        "checkpoints": checkpoints,
+    }
+    if include_all_points:
+        res["all_points"] = all_pts
+    return res
+
+
+def verify_boost_table_against_slot(
+    bt_info: dict[str, Any],
+    cfg_path: pathlib.Path,
+    slot_raw: str,
+    tolerance_mhz: float = 1.0,
+) -> dict[str, Any]:
+    """
+    Verifies live masked NVAPI ClockBoostTable 127-point core deltas and Mem P0 offset
+    against [<Slot>] inside MSI Afterburner VEN_10DE*.cfg.
+    """
+    slot_info = load_afterburner_slot_vf_from_cfg(cfg_path, slot_raw)
+    slot_deltas = slot_info["slot_deltas_mhz"]
+    live_deltas = [round(k / 1000.0, 3) for k in bt_info["core_khz"]]
+
+    mismatches: list[dict[str, Any]] = []
+    max_diff = 0.0
+    for idx in range(CLOCK_BOOST_CORE_POINTS):
+        diff = abs(live_deltas[idx] - slot_deltas[idx])
+        if diff > max_diff:
+            max_diff = diff
+        if diff > float(tolerance_mhz):
+            v_mv = round(slot_info["base_points"][idx][0], 2) if slot_info["base_points"] else None
+            mismatches.append(
+                {
+                    "idx": idx,
+                    "v_mv": v_mv,
+                    "live_delta_mhz": live_deltas[idx],
+                    "slot_delta_mhz": slot_deltas[idx],
+                    "abs_diff_mhz": round(diff, 3),
+                }
+            )
+
+    live_mem_mhz = round(bt_info["mem_p0_khz"] / 1000.0, 3)
+    slot_mem_mhz = slot_info["mem_offset_mhz"]
+    mem_diff = abs(live_mem_mhz - slot_mem_mhz) if slot_mem_mhz is not None else 0.0
+    mem_ok = True if slot_mem_mhz is None else (mem_diff <= max(1.0, float(tolerance_mhz)))
+
+    parity_ok = (len(mismatches) == 0) and mem_ok
+    return {
+        "slot": slot_info["slot"],
+        "cfg_path": slot_info["cfg_path"],
+        "tolerance_mhz": float(tolerance_mhz),
+        "slot_parity_ok": parity_ok,
+        "core_parity_ok": len(mismatches) == 0,
+        "mem_parity_ok": mem_ok,
+        "max_core_abs_diff_mhz": round(max_diff, 3),
+        "live_mem_p0_offset_mhz": live_mem_mhz,
+        "slot_mem_offset_mhz": slot_mem_mhz,
+        "mismatched_core_point_count": len(mismatches),
+        "mismatched_core_points_preview": mismatches[:12],
+    }
+
+
+def parse_tdr_event_xml(xml_str: str) -> dict[str, Any]:
+    """
+    Extracts Provider, EventID, TimeCreated, and raw <EventData> (<Data> strings + <Binary> hex)
+    from Windows Event Log XML, recovering nvlddmkm Event 153/13/14 and WER LiveKernelEvent
+    141/117 payloads even when Windows Get-WinEvent formats .Message as an empty string.
+    """
+    if not xml_str or not xml_str.strip():
+        return {"provider": None, "event_id": None, "time_utc": None, "data_items": [], "binary_hex": None}
+    root = ET.fromstring(xml_str.strip())
+    provider: str | None = None
+    event_id: int | None = None
+    time_utc: str | None = None
+    data_items: list[str] = []
+    binary_hex: str | None = None
+
+    for elem in root.iter():
+        local = elem.tag.split("}")[-1]
+        if local == "Provider" and provider is None:
+            provider = elem.attrib.get("Name")
+        elif local == "EventID" and event_id is None and elem.text and elem.text.strip().isdigit():
+            event_id = int(elem.text.strip())
+        elif local == "TimeCreated" and time_utc is None:
+            time_utc = elem.attrib.get("SystemTime")
+        elif local == "Data":
+            val = (elem.text or "").strip()
+            if val:
+                name_attr = elem.attrib.get("Name")
+                data_items.append(f"{name_attr}={val}" if name_attr else val)
+        elif local == "Binary" and elem.text and elem.text.strip():
+            binary_hex = elem.text.strip().upper()
+
+    return {
+        "provider": provider,
+        "event_id": event_id,
+        "time_utc": time_utc,
+        "data_items": data_items,
+        "binary_hex": binary_hex,
+    }
+
+
+def normalize_tdr_event_record(raw_rec: dict[str, Any]) -> dict[str, Any] | None:
+    """
+    Normalizes a Windows Event record (combining .Message, raw $_.Properties, and .ToXml()),
+    filtering Windows Error Reporting 1001 events to GPU LiveKernelEvent 141/117/193/1a8.
+    """
+    xml_parsed = parse_tdr_event_xml(str(raw_rec.get("xml") or ""))
+    provider = str(raw_rec.get("provider") or xml_parsed["provider"] or "")
+    ev_id = int(raw_rec.get("id") if raw_rec.get("id") is not None else (xml_parsed["event_id"] or 0))
+    time_str = str(raw_rec.get("time") or xml_parsed["time_utc"] or "")
+    msg_raw = str(raw_rec.get("message") or "").strip()
+
+    props_in = raw_rec.get("properties") or []
+    merged_props: list[str] = []
+    for item in list(props_in) + xml_parsed["data_items"]:
+        s = str(item).strip()
+        if s and s not in merged_props:
+            merged_props.append(s)
+
+    bin_hex = str(raw_rec.get("binary_hex") or xml_parsed["binary_hex"] or "").strip().upper() or None
+    joined_blob = " | ".join([msg_raw, *merged_props])
+
+    live_kernel_code: str | None = None
+    if provider.lower() == "windows error reporting" or ev_id == 1001:
+        if "livekernelevent" not in joined_blob.lower():
+            return None
+        m_lk = re.search(r"\b(141|117|193|1a8|1b8)\b", joined_blob, flags=re.IGNORECASE)
+        if not m_lk:
+            for idx, tok in enumerate(merged_props):
+                val = tok.split("=", 1)[-1].strip()
+                if val.lower() == "livekernelevent" and idx + 1 < len(merged_props):
+                    cand_code = merged_props[idx + 1].split("=", 1)[-1].strip()
+                    if cand_code:
+                        live_kernel_code = cand_code.upper()
+                        break
+        else:
+            live_kernel_code = m_lk.group(1).upper()
+        if live_kernel_code not in ("141", "117", "193", "1A8", "1B8"):
+            return None
+
+    kind = "gpu_driver_event"
+    if provider.lower() == "nvlddmkm":
+        if ev_id == 153:
+            kind = "nvlddmkm_153_tdr_engine_error"
+        elif ev_id in (13, 14):
+            kind = f"nvlddmkm_{ev_id}_graphics_exception"
+        else:
+            kind = f"nvlddmkm_{ev_id}"
+    elif provider.lower() == "display" and ev_id == 4101:
+        kind = "display_4101_driver_timeout_recovery"
+    elif live_kernel_code:
+        kind = f"wer_livekernelevent_{live_kernel_code.lower()}"
+
+    return {
+        "provider": provider,
+        "event_id": ev_id,
+        "kind": kind,
+        "live_kernel_code": live_kernel_code,
+        "time": time_str,
+        "message_was_empty": len(msg_raw) == 0,
+        "message": msg_raw if msg_raw else None,
+        "properties": merged_props,
+        "binary_hex": bin_hex,
+    }
+
+
+def classify_tdr_events_and_vf(
+    raw_events: list[dict[str, Any]],
+    bt_info: dict[str, Any] | None = None,
+    base_points: list[tuple[float, float]] | None = None,
+    crash_core_mhz: float | None = None,
+) -> dict[str, Any]:
+    """
+    Correlates decoded nvlddmkm / LiveKernelEvent TDR records with the active 127-point
+    VF curve and optional crash telemetry clock to pinpoint mid-knee Tensor/DX12 Vmin
+    starvation vs top-bin partial-load overshoot.
+    """
+    events = [norm for r in raw_events if (norm := normalize_tdr_event_record(r)) is not None]
+    nvlddmkm_count = sum(1 for e in events if e["provider"].lower() == "nvlddmkm")
+    lke_141_117_count = sum(1 for e in events if e["live_kernel_code"] in ("141", "117"))
+    empty_msg_recovered = sum(1 for e in events if e["message_was_empty"] and len(e["properties"]) > 0)
+
+    mid_knee_flat_risk = False
+    mid_knee_deltas_mhz: list[float] = []
+    top_deltas_mhz: list[float] = []
+    pinpointed_bin: dict[str, Any] | None = None
+
+    if bt_info is not None and base_points is not None and len(base_points) == CLOCK_BOOST_CORE_POINTS:
+        merged = merge_live_vf_readback(bt_info, base_points=base_points, include_all_points=True)
+        pts = merged["all_points"]
+        mid_pts = [p for p in pts if 850.0 <= p["v_mv"] <= 965.0]
+        top_pts = [p for p in pts if 980.0 <= p["v_mv"] <= 1010.0]
+        mid_knee_deltas_mhz = [p["live_delta_mhz"] for p in mid_pts]
+        top_deltas_mhz = [p["live_delta_mhz"] for p in top_pts]
+        if mid_knee_deltas_mhz and top_deltas_mhz:
+            max_mid = max(mid_knee_deltas_mhz)
+            max_top = max(top_deltas_mhz)
+            # Flag flat high-offset mid-knee curves (>= 180 MHz in 850..965 mV and >= 90% of peak offset)
+            if max_mid >= 180.0 and max_top > 0 and (max_mid / max_top) >= 0.90:
+                mid_knee_flat_risk = True
+
+        if crash_core_mhz is not None:
+            target = float(crash_core_mhz)
+            best_pt = min(pts, key=lambda p: abs(p["live_target_mhz"] - target))
+            bv = float(best_pt["v_mv"])
+            if 800.0 <= bv <= 975.0:
+                regime = "mid_knee_dx12_tensor_vmin_droop"
+            elif bv >= 1015.0:
+                regime = "top_bin_partial_load_overshoot"
+            elif bv < 800.0:
+                regime = "low_voltage_entry_starvation"
+            else:
+                regime = "sustained_high_load_or_vram_upload_heap_margin"
+            pinpointed_bin = {
+                "crash_core_mhz": target,
+                "matched_idx": best_pt["idx"],
+                "matched_v_mv": best_pt["v_mv"],
+                "stock_base_mhz": best_pt["stock_base_mhz"],
+                "live_delta_mhz": best_pt["live_delta_mhz"],
+                "live_target_mhz": best_pt["live_target_mhz"],
+                "fault_regime": regime,
+            }
+
+    recommendations: list[str] = []
+    if (pinpointed_bin and pinpointed_bin["fault_regime"] == "mid_knee_dx12_tensor_vmin_droop") or mid_knee_flat_risk:
+        recommendations.append(
+            "Rebuild VF curve with Guardrail 4 (--workload-mode dx12-tensor --entry-offset-mhz <60%_of_peak>) "
+            "so 795->975 mV ramps proportionally and ceiling clamps to fracture_mhz - 200 MHz for DLSS 4 Transformer + DX12 Async Compute."
+        )
+    if bt_info is not None and (bt_info["mem_p0_khz"] / 1000.0) > 2100.0:
+        recommendations.append(
+            "VRAM P0 offset exceeds +2100 MHz: widen --p0-guardband-mhz to 900..1000 MHz for DX12 GPUUploadHeaps + ReBAR GDDR7 signal integrity."
+        )
+    if events and not recommendations:
+        recommendations.append(
+            "GPU TDR detected (nvlddmkm / LiveKernelEvent): verify MSI Afterburner HwPollPeriod <= 2000 ms with +GPU temperature enabled, "
+            "apply --workload-mode dx12-tensor, and re-verify with 'gpu_nvidia_oc.py read-vf --verify-slot Profile3'."
+        )
+
+    return {
+        "tdr_detected": len(events) > 0,
+        "total_tdr_events": len(events),
+        "nvlddmkm_event_count": nvlddmkm_count,
+        "live_kernel_141_117_count": lke_141_117_count,
+        "empty_message_xml_recovered_count": empty_msg_recovered,
+        "flat_mid_knee_curve_risk": mid_knee_flat_risk,
+        "pinpointed_vf_bin": pinpointed_bin,
+        "events": events,
+        "recommendations": recommendations,
+    }
+
+
+def query_windows_tdr_events(hours: float = 24.0) -> list[dict[str, Any]]:
+    """
+    Read-only Windows Event Log query for nvlddmkm (153, 13, 14), Display (4101),
+    and WER LiveKernelEvent (141, 117), extracting raw $_.Properties and $_.ToXml()
+    so empty .Message strings never hide GPU fault payloads.
+    """
+    if sys.platform != "win32":
+        return []
+    lookback_h = max(0.1, float(hours))
+    ps_script = (
+        "$ErrorActionPreference = 'SilentlyContinue'; "
+        f"$since = (Get-Date).AddHours(-{lookback_h:.4f}); "
+        "$evSys = @(Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName=@('nvlddmkm','Display'); StartTime=$since} -MaxEvents 60); "
+        "$evWer = @(Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Windows Error Reporting'; Id=1001; StartTime=$since} -MaxEvents 80); "
+        "$all = @($evSys) + @($evWer); "
+        "$rows = foreach ($e in $all) { "
+        "  if ($null -eq $e) { continue } "
+        "  $props = @($e.Properties | ForEach-Object { "
+        "    if ($_.Value -is [byte[]]) { [BitConverter]::ToString($_.Value).Replace('-','') } "
+        "    elseif ($null -ne $_.Value) { [string]$_.Value } "
+        "  }); "
+        "  [ordered]@{ "
+        "    provider = [string]$e.ProviderName; "
+        "    id = [int]$e.Id; "
+        "    time = $e.TimeCreated.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'); "
+        "    message = [string]$e.Message; "
+        "    properties = $props; "
+        "    xml = [string]$e.ToXml() "
+        "  } "
+        "}; "
+        "@($rows) | ConvertTo-Json -Depth 5 -Compress"
+    )
+    proc = subprocess.run(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_script],
+        capture_output=True,
+        text=True,
+        timeout=25,
+        check=False,
+    )
+    out = proc.stdout.strip()
+    if proc.returncode != 0 or not out:
+        return []
+    decoded = json.loads(out)
+    if isinstance(decoded, dict):
+        return [decoded]
+    return list(decoded) if isinstance(decoded, list) else []
+
+
+# ============================================================================
 # CLI Subcommand Implementations
 # ============================================================================
 def cmd_telemetry(args: argparse.Namespace) -> int:
@@ -1211,14 +1794,21 @@ def cmd_telemetry(args: argparse.Namespace) -> int:
         if idx + 1 < args.samples:
             time.sleep(args.interval)
     _, _, bt_info = bridge.get_boost_table()
+    ck = bt_info["core_khz"]
     payload = {
         "gpu_index": args.gpu_index,
         "latest": samples[-1],
         "samples": samples if args.samples > 1 else None,
         "nvapi_oc_state": {
-            "core_offset_0_khz": bt_info["core_khz"][0],
-            "core_offset_mid_khz": bt_info["core_khz"][64],
-            "core_offset_top_khz": bt_info["core_khz"][126],
+            "mask_bit_count": bt_info["mask_bit_count"],
+            "core_offset_0_khz": ck[0],
+            "core_offset_entry_795mv_khz": ck[55],
+            "core_offset_mid_khz": ck[64],
+            "core_offset_knee_925mv_khz": ck[76],
+            "core_offset_knee_960mv_khz": ck[81],
+            "core_offset_ramp_975mv_khz": ck[84],
+            "core_offset_ceil_1015mv_khz": ck[90],
+            "core_offset_top_khz": ck[126],
             "mem_p0_offset_mhz": round(bt_info["mem_p0_khz"] / 1000.0, 1),
             "mem_p2_offset_mhz": round(bt_info["mem_p2_khz"] / 1000.0, 1),
             "voltage_boost_pct": bridge.get_voltage_boost_pct(),
@@ -1226,6 +1816,99 @@ def cmd_telemetry(args: argparse.Namespace) -> int:
             "power_bounds": bridge.get_power_policy_bounds(),
         },
         "nvapi_fan_coolers": bridge.read_fan_coolers_snapshot(),
+    }
+    print(json.dumps(payload, indent=2))
+    return 0
+
+
+def cmd_read_vf(args: argparse.Namespace) -> int:
+    bridge = NvidiaHardwareBridge(gpu_index=args.gpu_index)
+    _, _, bt_info = bridge.get_boost_table()
+
+    profiles_dir = pathlib.Path(args.profiles_dir) if args.profiles_dir else DEFAULT_AB_PROFILES_DIR
+    explicit_cfg = pathlib.Path(args.defaults_cfg) if args.defaults_cfg else None
+    ab_cfg = discover_nvidia_afterburner_cfg(profiles_dir=profiles_dir, explicit_cfg=explicit_cfg)
+    base_pts: list[tuple[float, float]] | None = None
+    if ab_cfg is not None:
+        try:
+            base_pts = load_defaults_vf_points_from_cfg(ab_cfg)
+        except Exception:
+            base_pts = None
+
+    vf_report = merge_live_vf_readback(
+        bt_info,
+        base_points=base_pts,
+        include_all_points=bool(args.all_points),
+    )
+
+    slot_verif: dict[str, Any] | None = None
+    exit_code = 0
+    if args.verify_slot:
+        if ab_cfg is None:
+            raise RuntimeError(
+                f"Cannot verify slot {args.verify_slot!r}: no discrete VEN_10DE*.cfg found in {profiles_dir}"
+            )
+        slot_verif = verify_boost_table_against_slot(
+            bt_info,
+            cfg_path=ab_cfg,
+            slot_raw=args.verify_slot,
+            tolerance_mhz=args.tolerance_mhz,
+        )
+        if not slot_verif["slot_parity_ok"]:
+            exit_code = 2
+
+    payload = {
+        "ok": exit_code == 0,
+        "gpu_index": args.gpu_index,
+        "afterburner_cfg_path": str(ab_cfg) if ab_cfg else None,
+        "voltage_boost_pct": bridge.get_voltage_boost_pct(),
+        "power_limit_pct": round(bridge.get_power_limit_milli_pct() / 1000.0, 2),
+        "telemetry": bridge.read_telemetry(),
+        "fan_coolers": bridge.read_fan_coolers_snapshot(),
+        "vf_readback": vf_report,
+        "slot_verification": slot_verif,
+    }
+    print(json.dumps(payload, indent=2))
+    return exit_code
+
+
+def cmd_diagnose_tdr(args: argparse.Namespace) -> int:
+    raw_events = query_windows_tdr_events(hours=args.hours)
+    profiles_dir = pathlib.Path(args.profiles_dir) if args.profiles_dir else DEFAULT_AB_PROFILES_DIR
+    explicit_cfg = pathlib.Path(args.defaults_cfg) if args.defaults_cfg else None
+    ab_cfg = discover_nvidia_afterburner_cfg(profiles_dir=profiles_dir, explicit_cfg=explicit_cfg)
+    base_pts: list[tuple[float, float]] | None = None
+    if ab_cfg is not None:
+        try:
+            base_pts = load_defaults_vf_points_from_cfg(ab_cfg)
+        except Exception:
+            base_pts = None
+
+    bt_info: dict[str, Any] | None = None
+    tel: dict[str, Any] | None = None
+    nvapi_error: str | None = None
+    try:
+        bridge = NvidiaHardwareBridge(gpu_index=args.gpu_index)
+        _, _, bt_info = bridge.get_boost_table()
+        tel = bridge.read_telemetry()
+    except Exception as exc:
+        nvapi_error = str(exc)
+
+    analysis = classify_tdr_events_and_vf(
+        raw_events=raw_events,
+        bt_info=bt_info,
+        base_points=base_pts,
+        crash_core_mhz=args.crash_core_mhz,
+    )
+    payload = {
+        "ok": True,
+        "gpu_index": args.gpu_index,
+        "lookback_hours": float(args.hours),
+        "afterburner_cfg_path": str(ab_cfg) if ab_cfg else None,
+        "live_telemetry": tel,
+        "nvapi_readback_available": bt_info is not None,
+        "nvapi_readback_error": nvapi_error,
+        **analysis,
     }
     print(json.dumps(payload, indent=2))
     return 0
@@ -1399,7 +2082,14 @@ def cmd_apply_vf(args: argparse.Namespace) -> int:
         gb_info = None
         mem_offset_mhz = int(args.mem_offset_mhz)
 
-    needs_curve = args.cap_mv is not None or args.fracture_mhz is not None or args.ceiling_mhz is not None
+    w_mode = normalize_workload_mode(args.workload_mode)
+    needs_curve = (
+        args.cap_mv is not None
+        or args.fracture_mhz is not None
+        or args.ceiling_mhz is not None
+        or args.entry_offset_mhz is not None
+        or w_mode == "dx12-tensor"
+    )
     if needs_curve:
         base_pts = _resolve_base_points(stock, args.defaults_cfg)
         curve = build_safe_vf_curve(
@@ -1408,6 +2098,9 @@ def cmd_apply_vf(args: argparse.Namespace) -> int:
             cap_mv=args.cap_mv,
             fracture_mhz=args.fracture_mhz,
             ceiling_mhz=args.ceiling_mhz,
+            entry_offset_mhz=args.entry_offset_mhz,
+            ramp_end_mv=args.ramp_end_mv,
+            workload_mode=w_mode,
         )
         core_khz_arg: list[int] | int = curve["deltas_khz"]
     else:
@@ -1416,21 +2109,30 @@ def cmd_apply_vf(args: argparse.Namespace) -> int:
 
     summary: dict[str, Any] = {
         "dry_run": bool(args.dry_run),
+        "workload_mode": w_mode,
         "mem_offset_mhz": mem_offset_mhz,
         "p2_to_p0_guardband": gb_info,
         "voltage_boost_pct": 0,
         "power_limit_pct": args.power_limit_pct,
         "curve_summary": (
             {
+                "workload_mode": curve["workload_mode"],
                 "offset_mhz": curve["offset_mhz"],
+                "entry_offset_mhz": curve["entry_offset_mhz"],
+                "ramp_end_mv": curve["ramp_end_mv"],
+                "applied_ceiling_guardband_mhz": curve["applied_ceiling_guardband_mhz"],
                 "cap_mv": curve["cap_mv"],
                 "uv_target_mhz": curve["uv_target_mhz"],
                 "fracture_mhz": curve["fracture_mhz"],
                 "effective_ceiling_mhz": curve["effective_ceiling_mhz"],
+                "monotonic_non_decreasing": curve["monotonic_non_decreasing"],
                 "sample_deltas_mhz": {
                     "idx_0": curve["deltas_mhz"][0],
-                    "idx_64": curve["deltas_mhz"][64],
-                    "idx_90": curve["deltas_mhz"][90],
+                    "idx_55_795mv": curve["deltas_mhz"][55],
+                    "idx_64_850mv": curve["deltas_mhz"][64],
+                    "idx_76_925mv": curve["deltas_mhz"][76],
+                    "idx_84_975mv": curve["deltas_mhz"][84],
+                    "idx_90_1015mv": curve["deltas_mhz"][90],
                     "idx_126": curve["deltas_mhz"][126],
                 },
             }
@@ -1626,21 +2328,32 @@ def cmd_sweep_core(args: argparse.Namespace) -> int:
         ]
         fracture_observed_mhz = float(max(passing_tels)) if any(passing_tels) else (base_pts[95][1] + max_passing_mhz)
 
-    safe_offset_mhz = max(0, max_passing_mhz - 30) if max_passing_mhz >= 60 else max_passing_mhz
+    w_mode = normalize_workload_mode(args.workload_mode)
+    if w_mode == "dx12-tensor":
+        backoff_mhz = max(90, int(round(max_passing_mhz * 0.35))) if max_passing_mhz >= 90 else 30
+        safe_offset_mhz = max(0, max_passing_mhz - backoff_mhz) if max_passing_mhz >= 60 else max_passing_mhz
+    else:
+        safe_offset_mhz = max(0, max_passing_mhz - 30) if max_passing_mhz >= 60 else max_passing_mhz
     calibrated_curve = build_safe_vf_curve(
         base_points=base_pts,
         offset_mhz=float(safe_offset_mhz),
         cap_mv=args.cap_mv,
         fracture_mhz=fracture_observed_mhz,
+        entry_offset_mhz=args.entry_offset_mhz,
+        ramp_end_mv=args.ramp_end_mv,
+        workload_mode=w_mode,
     )
     bridge.set_boost_table(calibrated_curve["deltas_khz"], mem_khz)
     time.sleep(0.30)
 
     out = {
         "ok": True,
+        "workload_mode": w_mode,
         "max_cuda_passing_offset_mhz": max_passing_mhz,
         "estimated_fracture_mhz": round(fracture_observed_mhz, 1),
         "applied_3d_safe_offset_mhz": safe_offset_mhz,
+        "entry_offset_mhz": calibrated_curve["entry_offset_mhz"],
+        "ramp_end_mv": calibrated_curve["ramp_end_mv"],
         "partial_load_ceiling_mhz": calibrated_curve["effective_ceiling_mhz"],
         "uv_cap_mv": calibrated_curve["cap_mv"],
         "uv_target_mhz": calibrated_curve["uv_target_mhz"],
@@ -1708,6 +2421,8 @@ def run_worker_entrypoint(args: argparse.Namespace) -> int:
 # 100% Offline, Read-Only Self-Test (--self-test)
 # ============================================================================
 def run_self_test() -> int:
+    import tempfile
+
     # 1. Synthesize realistic concave 127-point GPU VF base curve (450..1240 mV, 1015 mV -> 2932 MHz, 1240 mV -> 3180 MHz)
     base_points: list[tuple[float, float]] = []
     for i in range(CLOCK_BOOST_CORE_POINTS):
@@ -1720,19 +2435,21 @@ def run_self_test() -> int:
             b_mhz = round(2932.0 + ((v_mv - 1015.0) / 225.0) * 248.0, 2)
         base_points.append((v_mv, b_mhz))
 
-    # 2. Verify Guardrail 1: P2 -> P0 VRAM guardband (-400..-600 MHz automatic backoff)
+    # 2. Verify Guardrail 1: widened P2 -> P0 VRAM guardband (400..1200 MHz for DX12 GPUUploadHeaps GDDR7)
     gb_500 = compute_p0_safe_vram_offset_mhz(3000, 500)
     assert gb_500["recommended_p0_offset_mhz"] == 2500, gb_500
     gb_low_clamp = compute_p0_safe_vram_offset_mhz(3000, 150)
     assert gb_low_clamp["applied_guardband_mhz"] == 400 and gb_low_clamp["recommended_p0_offset_mhz"] == 2600
-    gb_high_clamp = compute_p0_safe_vram_offset_mhz(3000, 900)
-    assert gb_high_clamp["applied_guardband_mhz"] == 600 and gb_high_clamp["recommended_p0_offset_mhz"] == 2400
+    gb_dx12_1000 = compute_p0_safe_vram_offset_mhz(3000, 1000)
+    assert gb_dx12_1000["applied_guardband_mhz"] == 1000 and gb_dx12_1000["recommended_p0_offset_mhz"] == 2000
+    gb_high_clamp = compute_p0_safe_vram_offset_mhz(3000, 1500)
+    assert gb_high_clamp["applied_guardband_mhz"] == 1200 and gb_high_clamp["recommended_p0_offset_mhz"] == 1800
 
     # 3. Verify Guardrail 2: Zero-stretch horizontal UV plateau (delta = target_mhz - base_mhz for v >= cap_mv)
     uv_curve = build_safe_vf_curve(base_points, offset_mhz=330.0, cap_mv=995.0)
     uv_target = uv_curve["uv_target_mhz"]
-    assert uv_target is not None
-    for idx, (v_mv, b_mhz) in enumerate(base_points):
+    assert uv_target is not None and uv_curve["monotonic_non_decreasing"] is True
+    for idx, (v_mv, _b_mhz) in enumerate(base_points):
         d_mhz = uv_curve["deltas_mhz"][idx]
         res_mhz = uv_curve["resulting_mhz"][idx]
         if v_mv < 770.0:
@@ -1743,41 +2460,149 @@ def run_self_test() -> int:
             assert abs(res_mhz - uv_target) <= 0.05, f"Plateau cliff at {v_mv}mV: {res_mhz} != {uv_target}"
             assert d_mhz > -950.0, f"NAFLL negative cliff detected at {v_mv}mV: {d_mhz}"
         if idx > 0:
-            assert res_mhz >= uv_curve["resulting_mhz"][idx - 1] - 0.1, "Non-monotonic VF cliff!"
+            assert res_mhz >= uv_curve["resulting_mhz"][idx - 1], f"Non-monotonic VF cliff at idx={idx}!"
 
-    # 4. Verify Guardrail 3: Partial-load 3D boost ceiling clamp (fracture_mhz - 90 MHz across >= 1015 mV)
+    # 4. Verify Guardrail 3 (Raster fracture - 90 MHz) & Guardrail 4 (DX12+Tensor 795->975 mV ramp + fracture - 200 MHz + strict monotonicity)
     fracture_mhz = 3330.0
     expected_ceiling = fracture_mhz - 90.0  # 3240.0 MHz
     capped = build_safe_vf_curve(base_points, offset_mhz=360.0, fracture_mhz=fracture_mhz)
-    assert capped["effective_ceiling_mhz"] == expected_ceiling
+    assert capped["effective_ceiling_mhz"] == expected_ceiling and capped["monotonic_non_decreasing"] is True
     high_v_checked = 0
     for idx, (v_mv, b_mhz) in enumerate(base_points):
         res_mhz = capped["resulting_mhz"][idx]
         assert res_mhz <= expected_ceiling + 0.05, f"Overshoot at {v_mv}mV: {res_mhz} > {expected_ceiling}"
+        if idx > 0:
+            assert res_mhz >= capped["resulting_mhz"][idx - 1], "Non-monotonic raster ceiling curve!"
         if v_mv >= 1015.0 and (b_mhz + 360.0) >= expected_ceiling:
             high_v_checked += 1
             assert abs(res_mhz - expected_ceiling) <= 0.05, f"Ceiling mismatch at {v_mv}mV: {res_mhz}"
     assert high_v_checked >= 15, "Insufficient >= 1015 mV bins verified"
 
-    # 5. Verify NVAPI ClockBoostTable 9248-byte binary offsets & mask round-trip
+    tensor_curve = build_safe_vf_curve(
+        base_points,
+        offset_mhz=225.0,
+        fracture_mhz=3320.0,
+        workload_mode="dx12-tensor",
+    )
+    assert tensor_curve["workload_mode"] == "dx12-tensor"
+    assert tensor_curve["entry_offset_mhz"] == 135.0  # 60% of 225.0
+    assert tensor_curve["effective_ceiling_mhz"] == 3120.0  # 3320.0 - 200.0
+    assert tensor_curve["monotonic_non_decreasing"] is True
+    for idx, (v_mv, _b_mhz) in enumerate(base_points):
+        d_mhz = tensor_curve["deltas_mhz"][idx]
+        res_mhz = tensor_curve["resulting_mhz"][idx]
+        if v_mv < 770.0:
+            assert d_mhz == 0.0
+        elif 795.0 <= v_mv < 975.0:
+            expected_ramp = 135.0 + (225.0 - 135.0) * ((v_mv - 795.0) / 180.0)
+            assert abs(d_mhz - expected_ramp) <= 0.05 or abs(res_mhz - 3120.0) <= 0.05
+        assert res_mhz <= 3120.05
+        if idx > 0:
+            assert res_mhz >= tensor_curve["resulting_mhz"][idx - 1], f"Non-monotonic tensor VF step at {idx}!"
+
+    # 5. Verify NVAPI ClockBoostTable 9248-byte binary offsets, mask round-trip & unmasked all-zero fail-closed rejection
     assert CLOCK_BOOST_FIRST_DELTA_OFFSET + CLOCK_BOOST_MEM_P0_INDEX * CLOCK_BOOST_ENTRY_STRIDE == 4768
     assert CLOCK_BOOST_FIRST_DELTA_OFFSET + CLOCK_BOOST_MEM_P2_INDEX * CLOCK_BOOST_ENTRY_STRIDE == 4804
-    mask_32b = bytes(range(1, 33))
+    try:
+        unpack_clock_boost_table(bytes(CLOCK_BOOST_TABLE_SIZE))
+        raise AssertionError("unpack_clock_boost_table failed to reject unmasked all-zero [4:36] buffer")
+    except ValueError as exc:
+        assert "mask is all-zero" in str(exc)
+    try:
+        pack_clock_boost_table(bytes(CLOCK_BOOST_TABLE_SIZE), bytes(32), 0, 0)
+        raise AssertionError("pack_clock_boost_table failed to reject all-zero mask")
+    except ValueError as exc:
+        assert "all-zero" in str(exc)
+
+    mask_32b = bytes([0xFF] * 16 + [0x0F] + [0x00] * 15)  # 132 active domain bits (0..131)
     packed = pack_clock_boost_table(
+        bytes(CLOCK_BOOST_TABLE_SIZE),
+        mask_32b,
+        tensor_curve["deltas_khz"],
+        mem_p0_khz=2_000_000,
+        mem_p2_khz=2_000_000,
+    )
+    unpacked = unpack_clock_boost_table(packed)
+    assert unpacked["header"] == nvapi_struct_version(1, CLOCK_BOOST_TABLE_SIZE)
+    assert unpacked["mask_hex"] == mask_32b.hex()
+    assert unpacked["mask_bit_count"] == 132
+    assert unpacked["core_khz"] == tensor_curve["deltas_khz"]
+    assert unpacked["mem_p0_khz"] == 2_000_000
+    assert unpacked["mem_p2_khz"] == 2_000_000
+
+    # 6. Verify read-vf merge + slot parity verification & VEN_0000/VEN_1002 exclusion offline
+    merged_vf = merge_live_vf_readback(unpacked, base_points=base_points, include_all_points=True)
+    assert merged_vf["mask_bit_count"] == 132 and merged_vf["monotonic_non_decreasing"] is True
+    assert len(merged_vf["all_points"]) == 127 and len(merged_vf["checkpoints"]) >= 10
+
+    def _encode_ab_vf_hex(pts_3: list[tuple[float, float, float]]) -> str:
+        b = bytearray(3224)
+        struct.pack_into("<3I", b, 0, 0x00020000, 127, 0)
+        for idx_p, (vv, bb, dd) in enumerate(pts_3):
+            struct.pack_into("<3f", b, 12 + idx_p * 12, float(vv), float(bb), float(dd))
+        return bytes(b).hex().upper()
+
+    with tempfile.TemporaryDirectory(prefix="sf_gpu_vf_test_") as tmpd:
+        pdir = pathlib.Path(tmpd)
+        (pdir / "VEN_0000&DEV_0000&SUBSYS_00000000&REV_00&BUS_0&DEV_0&FN_0.cfg").write_text(
+            "[Startup]\r\nCoreClkBoost=330000\r\n", encoding="latin1"
+        )
+        def_blob = _encode_ab_vf_hex([(v, b, 0.0) for v, b in base_points])
+        p3_blob = _encode_ab_vf_hex(
+            [(base_points[i][0], base_points[i][1], tensor_curve["deltas_mhz"][i]) for i in range(127)]
+        )
+        dgpu_cfg = pdir / "VEN_10DE&DEV_2C02&SUBSYS_F3221569&REV_A1&BUS_1&DEV_0&FN_0.cfg"
+        dgpu_cfg.write_text(
+            f"[Defaults]\r\nVFCurve={def_blob}\r\n[Profile3]\r\nCoreClkBoost=-502296\r\nMemClkBoost=2000000\r\nVFCurve={p3_blob}\r\n",
+            encoding="latin1",
+        )
+        disc_cfg = discover_nvidia_afterburner_cfg(profiles_dir=pdir)
+        assert disc_cfg == dgpu_cfg
+        verif_ok = verify_boost_table_against_slot(unpacked, dgpu_cfg, "3")
+        assert verif_ok["slot_parity_ok"] is True and verif_ok["max_core_abs_diff_mhz"] <= 0.01
+
+    # 7. Verify diagnose-tdr XML empty-Message parser (nvlddmkm 153 + LiveKernelEvent 141) & crash-bin pinpointing
+    synth_nv153_xml = (
+        '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">'
+        '<System><Provider Name="nvlddmkm"/><EventID>153</EventID>'
+        '<TimeCreated SystemTime="2026-12-14T09:42:08Z"/></System>'
+        '<EventData><Data>\\Device\\Video3</Data><Data>Error occurred on GPUID: 100</Data>'
+        '<Binary>00000000020030000000000099000000</Binary></EventData></Event>'
+    )
+    synth_lke141_xml = (
+        '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">'
+        '<System><Provider Name="Windows Error Reporting"/><EventID>1001</EventID>'
+        '<TimeCreated SystemTime="2026-12-14T09:42:10Z"/></System>'
+        '<EventData><Data>0</Data><Data>LiveKernelEvent</Data><Data>Not available</Data>'
+        '<Data>0</Data><Data>141</Data><Data>FFFF9A8B12340000</Data></EventData></Event>'
+    )
+    flat_330_packed = pack_clock_boost_table(
         bytes(CLOCK_BOOST_TABLE_SIZE),
         mask_32b,
         capped["deltas_khz"],
         mem_p0_khz=2_400_000,
         mem_p2_khz=2_400_000,
     )
-    unpacked = unpack_clock_boost_table(packed)
-    assert unpacked["header"] == nvapi_struct_version(1, CLOCK_BOOST_TABLE_SIZE)
-    assert unpacked["mask_hex"] == mask_32b.hex()
-    assert unpacked["core_khz"] == capped["deltas_khz"]
-    assert unpacked["mem_p0_khz"] == 2_400_000
-    assert unpacked["mem_p2_khz"] == 2_400_000
+    flat_330_unpacked = unpack_clock_boost_table(flat_330_packed)
+    tdr_rep = classify_tdr_events_and_vf(
+        raw_events=[
+            {"provider": "nvlddmkm", "id": 153, "message": "", "properties": [], "xml": synth_nv153_xml},
+            {"provider": "Windows Error Reporting", "id": 1001, "message": "", "properties": [], "xml": synth_lke141_xml},
+            {"provider": "Windows Error Reporting", "id": 1001, "message": "APPCRASH notepad.exe", "properties": ["APPCRASH"], "xml": ""},
+        ],
+        bt_info=flat_330_unpacked,
+        base_points=base_points,
+        crash_core_mhz=2980.0,
+    )
+    assert tdr_rep["tdr_detected"] is True and tdr_rep["total_tdr_events"] == 2
+    assert tdr_rep["nvlddmkm_event_count"] == 1 and tdr_rep["live_kernel_141_117_count"] == 1
+    assert tdr_rep["empty_message_xml_recovered_count"] == 2
+    assert "Error occurred on GPUID: 100" in tdr_rep["events"][0]["properties"]
+    assert tdr_rep["events"][0]["binary_hex"] == "00000000020030000000000099000000"
+    assert tdr_rep["flat_mid_knee_curve_risk"] is True
+    assert tdr_rep["pinpointed_vf_bin"]["fault_regime"] == "mid_knee_dx12_tensor_vmin_droop"
 
-    # 6. Verify inline PTX kernel string assembly offline
+    # 8. Verify inline PTX kernel string assembly offline
     ptx_txt = PTX_SRC.decode("ascii")
     for token in (
         ".version 8.0",
@@ -1796,7 +2621,7 @@ def run_self_test() -> int:
         assert token in ptx_txt, f"Missing PTX token: {token}"
     assert ptx_txt.count("{") == ptx_txt.count("}"), "Unbalanced PTX braces"
 
-    # 7. Verify NVAPI FanCoolers Info (0xFB85B01E / 1580B), Status (0x35AED5E8 / 1704B),
+    # 9. Verify NVAPI FanCoolers Info (0xFB85B01E / 1580B), Status (0x35AED5E8 / 1704B),
     #    and GetControl/SetControl (0x814B209F & 0xA58971A5 / 1452B + restore-fan-auto) strictly offline
     assert FAN_COOLERS_INFO_HDR_SIZE + FAN_COOLERS_MAX_ENTRIES * FAN_COOLERS_INFO_ENTRY_STRIDE == 1580
     assert FAN_COOLERS_STATUS_HDR_SIZE + FAN_COOLERS_MAX_ENTRIES * FAN_COOLERS_STATUS_ENTRY_STRIDE == 1704
@@ -1824,14 +2649,12 @@ def run_self_test() -> int:
     dec_ctrl_init = unpack_fan_coolers_control(bytes(ctrl_tmpl))
     assert dec_ctrl_init["header"] == 66988 and dec_ctrl_init["all_auto_vbios"] is True
 
-    # Reject unsafe < 25% manual duty override without allow_low_fan
     try:
         pack_fan_coolers_control(bytes(ctrl_tmpl), mode="manual", duty_pct=10)
         raise AssertionError("pack_fan_coolers_control failed to block <25% manual duty")
     except ValueError as exc:
         assert "thermal safety floor" in str(exc)
 
-    # Pack manual 72% software duty -> unpack -> restore-fan-auto back to VBIOS firmware control
     packed_manual = pack_fan_coolers_control(bytes(ctrl_tmpl), mode="manual", duty_pct=72)
     dec_manual = unpack_fan_coolers_control(packed_manual)
     assert dec_manual["all_auto_vbios"] is False
@@ -1842,18 +2665,39 @@ def run_self_test() -> int:
     assert dec_auto["all_auto_vbios"] is True
     assert all(c["level_pct"] == 0 and c["control_mode"] == FAN_CONTROL_MODE_AUTO for c in dec_auto["coolers"])
 
+    # 10. Verify --json acceptance across all CLI subcommands
+    cli_parser = build_parser()
+    for sample_argv in (
+        ["telemetry", "--json"],
+        ["read-vf", "--verify-slot", "3", "--json"],
+        ["diagnose-tdr", "--hours", "12", "--json"],
+        ["backup", "--json"],
+        ["restore", "--json"],
+        ["fan-control", "--dry-run", "--json"],
+        ["restore-fan-auto", "--dry-run", "--json"],
+        ["apply-vf", "--offset-mhz", "225", "--workload-mode", "dx12-tensor", "--dry-run", "--json"],
+        ["bench", "--json"],
+        ["sweep-vram", "--guardband-mhz", "1000", "--json"],
+        ["sweep-core", "--workload-mode", "dx12-tensor", "--json"],
+    ):
+        parsed = cli_parser.parse_args(sample_argv)
+        assert parsed.json is True
+
     print(
         json.dumps(
             {
                 "self_test": "PASSED",
                 "hardware_writes": 0,
                 "verified": [
-                    "p2_to_p0_vram_guardband_400_600_mhz",
+                    "p2_to_p0_vram_guardband_400_1200_mhz_dx12_upload_heaps",
                     "zero_stretch_horizontal_uv_plateau",
-                    "partial_load_3d_ceiling_fracture_minus_90_mhz",
-                    "clock_boost_table_9248b_offsets_88_4768_4804",
+                    "partial_load_3d_ceiling_and_guardrail4_dx12_tensor_795_975mv_ramp",
+                    "strict_127pt_monotonicity_1khz_parity",
+                    "clock_boost_table_9248b_masked_fail_closed_and_read_vf_slot_parity",
+                    "diagnose_tdr_nvlddmkm_153_empty_message_xml_and_livekernelevent_141",
                     "inline_ptx_kernels_init_copy_shader",
                     "nvapi_fan_coolers_1580b_1704b_1452b_and_restore_auto",
+                    "universal_json_cli_flag_parity",
                 ],
             },
             indent=2,
@@ -1868,9 +2712,10 @@ def run_self_test() -> int:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="gpu_nvidia_oc.py",
-        description="SiliconForge NVIDIA GeForce NVAPI 127-point VF-curve & PTX watchdog tuning CLI.",
+        description="SiliconForge NVIDIA GeForce NVAPI 127-point VF-curve, masked readback & PTX watchdog tuning CLI.",
     )
     p.add_argument("--self-test", action="store_true", help="Run 100%% offline math/struct/PTX unit tests (0 HW writes).")
+    p.add_argument("--json", action="store_true", default=True, help="Output structured JSON.")
     p.add_argument("--worker", action="store_true", help="Internal isolated nvcuda.dll PTX stress worker.")
     p.add_argument("--worker-mode", choices=["full", "vram", "core"], default="full", help=argparse.SUPPRESS)
     p.add_argument("--gpu-index", type=int, default=0, help="Physical NVIDIA GPU index (default: 0).")
@@ -1887,11 +2732,35 @@ def build_parser() -> argparse.ArgumentParser:
     p_tel.add_argument("--interval", type=float, default=0.08, help="Sampling interval in seconds.")
     p_tel.add_argument("--json", action="store_true", default=True, help="Output structured JSON.")
 
+    p_rvf = sub.add_parser(
+        "read-vf",
+        help="Read unprivileged masked NVAPI 127-point ClockBoostTable merged with Afterburner [Defaults].VFCurve.",
+    )
+    p_rvf.add_argument("--gpu-index", type=int, default=0)
+    p_rvf.add_argument("--profiles-dir", default=str(DEFAULT_AB_PROFILES_DIR), help="MSI Afterburner Profiles directory.")
+    p_rvf.add_argument("--defaults-cfg", help="Optional explicit path to VEN_10DE*.cfg.")
+    p_rvf.add_argument("--verify-slot", help="Verify live NVAPI 127-point parity against an Afterburner slot (e.g. 3 or Profile3).")
+    p_rvf.add_argument("--tolerance-mhz", type=float, default=1.0, help="Max allowed per-point MHz delta discrepancy.")
+    p_rvf.add_argument("--all-points", action="store_true", help="Include all 127 VF points in output JSON.")
+    p_rvf.add_argument("--json", action="store_true", default=True, help="Output structured JSON.")
+
+    p_tdr = sub.add_parser(
+        "diagnose-tdr",
+        help="Read-only nvlddmkm (153/13/14) & LiveKernelEvent (141/117) raw XML forensics + crash-clock VF-bin pinpointer.",
+    )
+    p_tdr.add_argument("--gpu-index", type=int, default=0)
+    p_tdr.add_argument("--hours", "--lookback-hours", dest="hours", type=float, default=24.0, help="Event Log lookback window in hours.")
+    p_tdr.add_argument("--crash-core-mhz", type=float, help="Optional measured GPU core MHz from game/Aftermath crash dump.")
+    p_tdr.add_argument("--profiles-dir", default=str(DEFAULT_AB_PROFILES_DIR), help="MSI Afterburner Profiles directory.")
+    p_tdr.add_argument("--defaults-cfg", help="Optional explicit path to VEN_10DE*.cfg.")
+    p_tdr.add_argument("--json", action="store_true", default=True, help="Output structured JSON.")
+
     p_bak = sub.add_parser("backup", help="Capture mandatory stock NVAPI ClockBoostTable/voltage/power JSON backup.")
     p_bak.add_argument("--gpu-index", type=int, default=0)
     p_bak.add_argument("--out", default=str(DEFAULT_BACKUP_PATH), help="Output JSON backup path.")
     p_bak.add_argument("--defaults-cfg", help="Optional path to MSI Afterburner VEN_10DE*.cfg for 127 base VF points.")
     p_bak.add_argument("--force", action="store_true", help="Overwrite an existing backup JSON.")
+    p_bak.add_argument("--json", action="store_true", default=True, help="Output structured JSON.")
 
     p_res = sub.add_parser("restore", help="Immediately restore stock NVAPI clocks, voltage boost, and power limit.")
     p_res.add_argument("--gpu-index", type=int, default=0)
@@ -1901,6 +2770,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Also restore GPU fan coolers back to VBIOS firmware auto control (FanCoolersSetControl 0xA58971A5).",
     )
+    p_res.add_argument("--json", action="store_true", default=True, help="Output structured JSON.")
 
     p_fan = sub.add_parser(
         "fan-control",
@@ -1911,6 +2781,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_fan.add_argument("--duty-pct", type=int, help="Manual fan duty percentage (25..100; implies --mode manual).")
     p_fan.add_argument("--allow-low-fan", action="store_true", help="Override 25%% minimum manual fan duty floor.")
     p_fan.add_argument("--dry-run", action="store_true", help="Preview packed FanCoolersControl state with 0 HW writes.")
+    p_fan.add_argument("--json", action="store_true", default=True, help="Output structured JSON.")
 
     p_rfa = sub.add_parser(
         "restore-fan-auto",
@@ -1918,20 +2789,30 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_rfa.add_argument("--gpu-index", type=int, default=0)
     p_rfa.add_argument("--dry-run", action="store_true", help="Preview VBIOS auto restore state with 0 HW writes.")
+    p_rfa.add_argument("--json", action="store_true", default=True, help="Output structured JSON.")
 
     p_app = sub.add_parser("apply-vf", help="Build and apply a physics-guarded 127-point VF curve + VRAM offset.")
     p_app.add_argument("--gpu-index", type=int, default=0)
     p_app.add_argument("--backup", default=str(DEFAULT_BACKUP_PATH), help="Mandatory stock backup JSON.")
     p_app.add_argument("--defaults-cfg", help="Path to MSI Afterburner VEN_10DE*.cfg [Defaults].VFCurve.")
-    p_app.add_argument("--offset-mhz", type=float, required=True, help="Core clock offset in MHz.")
+    p_app.add_argument("--offset-mhz", type=float, required=True, help="Peak core clock offset in MHz (>= ramp_end_mv).")
+    p_app.add_argument(
+        "--workload-mode",
+        choices=["raster", "dx12-tensor", "standard"],
+        default="raster",
+        help="Workload physics profile: 'raster' (fracture-90 MHz) or 'dx12-tensor' (795->975 mV ramp + fracture-200 MHz).",
+    )
+    p_app.add_argument("--entry-offset-mhz", type=float, help="795 mV knee entry offset MHz (default: 60%% of offset in dx12-tensor).")
+    p_app.add_argument("--ramp-end-mv", type=float, default=975.0, help="Mid-knee proportional ramp apex mV (default: 975.0).")
     p_app.add_argument("--cap-mv", type=float, help="Horizontal UV plateau cap voltage in mV (e.g. 995).")
-    p_app.add_argument("--fracture-mhz", type=float, help="Observed CUDA fracture MHz (clamps >=1015 mV to fracture - 90).")
+    p_app.add_argument("--fracture-mhz", type=float, help="Observed CUDA fracture MHz (clamps >=1015 mV to fracture - 90/200).")
     p_app.add_argument("--ceiling-mhz", type=float, help="Explicit max frequency ceiling MHz across upper VF bins.")
     p_app.add_argument("--mem-offset-mhz", type=int, default=0, help="Direct P0 VRAM offset in MHz.")
-    p_app.add_argument("--cuda-p2-max-mhz", type=int, help="CUDA P2 ceiling MHz (auto-applies -400..-600 MHz P0 guardband).")
-    p_app.add_argument("--p0-guardband-mhz", type=int, default=500, help="P2->P0 VRAM backoff MHz (clamped 400..600).")
+    p_app.add_argument("--cuda-p2-max-mhz", type=int, help="CUDA P2 ceiling MHz (auto-applies -400..-1200 MHz P0 guardband).")
+    p_app.add_argument("--p0-guardband-mhz", type=int, default=500, help="P2->P0 VRAM backoff MHz (clamped 400..1200).")
     p_app.add_argument("--power-limit-pct", type=float, help="Power limit percentage (e.g. 105.0).")
     p_app.add_argument("--dry-run", action="store_true", help="Compute and print VF curve JSON without touching hardware.")
+    p_app.add_argument("--json", action="store_true", default=True, help="Output structured JSON.")
 
     p_ben = sub.add_parser("bench", help="Run watchdog-supervised inline PTX VRAM + SM golden-hash + dI/dt slam test.")
     p_ben.add_argument("--gpu-index", type=int, default=0)
@@ -1941,17 +2822,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_ben.add_argument("--sustained-sec", type=float, default=4.0, help="Sustained FP32+SFU+INT32 duration in seconds.")
     p_ben.add_argument("--transient-sec", type=float, default=5.0, help="dI/dt transient slam duration in seconds.")
     p_ben.add_argument("--timeout", type=int, default=35, help="Watchdog timeout in seconds (clamped 25..45).")
+    p_ben.add_argument("--json", action="store_true", default=True, help="Output structured JSON.")
 
     p_sv = sub.add_parser("sweep-vram", help="Watchdog-guarded GDDR6X/GDDR7 sweep with ECC regression & P2->P0 guardband.")
     p_sv.add_argument("--gpu-index", type=int, default=0)
     p_sv.add_argument("--backup", default=str(DEFAULT_BACKUP_PATH), help="Mandatory stock backup JSON.")
     p_sv.add_argument("--steps", default="0,500,1000,1500,2000,2250,2500,2750,3000", help="Comma-separated MHz steps.")
-    p_sv.add_argument("--guardband-mhz", type=int, default=500, help="P2->P0 automatic backoff MHz (clamped 400..600).")
+    p_sv.add_argument("--guardband-mhz", type=int, default=500, help="P2->P0 automatic backoff MHz (clamped 400..1200).")
     p_sv.add_argument("--vram-gib", type=float, default=2.5)
     p_sv.add_argument("--vram-passes", type=int, default=28)
     p_sv.add_argument("--timeout", type=int, default=28, help="Per-step watchdog timeout in seconds (clamped 25..45).")
     p_sv.add_argument("--max-power-limit", action="store_true", default=True)
     p_sv.add_argument("--out", help="Optional JSON report path.")
+    p_sv.add_argument("--json", action="store_true", default=True, help="Output structured JSON.")
 
     p_sc = sub.add_parser("sweep-core", help="Watchdog-guarded coarse-to-fine core sweep + calibrated 3D ceiling curve.")
     p_sc.add_argument("--gpu-index", type=int, default=0)
@@ -1960,12 +2843,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_sc.add_argument("--start-mhz", type=int, default=120, help="Starting core offset MHz.")
     p_sc.add_argument("--max-mhz", type=int, default=450, help="Maximum coarse core offset MHz.")
     p_sc.add_argument("--mem-offset-mhz", type=int, default=0, help="Validated P0-safe VRAM offset MHz during sweep.")
+    p_sc.add_argument(
+        "--workload-mode",
+        choices=["raster", "dx12-tensor", "standard"],
+        default="raster",
+        help="Workload physics profile for final curve shaping ('raster' or 'dx12-tensor').",
+    )
+    p_sc.add_argument("--entry-offset-mhz", type=float, help="Optional 795 mV knee entry offset MHz.")
+    p_sc.add_argument("--ramp-end-mv", type=float, default=975.0, help="Mid-knee proportional ramp apex mV (default: 975.0).")
     p_sc.add_argument("--cap-mv", type=float, help="Optional horizontal UV plateau voltage cap in mV.")
     p_sc.add_argument("--sustained-sec", type=float, default=4.0)
     p_sc.add_argument("--transient-sec", type=float, default=5.0)
     p_sc.add_argument("--timeout", type=int, default=30, help="Per-step watchdog timeout in seconds (clamped 25..45).")
     p_sc.add_argument("--max-power-limit", action="store_true", default=True)
     p_sc.add_argument("--out", help="Optional JSON report path.")
+    p_sc.add_argument("--json", action="store_true", default=True, help="Output structured JSON.")
 
     return p
 
@@ -1981,6 +2873,8 @@ def main(argv: list[str] | None = None) -> int:
 
     dispatch = {
         "telemetry": cmd_telemetry,
+        "read-vf": cmd_read_vf,
+        "diagnose-tdr": cmd_diagnose_tdr,
         "backup": cmd_backup,
         "restore": cmd_restore,
         "fan-control": cmd_fan_control,

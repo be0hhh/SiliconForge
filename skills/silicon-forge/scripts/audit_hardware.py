@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """
-SiliconForge Read-Only Hardware, Topology, Network & Anti-Pattern Reconnaissance CLI (v1.0.3).
+SiliconForge Read-Only Hardware, Topology, Network & Anti-Pattern Reconnaissance CLI (v1.0.4).
 
 Strictly read-only, zero-dependency Python 3 stdlib hardware probe for Windows 10/11.
-Collects CPU architecture & 3D V-Cache 4-pillar state, motherboard/BIOS/split-boot
-PCIe RefClk lock, RAM/UMA carveout, GPU/PCIe/ReBAR/D3DKMT HAGS/GameBar KGL state,
-SSD free-space/TRIM/SysMain/MMAgent/Samsung RAPID status, zero-DNS-hang TCP IPv4/IPv6
-retransmissions & VPN HoL-blocking risk, non-elevated NIC/NDIS/WDF low-latency posture,
-Fault Tolerant Heap (FTH) & harmful anti-example damage audit, optional HVCI-safe
-ZenStates-Core.dll / PawnIO telemetry readiness, active workloads (WSL2, Docker,
-Hyper-V, VBS/HVCI), kernel anti-cheats, wireless/8K HID devices, tuning tools, and
-non-blocking cached SiliconForge skill update status.
+Collects CPU architecture, zero-elevation XState AVX-512 enablement & 3D V-Cache 4-pillar
+state, motherboard/BIOS/split-boot PCIe RefClk lock & orphan NB Azalia PCIe HD-Audio check,
+RAM/UMA carveout, GPU/PCIe/ReBAR/D3DKMT HAGS/GameBar KGL state, SSD free-space/TRIM/SysMain/
+MMAgent/Samsung RAPID status, zero-DNS-hang TCP IPv4/IPv6 retransmissions & VPN HoL-blocking
+risk, non-elevated NIC/NDIS/WDF low-latency posture, Fault Tolerant Heap (FTH) & harmful
+anti-example damage audit, HVCI-safe ZenStates-Core.dll / PawnIO capability vs current-shell
+Admin SMU readiness, active workloads (WSL2, Docker, Hyper-V, VBS/HVCI), kernel anti-cheats,
+wireless/8K HID devices, tuning tools, and non-blocking cached SiliconForge skill update status.
 """
 
 from __future__ import annotations
@@ -45,8 +45,16 @@ try:
 except Exception:
     _auto_updater = None  # type: ignore[assignment]
 
-SCHEMA_VERSION = "1.0.3"
+SCHEMA_VERSION = "1.0.4"
 SKILL_UPDATE_CMD = "python scripts/auto_updater.py ensure-latest"
+
+# Win32 XState & ProcessorFeature constants:
+# NOTE: Never pass 49 to IsProcessorFeaturePresent() for AVX-512 on x64 Windows — 49 is
+# PF_ARM_V83_LRCPC_INSTRUCTIONS_AVAILABLE in winnt.h and returns False on AVX-512 Zen 4/5!
+# Use kernel32.GetEnabledXStateFeatures() & 0xE0 == 0xE0 (k0..k7 opmask + ZMM_Hi256 + Hi16_ZMM).
+PF_AVX2_INSTRUCTIONS_AVAILABLE = 40
+XSTATE_MASK_AVX = 0x04
+XSTATE_MASK_AVX512 = 0xE0
 
 if sys.platform == "win32":
     import winreg
@@ -209,6 +217,137 @@ def _read_reg_value(root: Any, subkey: str, value_name: str) -> Any:
             return val
     except OSError:
         return None
+
+
+def decode_xstate_features(xstate_mask: int, avx2_present: Optional[bool] = None) -> Dict[str, Any]:
+    """Decode Win32 GetEnabledXStateFeatures() bitmask for zero-elevation AVX / AVX-512 verification."""
+    mask = int(xstate_mask or 0) & 0xFFFFFFFFFFFFFFFF
+    avx_enabled = (mask & XSTATE_MASK_AVX) == XSTATE_MASK_AVX
+    avx512_enabled = (mask & XSTATE_MASK_AVX512) == XSTATE_MASK_AVX512
+    return {
+        "xstate_mask": mask,
+        "xstate_mask_hex": f"0x{mask:X}",
+        "avx_os_xstate_enabled": avx_enabled,
+        "avx2_present": bool(avx2_present) if avx2_present is not None else avx_enabled,
+        "avx512_os_xstate_enabled": avx512_enabled,
+        "avx512_kmask_enabled": bool(mask & 0x20),
+        "avx512_zmm_hi256_enabled": bool(mask & 0x40),
+        "avx512_hi16_zmm_enabled": bool(mask & 0x80),
+    }
+
+
+def query_cpu_isa_xstate() -> Dict[str, Any]:
+    """Query OS-enabled AVX2 & AVX-512 XState features via kernel32.GetEnabledXStateFeatures()."""
+    if sys.platform != "win32":
+        return {
+            **decode_xstate_features(0, avx2_present=False),
+            "queried": False,
+            "error": "non_win32_platform",
+        }
+    try:
+        k32 = ctypes.windll.kernel32
+        get_xstate = k32.GetEnabledXStateFeatures
+        get_xstate.argtypes = []
+        get_xstate.restype = ctypes.c_uint64
+        mask = int(get_xstate())
+
+        is_pf = k32.IsProcessorFeaturePresent
+        is_pf.argtypes = [ctypes.c_uint32]
+        is_pf.restype = ctypes.c_int
+        avx2 = bool(is_pf(PF_AVX2_INSTRUCTIONS_AVAILABLE))
+        return {
+            **decode_xstate_features(mask, avx2_present=avx2),
+            "queried": True,
+        }
+    except Exception as exc:
+        return {
+            **decode_xstate_features(0, avx2_present=False),
+            "queried": False,
+            "error": f"kernel32_xstate_failed: {exc}",
+        }
+
+
+def evaluate_amd_telemetry_readiness(
+    is_amd_cpu: bool,
+    zenstates_core_dll_path: Optional[str],
+    pawnio_installed: bool,
+    pawnio_state: str,
+    zentimings_installed: bool,
+    is_elevated: bool,
+) -> Dict[str, Any]:
+    """
+    Distinguish ZenStates-Core.dll / PawnIO installation capability from current-shell SMU readiness.
+
+    Prevents non-elevated CoreException false positives ('PawnIO Ryzen SMN module could not be loaded')
+    when is_elevated is False.
+    """
+    dll_found = bool(zenstates_core_dll_path)
+    capable = bool(is_amd_cpu and dll_found and (pawnio_installed or zentimings_installed))
+    ready_in_shell = bool(capable and is_elevated)
+    return {
+        "is_amd_cpu": bool(is_amd_cpu),
+        "is_elevated": bool(is_elevated),
+        "zenstates_core_dll_found": dll_found,
+        "zenstates_core_dll_path": zenstates_core_dll_path,
+        "pawnio_installed": bool(pawnio_installed),
+        "pawnio_state": str(pawnio_state or "NotDetected"),
+        "zenstates_pawnio_capable": capable,
+        "elevation_required_for_smu": True,
+        "smu_ready_in_current_shell": ready_in_shell,
+        "hvci_ephemeral_umc_spd_smu_ready": ready_in_shell,
+    }
+
+
+def evaluate_orphan_nb_azalia(
+    is_amd_cpu: bool,
+    has_discrete_gpu: bool,
+    has_igpu_enabled: bool,
+    has_amd_dgpu: bool,
+    nb_azalia_raw: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """
+    Detect orphaned AMD Northbridge HD-Audio ('NB Azalia' / 'AMD High Definition Audio')
+    active with 0 audio endpoints when Raphael/Granite Ridge iGPU is disabled.
+    """
+    raw = nb_azalia_raw if isinstance(nb_azalia_raw, dict) else {}
+    pci_devs = [d for d in (raw.get("pci_controllers") or []) if isinstance(d, dict)]
+    media_devs = [d for d in (raw.get("media_codecs") or []) if isinstance(d, dict)]
+    ep_count = max(0, int(raw.get("active_audio_endpoints", 0) or 0))
+
+    active_nb_pci = [
+        d for d in pci_devs if str(d.get("status", "")).strip().upper() in ("OK", "")
+    ]
+    active_nb_media = [
+        d
+        for d in media_devs
+        if str(d.get("status", "")).strip().upper() in ("OK", "")
+        and (
+            bool(d.get("is_nb_parent"))
+            or (not str(d.get("parent_id", "")).strip() and not has_amd_dgpu)
+        )
+    ]
+    controller_active = bool(active_nb_pci or active_nb_media)
+    orphan = bool(
+        is_amd_cpu
+        and controller_active
+        and (not has_igpu_enabled)
+        and ep_count == 0
+    )
+    return {
+        "nb_azalia_controller_active": controller_active,
+        "active_audio_endpoints": ep_count,
+        "has_discrete_gpu": bool(has_discrete_gpu),
+        "has_igpu_enabled": bool(has_igpu_enabled),
+        "pci_controllers": pci_devs,
+        "media_codecs": media_devs,
+        "orphan_nb_azalia_present": orphan,
+        "bios_recommendation": (
+            "Set AMD CBS > NBIO Common Options > GFX Configuration > NB Azalia = Disabled (0) "
+            "to prune orphaned Northbridge PCIe HD-Audio function & IRQ while iGPU is disabled."
+            if orphan
+            else None
+        ),
+    }
 
 
 def classify_cpu_topology(
@@ -1082,11 +1221,70 @@ $faceit = $allDrv | Where-Object { $_.Name -match 'FACEIT' } | Select-Object -Fi
 if (-not $eac -and (Test-Path "$env:ProgramFiles (x86)\EasyAntiCheat_EOS")) { $eac = [pscustomobject]@{ State = 'Installed' } }
 if (-not $be -and (Test-Path "$env:ProgramFiles (x86)\Common Files\BattlEye")) { $be = [pscustomobject]@{ State = 'Installed' } }
 
-$pnpUsb = @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object {
+$allPnpPresent = @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue)
+$pnpUsb = @($allPnpPresent | Where-Object {
     $_.InstanceId -match '^USB\\|^HID\\|^BTH' -and $_.FriendlyName -match '8K|4K|Dongle|Wireless|Receiver|Headset|Maxwell|Razer|Logitech|Pulsar|Lamzu|VXE|Finalmouse|Wooting|Audeze|Audio|DAC|Microphone'
 } | Select-Object -First 25 | ForEach-Object {
     [ordered]@{ name = "$($_.FriendlyName)"; instance_id = "$($_.InstanceId)"; class = "$($_.Class)" }
 })
+
+# NB Azalia (AMD Northbridge PCIe HD-Audio) & AudioEndpoint sink check
+$nbAzaliaPci = @()
+$amdHdAudioMedia = @()
+$amdNbEndpointCount = 0
+try {
+    $nbPciHits = @($allPnpPresent | Where-Object {
+        $_.InstanceId -match '^PCI\\VEN_1002&DEV_(1640|15E3|1637|1487|1457)\b'
+    })
+    foreach ($np in $nbPciHits) {
+        $nbAzaliaPci += [ordered]@{
+            name        = "$($np.FriendlyName)"
+            instance_id = "$($np.InstanceId)"
+            status      = "$($np.Status)"
+        }
+    }
+    $nbPciIds = @($nbPciHits | Where-Object { "$($_.Status)" -eq 'OK' } | ForEach-Object { "$($_.InstanceId)".ToUpperInvariant() })
+    $mediaHits = @($allPnpPresent | Where-Object {
+        "$($_.Class)" -eq 'MEDIA' -and (
+            $_.InstanceId -match '^HDAUDIO\\FUNC_01&VEN_1002\b' -or "$($_.FriendlyName)" -match 'AMD High Definition Audio'
+        )
+    })
+    $nbCodecIds = New-Object 'System.Collections.Generic.HashSet[string]'
+    foreach ($md in $mediaHits) {
+        $parentVal = ''
+        try {
+            $pp = Get-PnpDeviceProperty -InstanceId $md.InstanceId -KeyName 'DEVPKEY_Device_Parent' -ErrorAction SilentlyContinue
+            if ($pp -and $pp.Data) { $parentVal = "$($pp.Data)".ToUpperInvariant() }
+        } catch {}
+        $isNbParent = ($parentVal -match '^PCI\\VEN_1002&DEV_(1640|15E3|1637|1487|1457)\b') -or ($nbPciIds -contains $parentVal)
+        $amdHdAudioMedia += [ordered]@{
+            name         = "$($md.FriendlyName)"
+            instance_id  = "$($md.InstanceId)"
+            status       = "$($md.Status)"
+            parent_id    = $parentVal
+            is_nb_parent = [bool]$isNbParent
+        }
+        if ("$($md.Status)" -eq 'OK' -and ($isNbParent -or $parentVal -eq '')) {
+            [void]$nbCodecIds.Add("$($md.InstanceId)".ToUpperInvariant())
+        }
+    }
+    if ($nbCodecIds.Count -gt 0) {
+        $epHits = @($allPnpPresent | Where-Object { "$($_.Class)" -eq 'AudioEndpoint' -and "$($_.Status)" -eq 'OK' })
+        foreach ($ep in $epHits) {
+            try {
+                $epp = Get-PnpDeviceProperty -InstanceId $ep.InstanceId -KeyName 'DEVPKEY_Device_Parent' -ErrorAction SilentlyContinue
+                if ($epp -and $epp.Data -and $nbCodecIds.Contains("$($epp.Data)".ToUpperInvariant())) {
+                    $amdNbEndpointCount++
+                }
+            } catch {}
+        }
+    }
+} catch {}
+$out.nb_azalia = [ordered]@{
+    pci_controllers        = $nbAzaliaPci
+    media_codecs           = $amdHdAudioMedia
+    active_audio_endpoints = $amdNbEndpointCount
+}
 
 $out.workloads = [ordered]@{
     wsl2_service          = if ($wslSvc) { "$($wslSvc.Status) ($($wslSvc.StartType))" } else { 'NotInstalled' }
@@ -1659,6 +1857,7 @@ def collect_hardware_audit() -> Dict[str, Any]:
     """Run full read-only hardware, topology & workload audit."""
     ps_data = _run_powershell_probe()
     hags_info = query_d3dkmt_hags()
+    isa_xstate = query_cpu_isa_xstate()
     skill_update = query_skill_update_status(timeout_sec=2.0)
 
     cpu_raw = ps_data.get("cpu", {}) if isinstance(ps_data, dict) else {}
@@ -1697,6 +1896,10 @@ def collect_hardware_audit() -> Dict[str, Any]:
         **cpu_raw,
         **topo,
         "stale_amd3dvcache_warning": stale_vcache,
+        "avx2_present": bool(isa_xstate.get("avx2_present")),
+        "avx512_os_xstate_enabled": bool(isa_xstate.get("avx512_os_xstate_enabled")),
+        "xstate_mask_hex": str(isa_xstate.get("xstate_mask_hex", "0x0")),
+        "isa_extensions": isa_xstate,
     }
 
     bb_raw = ps_data.get("board_bios", {}) if isinstance(ps_data, dict) else {}
@@ -1706,15 +1909,16 @@ def collect_hardware_audit() -> Dict[str, Any]:
         boot_disk_number=bb_raw.get("boot_disk_number"),
         boot_bus_type=bb_raw.get("boot_bus_type"),
     )
-    board_section = {
-        **bb_raw,
-        **split_lock,
-    }
 
     gpus_raw = ps_data.get("gpus", []) if isinstance(ps_data, dict) else []
     has_dgpu = any(
         g.get("vendor_id") in ("VEN_10DE", "VEN_1002", "VEN_8086")
         and not re.search(r"Radeon\(TM\)\s+Graphics|UHD\s+Graphics|Iris", str(g.get("name", "")), re.IGNORECASE)
+        for g in gpus_raw
+    )
+    has_amd_dgpu = any(
+        g.get("vendor_id") == "VEN_1002"
+        and not re.search(r"Radeon\(TM\)\s+Graphics", str(g.get("name", "")), re.IGNORECASE)
         for g in gpus_raw
     )
     has_igpu = any(
@@ -1723,6 +1927,28 @@ def collect_hardware_audit() -> Dict[str, Any]:
     )
     has_nvidia = any(g.get("vendor_id") == "VEN_10DE" for g in gpus_raw)
     nvidia_smi = _query_nvidia_smi() if has_nvidia else {"available": False}
+
+    nb_azalia_raw = ps_data.get("nb_azalia", {}) if isinstance(ps_data, dict) else {}
+    nb_azalia_eval = evaluate_orphan_nb_azalia(
+        is_amd_cpu=bool(cpu_section.get("is_amd")),
+        has_discrete_gpu=has_dgpu,
+        has_igpu_enabled=has_igpu,
+        has_amd_dgpu=has_amd_dgpu,
+        nb_azalia_raw=nb_azalia_raw,
+    )
+    cpu_section["orphan_nb_azalia_present"] = nb_azalia_eval["orphan_nb_azalia_present"]
+    if nb_azalia_eval["orphan_nb_azalia_present"]:
+        cpu_section["topology_warnings"].append(
+            "Orphaned AMD Northbridge HD-Audio ('NB Azalia' / 'AMD High Definition Audio') is active on PCIe bus "
+            "with 0 audio endpoints while iGPU is disabled -> set BIOS 'NB Azalia = Disabled (0)'."
+        )
+
+    board_section = {
+        **bb_raw,
+        **split_lock,
+        "orphan_nb_azalia_present": nb_azalia_eval["orphan_nb_azalia_present"],
+        "nb_azalia": nb_azalia_eval,
+    }
 
     mem_raw = ps_data.get("memory", {}) if isinstance(ps_data, dict) else {}
     os_raw = ps_data.get("os", {}) if isinstance(ps_data, dict) else {}
@@ -1788,16 +2014,14 @@ def collect_hardware_audit() -> Dict[str, Any]:
     pawnio_raw = ps_data.get("pawnio", {}) if isinstance(ps_data, dict) else {}
     pawnio_installed = bool(pawnio_raw.get("installed"))
     zs_dll = tools_section.get("zenstates_core", {}).get("path")
-    amd_telemetry = {
-        "is_amd_cpu": bool(cpu_section.get("is_amd")),
-        "zenstates_core_dll_found": bool(zs_dll),
-        "zenstates_core_dll_path": zs_dll,
-        "pawnio_installed": pawnio_installed,
-        "pawnio_state": str(pawnio_raw.get("state", "NotDetected")),
-        "hvci_ephemeral_umc_spd_smu_ready": bool(
-            cpu_section.get("is_amd") and zs_dll and (pawnio_installed or tools_section.get("zentimings", {}).get("installed"))
-        ),
-    }
+    amd_telemetry = evaluate_amd_telemetry_readiness(
+        is_amd_cpu=bool(cpu_section.get("is_amd")),
+        zenstates_core_dll_path=zs_dll,
+        pawnio_installed=pawnio_installed,
+        pawnio_state=str(pawnio_raw.get("state", "NotDetected")),
+        zentimings_installed=bool(tools_section.get("zentimings", {}).get("installed")),
+        is_elevated=bool(os_raw.get("is_elevated")),
+    )
 
     # Recommend default profile heuristically for Phase 1 interview
     anti_cheat = workloads_section.get("anti_cheat", {})
@@ -1838,6 +2062,8 @@ def collect_hardware_audit() -> Dict[str, Any]:
         "summary_flags": {
             "cpu_class": cpu_section.get("classification"),
             "smt_intact": cpu_section.get("smt_intact"),
+            "avx512_os_xstate_enabled": bool(cpu_section.get("avx512_os_xstate_enabled")),
+            "orphan_nb_azalia_present": bool(board_section.get("orphan_nb_azalia_present")),
             "pcie_refclk_locked": board_section.get("pcie_refclk_locked"),
             "hvci_locked": bool(anti_cheat.get("hvci_locked")),
             "hags_active": bool(hags_info.get("hw_sch_enabled")),
@@ -1851,7 +2077,9 @@ def collect_hardware_audit() -> Dict[str, Any]:
             "nic_low_latency_ready": bool(network_section.get("nic_low_latency_ready")),
             "anti_pattern_damage_detected": bool(anti_audit.get("damage_detected")),
             "anti_pattern_warning_count": len(anti_warnings),
-            "zenstates_pawnio_ready": bool(amd_telemetry.get("hvci_ephemeral_umc_spd_smu_ready")),
+            "zenstates_pawnio_capable": bool(amd_telemetry.get("zenstates_pawnio_capable")),
+            "smu_ready_in_current_shell": bool(amd_telemetry.get("smu_ready_in_current_shell")),
+            "zenstates_pawnio_ready": bool(amd_telemetry.get("smu_ready_in_current_shell")),
             "skill_update_available": bool(skill_update.get("update_available")),
             "suggested_profile": suggested_profile,
         },
@@ -1879,13 +2107,19 @@ def format_human_summary(report: Dict[str, Any]) -> str:
     tcp4 = net.get("tcp_ipv4", {})
     g_net = net.get("global_stack", {})
 
+    elev_hint = (
+        " (Admin elevation required for live SMN readback)"
+        if amd_t.get("zenstates_pawnio_capable") and not amd_t.get("is_elevated")
+        else ""
+    )
+
     lines = [
         f"=== SiliconForge Read-Only Hardware, Network & Anti-Pattern Audit (v{report.get('schema_version', SCHEMA_VERSION)}) ===",
         f"Skill Ver  : current=v{sk_upd.get('current_version')} | latest={sk_upd.get('latest_version')} | update_available={sk_upd.get('update_available')} | policy={sk_upd.get('policy')}",
-        f"CPU        : {cpu.get('name')} [{cpu.get('classification')}] | {cpu.get('cores')}C/{cpu.get('logical_processors')}T | SMT Intact: {cpu.get('smt_intact')} | L3: {cpu.get('l3_cache_kb')} KB",
+        f"CPU        : {cpu.get('name')} [{cpu.get('classification')}] | {cpu.get('cores')}C/{cpu.get('logical_processors')}T | SMT Intact: {cpu.get('smt_intact')} | L3: {cpu.get('l3_cache_kb')} KB | AVX-512 XState: {cpu.get('avx512_os_xstate_enabled')} ({cpu.get('xstate_mask_hex')})",
         f"X3D / CPPC : AMDI0101={cpu.get('amdi0101_present')} ({cpu.get('amdi0101_status')}) | amd3dvcacheSvc={cpu.get('amd3dvcache_service')} | UserAgent={cpu.get('amd3dvcache_user_running')}",
         f"Power Plan : {cpu.get('active_power_scheme_name')} ({cpu.get('active_power_scheme_guid')}) | OverlayBlocking={cpu.get('best_perf_overlay_blocking')}",
-        f"Board/BIOS : {bb.get('board_manufacturer')} {bb.get('board_product')} | BIOS {bb.get('smbios_bios_ver')} ({bb.get('bios_release_date')})",
+        f"Board/BIOS : {bb.get('board_manufacturer')} {bb.get('board_product')} | BIOS {bb.get('smbios_bios_ver')} ({bb.get('bios_release_date')}) | OrphanNBAzalia={bb.get('orphan_nb_azalia_present')}",
         f"Boot Lock  : pcie_refclk_locked={bb.get('pcie_refclk_locked')} ({bb.get('reason')})",
         f"Memory     : {mem.get('installed_gb')} GB installed ({mem.get('visible_gb')} GB visible, {mem.get('dimm_count')} DIMMs @ {mem.get('configured_speed_mhz')} MT/s) | UMA Carveout Suspected={mem.get('igpu_uma_carveout_suspected')}",
         f"GPU / HAGS : {[a.get('name') for a in gpu.get('adapters', [])]} | D3DKMT HAGS={gpu.get('hags', {}).get('hw_sch_enabled')} (Reg={gpu.get('hags', {}).get('hw_sch_mode_registry')}) | ReBAR={gpu.get('nvidia_smi', {}).get('rebar_enabled')}",
@@ -1900,7 +2134,7 @@ def format_human_summary(report: Dict[str, Any]) -> str:
             f"OS Hygiene : FTH_Enabled={anti_a.get('fth_enabled')} (ShimmedApps={len(anti_a.get('fth_shimmed_apps', []))}) | Hiberboot={report.get('os', {}).get('hiberboot_enabled')} | WU_ExcludeDrivers={report.get('os', {}).get('wu_exclude_drivers_policy')}",
             f"Workloads  : WSL2={wl.get('wsl2_service')} (vmmem={wl.get('wsl2_vmmem_running')}, net={wl.get('wslconfig', {}).get('networking_mode')}) | Docker={wl.get('docker_installed')} | VBS={wl.get('vbs_running')} | HVCI={wl.get('hvci_running')}",
             f"Anti-Cheat : Vanguard={ac.get('riot_vanguard_present')} (hvci_locked={ac.get('hvci_locked')}) | EAC={ac.get('easy_anti_cheat')} | BattlEye={ac.get('battleye')}",
-            f"AMD Probe  : ZenStates-Core={amd_t.get('zenstates_core_dll_found')} | PawnIO={amd_t.get('pawnio_installed')} ({amd_t.get('pawnio_state')}) | HVCI-Safe Telemetry Ready={amd_t.get('hvci_ephemeral_umc_spd_smu_ready')}",
+            f"AMD Probe  : ZenStates-Core={amd_t.get('zenstates_core_dll_found')} | PawnIO={amd_t.get('pawnio_installed')} ({amd_t.get('pawnio_state')}) | Capable={amd_t.get('zenstates_pawnio_capable')} | SMUReadyInShell={amd_t.get('smu_ready_in_current_shell')}{elev_hint}",
             f"Tools      : " + ", ".join(f"{k}={'OK' if v.get('installed') else 'Missing'}" for k, v in tools.items()),
             f"Suggested  : Profile={flags.get('suggested_profile')}",
         ]
@@ -2155,8 +2389,115 @@ class _AuditHardwareSelfTests(unittest.TestCase):
         self.assertFalse(clean_details["damage_detected"])
         self.assertEqual(clean_warnings, [])
 
+    def test_xstate_avx512_smu_elevation_and_orphan_nb_azalia(self) -> None:
+        # 1. XState AVX-512 bitmask (0xE0 = bits 5,6,7) via GetEnabledXStateFeatures()
+        xs_zen4 = decode_xstate_features(0x8E7, avx2_present=True)
+        self.assertTrue(xs_zen4["avx_os_xstate_enabled"])
+        self.assertTrue(xs_zen4["avx2_present"])
+        self.assertTrue(xs_zen4["avx512_os_xstate_enabled"])
+        self.assertEqual(xs_zen4["xstate_mask_hex"], "0x8E7")
+
+        xs_no_avx512 = decode_xstate_features(0x7, avx2_present=True)
+        self.assertTrue(xs_no_avx512["avx_os_xstate_enabled"])
+        self.assertFalse(xs_no_avx512["avx512_os_xstate_enabled"])
+
+        xs_partial = decode_xstate_features(0x67, avx2_present=True)
+        self.assertFalse(xs_partial["avx512_os_xstate_enabled"])
+
+        # 2. Split ZenStates-Core/PawnIO capability vs current-shell SMU readiness
+        non_elev = evaluate_amd_telemetry_readiness(
+            is_amd_cpu=True,
+            zenstates_core_dll_path=r"C:\Tools\ZenTimings\ZenStates-Core.dll",
+            pawnio_installed=True,
+            pawnio_state="Running (Auto)",
+            zentimings_installed=True,
+            is_elevated=False,
+        )
+        self.assertTrue(non_elev["zenstates_pawnio_capable"])
+        self.assertTrue(non_elev["elevation_required_for_smu"])
+        self.assertFalse(non_elev["smu_ready_in_current_shell"])
+        self.assertFalse(non_elev["hvci_ephemeral_umc_spd_smu_ready"])
+
+        elev = evaluate_amd_telemetry_readiness(
+            is_amd_cpu=True,
+            zenstates_core_dll_path=r"C:\Tools\ZenTimings\ZenStates-Core.dll",
+            pawnio_installed=True,
+            pawnio_state="Running (Auto)",
+            zentimings_installed=True,
+            is_elevated=True,
+        )
+        self.assertTrue(elev["zenstates_pawnio_capable"])
+        self.assertTrue(elev["smu_ready_in_current_shell"])
+        self.assertTrue(elev["hvci_ephemeral_umc_spd_smu_ready"])
+
+        # 3. Orphan NB Azalia detection when Raphael/Granite Ridge iGPU is disabled with 0 endpoints
+        orphan = evaluate_orphan_nb_azalia(
+            is_amd_cpu=True,
+            has_discrete_gpu=True,
+            has_igpu_enabled=False,
+            has_amd_dgpu=False,
+            nb_azalia_raw={
+                "pci_controllers": [
+                    {
+                        "name": "High Definition Audio Controller",
+                        "instance_id": r"PCI\VEN_1002&DEV_1640&SUBSYS_88771043",
+                        "status": "OK",
+                    }
+                ],
+                "media_codecs": [
+                    {
+                        "name": "AMD High Definition Audio Device",
+                        "instance_id": r"HDAUDIO\FUNC_01&VEN_1002&DEV_AA01",
+                        "status": "OK",
+                        "parent_id": r"PCI\VEN_1002&DEV_1640&SUBSYS_88771043",
+                        "is_nb_parent": True,
+                    }
+                ],
+                "active_audio_endpoints": 0,
+            },
+        )
+        self.assertTrue(orphan["nb_azalia_controller_active"])
+        self.assertTrue(orphan["orphan_nb_azalia_present"])
+        self.assertIn("NB Azalia = Disabled", orphan["bios_recommendation"])
+
+        # Radeon discrete GPU HD-Audio (DEV_AB30) with NB Azalia disabled must NOT trigger false positive
+        radeon_dgpu_clean = evaluate_orphan_nb_azalia(
+            is_amd_cpu=True,
+            has_discrete_gpu=True,
+            has_igpu_enabled=False,
+            has_amd_dgpu=True,
+            nb_azalia_raw={
+                "pci_controllers": [],
+                "media_codecs": [
+                    {
+                        "name": "AMD High Definition Audio Device",
+                        "instance_id": r"HDAUDIO\FUNC_01&VEN_1002&DEV_AA01",
+                        "status": "OK",
+                        "parent_id": r"PCI\VEN_1002&DEV_AB30&SUBSYS_E4711DA2",
+                        "is_nb_parent": False,
+                    }
+                ],
+                "active_audio_endpoints": 0,
+            },
+        )
+        self.assertFalse(radeon_dgpu_clean["orphan_nb_azalia_present"])
+
+        # Active iGPU HDMI monitor audio endpoint must NOT flag orphan
+        igpu_in_use = evaluate_orphan_nb_azalia(
+            is_amd_cpu=True,
+            has_discrete_gpu=True,
+            has_igpu_enabled=True,
+            has_amd_dgpu=False,
+            nb_azalia_raw={
+                "pci_controllers": [{"name": "High Definition Audio Controller", "instance_id": r"PCI\VEN_1002&DEV_1640", "status": "OK"}],
+                "media_codecs": [],
+                "active_audio_endpoints": 1,
+            },
+        )
+        self.assertFalse(igpu_in_use["orphan_nb_azalia_present"])
+
     def test_schema_version_and_skill_update_probe(self) -> None:
-        self.assertEqual(SCHEMA_VERSION, "1.0.3")
+        self.assertEqual(SCHEMA_VERSION, "1.0.4")
         with tempfile.TemporaryDirectory(prefix="sf_audit_upd_test_") as tmp_str:
             tmp_dir = Path(tmp_str)
             mock_skill = tmp_dir / "silicon-forge"
@@ -2166,7 +2507,7 @@ class _AuditHardwareSelfTests(unittest.TestCase):
                 "name: silicon-forge\n"
                 'description: "SiliconForge test skill"\n'
                 "metadata:\n"
-                '  version: "1.0.3"\n'
+                '  version: "1.0.4"\n'
                 "---\n",
                 encoding="utf-8",
             )
@@ -2188,23 +2529,23 @@ class _AuditHardwareSelfTests(unittest.TestCase):
                     allow_loopback_test=True,
                     current_skill_dir=mock_skill,
                 )
-                self.assertEqual(offline_status["current_version"], "1.0.3")
+                self.assertEqual(offline_status["current_version"], "1.0.4")
                 self.assertFalse(offline_status["update_available"])
                 self.assertTrue(offline_status["offline"])
                 self.assertEqual(offline_status["policy"], "auto")
                 self.assertEqual(offline_status["update_cmd"], "python scripts/auto_updater.py ensure-latest")
 
-                # 2. Fresh TTL cache hit reporting newer v1.0.4 release
+                # 2. Fresh TTL cache hit reporting newer v1.0.5 release
                 cache_path.write_text(
                     json.dumps(
                         {
-                            "schema_version": "1.0.3",
+                            "schema_version": "1.0.4",
                             "api_url": dead_url,
                             "checked_at_epoch": time.time(),
-                            "checked_at_utc": "2026-12-13T18:00:00Z",
-                            "tag_name": "v1.0.4",
-                            "latest_version": "1.0.4",
-                            "zipball_url": f"http://127.0.0.1:{closed_port}/zipball/v1.0.4.zip",
+                            "checked_at_utc": "2026-12-14T12:00:00Z",
+                            "tag_name": "v1.0.5",
+                            "latest_version": "1.0.5",
+                            "zipball_url": f"http://127.0.0.1:{closed_port}/zipball/v1.0.5.zip",
                         }
                     ),
                     encoding="utf-8",
@@ -2216,8 +2557,8 @@ class _AuditHardwareSelfTests(unittest.TestCase):
                     allow_loopback_test=True,
                     current_skill_dir=mock_skill,
                 )
-                self.assertEqual(cached_status["current_version"], "1.0.3")
-                self.assertEqual(cached_status["latest_version"], "1.0.4")
+                self.assertEqual(cached_status["current_version"], "1.0.4")
+                self.assertEqual(cached_status["latest_version"], "1.0.5")
                 self.assertTrue(cached_status["update_available"])
                 self.assertTrue(cached_status["cached"])
                 self.assertFalse(cached_status["offline"])
