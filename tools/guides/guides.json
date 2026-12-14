@@ -292,7 +292,8 @@
     "sources": [
       "skills/silicon-forge/scripts/stress_orchestrator.py",
       "skills/silicon-forge/scripts/audit_hardware.py",
-      "skills/silicon-forge/references/overclocking-cpu-ram.md"
+      "skills/silicon-forge/references/overclocking-cpu-ram.md",
+      "skills/silicon-forge/scripts/gpu_nvidia_oc.py"
     ],
     "en": {
       "label": "Crashes and restarts",
@@ -312,7 +313,8 @@
           "heading": "Check how far back the report goes",
           "body": [
             "The `check-whea` command in `stress_orchestrator.py` reads Windows hardware error events. It reports `last_boot_utc`, `whea_count_since_boot` and up to five recent Kernel-Power 41 timestamps in `recent_kernel_power_41`.",
-            "A zero WHEA count after a reboot leaves the previous session unexamined. Ask the agent to check the System log around the original incident, with all times converted to the same time zone. Event 41 alone cannot identify a failed component."
+            "A zero WHEA count after a reboot leaves the previous session unexamined. Ask the agent to check the System log around the original incident, with all times converted to the same time zone. Event 41 alone cannot identify a failed component.",
+            "If the screen went black first on an NVIDIA PC, `diagnose-tdr` can look for driver timeouts in `nvlddmkm` and `LiveKernelEvent` records. Compare their timestamps with the restart."
           ]
         },
         {
@@ -343,7 +345,8 @@
           "heading": "Проверьте, какой период охватывает отчёт",
           "body": [
             "Команда `check-whea` в `stress_orchestrator.py` читает записи об аппаратных ошибках Windows. В отчёте есть время загрузки `last_boot_utc`, счётчик `whea_count_since_boot` и до пяти последних отметок Kernel-Power 41 в `recent_kernel_power_41`.",
-            "Нулевое значение WHEA после перезагрузки ничего не говорит о предыдущем сеансе. Попросите агента проверить системный журнал за время исходного сбоя и привести отметки к одному часовому поясу. По событию 41 нельзя определить, какой компонент вышел из строя."
+            "Нулевое значение WHEA после перезагрузки ничего не говорит о предыдущем сеансе. Попросите агента проверить системный журнал за время исходного сбоя и привести отметки к одному часовому поясу. По событию 41 нельзя определить, какой компонент вышел из строя.",
+            "Если на ПК с NVIDIA перед перезагрузкой погас экран, команда `diagnose-tdr` поможет найти признаки зависания видеодрайвера в событиях `nvlddmkm` и `LiveKernelEvent`. Сопоставьте их время с моментом перезагрузки."
           ]
         },
         {
@@ -463,6 +466,7 @@
           "heading": "Compare only compatible exports",
           "body": [
             "For supported ASUS `.CMO` or `.CMOS` files, `bios_cmo_tool.py` offers `inspect`, `verify-schema` and `diff`. Verify `board_name`, `build_token` and the correct slot for each file. A successful format check alone cannot establish compatibility across firmware versions.",
+            "For supported ASUS profiles, `catalog` can match stored values with firmware menu labels and the text export. For some settings a stored zero means Enabled.",
             "For unmatched exports, request a checklist of confirmed menu items. After any separately approved correction, verify that the original application can start and complete its usual task."
           ]
         }
@@ -494,6 +498,7 @@
           "heading": "Сравнивайте совместимые профили",
           "body": [
             "Для поддерживаемых файлов ASUS `.CMO` и `.CMOS` у `bios_cmo_tool.py` есть команды `inspect`, `verify-schema` и `diff`. Сверьте `board_name`, `build_token` и нужный слот каждого файла. Успешная проверка формата сама по себе не подтверждает совместимость разных версий прошивки.",
+            "Для поддерживаемых профилей ASUS команда `catalog` сопоставляет значения из файла с пунктами меню прошивки и текстовым экспортом. У некоторых параметров ноль в файле означает «Включено».",
             "Если формат не подтверждён, попросите список проверенных пунктов меню. После отдельно согласованного исправления убедитесь, что исходная программа запускается и выполняет привычную задачу."
           ]
         }

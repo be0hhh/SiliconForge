@@ -53,8 +53,8 @@
       "alternateName": "silicon-forge",
       "url": "https://siliconforge.tech/",
       "codeRepository": "https://github.com/decoded-brain/SiliconForge",
-      "version": "1.0.3",
-      "license": "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/LICENSE",
+      "version": "1.0.4",
+      "license": "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/LICENSE",
       "programmingLanguage": [
         "Python",
         "PowerShell"
@@ -118,10 +118,11 @@
       },
       "description": "Check Windows versions, local AI agents, runtimes and hardware-specific limits for SiliconForge before starting a PC audit.",
       "citation": [
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md",
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/cpu-topology-matrix.md",
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/overclocking-gpu.md",
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/bios-uefi-rea-pipeline.md"
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/SKILL.md",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/cpu-topology-matrix.md",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/overclocking-gpu.md",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/bios-uefi-rea-pipeline.md",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py"
       ]
     }
   ]
@@ -150,11 +151,11 @@
         <a href="/?case=all#cases">More examples ↗</a>
       </aside>
       <div class="prose">
-        <section id="step-1"><h2>Check the environment first</h2><p>Examples here use Codex, Claude Code, Antigravity and Cursor. A remote chat without a connection to the PC can help interpret a report but cannot run the local audit on its own. The included scripts use Python 3 and Windows PowerShell 5.1 or PowerShell 7+.</p></section> <section id="step-2"><h2>Match the check to the hardware</h2><p>CPU scheduling checks distinguish between processor layouts, including AMD Ryzen, single and dual chiplet X3D models and hybrid Intel CPUs. Recommendations for one layout can be wrong for another.</p><p>The NVIDIA workflow uses NVAPI. AMD Radeon and Intel Arc have separate guidance. A missing sensor reading or unsupported interface should be recorded as unknown.</p><p>Firmware support depends on the exact board, BIOS build and export format. An exported profile from a different build may have a different layout.</p></section> <section id="step-3"><h2>Choose tools for a specific question</h2><p>The basic system inventory uses the bundled scripts. A deeper firmware investigation may require REA. Stability work may call for separate programs such as OCCT or y-cruncher. Identify the question and the relevant evidence before adding tools.</p></section>
+        <section id="step-1"><h2>Check the environment first</h2><p>Examples here use Codex, Claude Code, Antigravity and Cursor. A remote chat without a connection to the PC can help interpret a report but cannot run the local audit on its own. The included scripts use Python 3 and Windows PowerShell 5.1 or PowerShell 7+.</p></section> <section id="step-2"><h2>Match the check to the hardware</h2><p>CPU scheduling checks distinguish between processor layouts, including AMD Ryzen, single and dual chiplet X3D models and hybrid Intel CPUs. Recommendations for one layout can be wrong for another.</p><p>For software that uses AVX-512, the audit can check whether Windows enables the required processor state. If the query fails, support remains unknown.</p><p>The NVIDIA workflow uses NVAPI. AMD Radeon and Intel Arc have separate guidance. A missing sensor reading or unsupported interface should be recorded as unknown.</p><p>Firmware support depends on the exact board, BIOS build and export format. An exported profile from a different build may have a different layout.</p></section> <section id="step-3"><h2>Choose tools for a specific question</h2><p>The basic system inventory uses the bundled scripts. A deeper firmware investigation may require REA. Stability work may call for separate programs such as OCCT or y-cruncher. Identify the question and the relevant evidence before adding tools.</p></section>
         <section id="limits"><h2>Keep in mind</h2><p>An audit can be useful even when some checks are unavailable. Keep a list of skipped items. A successful inventory does not establish hardware stability.</p></section>
         <section class="sources" id="sources"><h2>Source code and documentation</h2>
-        <p><a href="https://github.com/decoded-brain/SiliconForge/releases/tag/v1.0.3">SiliconForge v1.0.3</a> · <a href="https://github.com/decoded-brain/SiliconForge">decoded-brain/SiliconForge</a></p>
-        <ul><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md">SKILL.md</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/cpu-topology-matrix.md">cpu-topology-matrix.md</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/overclocking-gpu.md">overclocking-gpu.md</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/bios-uefi-rea-pipeline.md">bios-uefi-rea-pipeline.md</a></li></ul></section>
+        <p><a href="https://github.com/decoded-brain/SiliconForge/releases/tag/v1.0.4">SiliconForge v1.0.4</a> · <a href="https://github.com/decoded-brain/SiliconForge">decoded-brain/SiliconForge</a></p>
+        <ul><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/SKILL.md">SKILL.md</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/cpu-topology-matrix.md">cpu-topology-matrix.md</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/overclocking-gpu.md">overclocking-gpu.md</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/bios-uefi-rea-pipeline.md">bios-uefi-rea-pipeline.md</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py">audit_hardware.py</a></li></ul></section>
       </div>
     </div>
     <section class="more"><h2>Related reading</h2><a href="/guides/ai-pc-optimization/">Whole-PC optimization</a><a href="/docs/installation/">Installation</a><a href="/docs/">Updates and recovery</a></section>

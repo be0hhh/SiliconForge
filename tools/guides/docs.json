@@ -21,7 +21,7 @@
             "Use a local agent with access to the PC, such as Codex, Claude Code, Antigravity or Cursor. Check that Node.js and `npx` are available in your terminal. The diagnostic scripts use Python 3 and PowerShell 5.1 or 7+.",
             "Run the following command in your terminal. Select the agent and installation scope when prompted.",
             "`npx skills add decoded-brain/SiliconForge`",
-            "The command follows the repository’s default branch. The instructions on this page describe v1.0.3."
+            "The command follows the repository’s default branch. The instructions on this page describe v1.0.4."
           ]
         },
         {
@@ -53,7 +53,7 @@
             "Подойдёт агент с локальным доступом к компьютеру, например Codex, Claude Code, Antigravity или Cursor. Проверьте, что в терминале доступны Node.js и `npx`. Скриптам диагностики нужны Python 3 и PowerShell 5.1 или 7+.",
             "Выполните команду в терминале. Когда установщик предложит выбрать агента и область установки, укажите, где вы будете пользоваться навыком.",
             "`npx skills add decoded-brain/SiliconForge`",
-            "Команда устанавливает навык из основной ветки репозитория. В этом руководстве описан релиз v1.0.3."
+            "Команда устанавливает навык из основной ветки репозитория. В этом руководстве описан релиз v1.0.4."
           ]
         },
         {
@@ -80,7 +80,8 @@
       "skills/silicon-forge/SKILL.md",
       "skills/silicon-forge/references/cpu-topology-matrix.md",
       "skills/silicon-forge/references/overclocking-gpu.md",
-      "skills/silicon-forge/references/bios-uefi-rea-pipeline.md"
+      "skills/silicon-forge/references/bios-uefi-rea-pipeline.md",
+      "skills/silicon-forge/scripts/audit_hardware.py"
     ],
     "en": {
       "label": "Compatibility",
@@ -99,6 +100,7 @@
           "heading": "Match the check to the hardware",
           "body": [
             "CPU scheduling checks distinguish between processor layouts, including AMD Ryzen, single and dual chiplet X3D models and hybrid Intel CPUs. Recommendations for one layout can be wrong for another.",
+            "For software that uses AVX-512, the audit can check whether Windows enables the required processor state. If the query fails, support remains unknown.",
             "The NVIDIA workflow uses NVAPI. AMD Radeon and Intel Arc have separate guidance. A missing sensor reading or unsupported interface should be recorded as unknown.",
             "Firmware support depends on the exact board, BIOS build and export format. An exported profile from a different build may have a different layout."
           ]
@@ -129,6 +131,7 @@
           "heading": "Уточните конфигурацию оборудования",
           "body": [
             "Проверки планировщика учитывают устройство процессора. В документации отдельно рассмотрены AMD Ryzen, модели X3D с одним и двумя чиплетами и гибридные процессоры Intel. Рекомендации для одной архитектуры могут не подойти другой.",
+            "Если программа использует AVX-512, аудит поможет проверить, включена ли в Windows поддержка нужных регистров процессора. Если запрос завершился ошибкой, совместимость остаётся под вопросом.",
             "Для NVIDIA предусмотрен сценарий на базе NVAPI. Для AMD Radeon и Intel Arc есть отдельные инструкции. Если показания датчика недоступны или интерфейс не поддерживается, этот параметр остаётся неизвестным.",
             "В случае с прошивкой важны точная модель платы, сборка BIOS и формат экспорта. В другой версии прошивки поля профиля могут располагаться иначе."
           ]

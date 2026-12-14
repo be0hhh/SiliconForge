@@ -1,6 +1,6 @@
 # Почему при включённом VPN замирают котировки?
 
-[SiliconForge · v1.0.3](https://siliconforge.tech/ru/guides/network-latency/)
+[SiliconForge · v1.0.4](https://siliconforge.tech/ru/guides/network-latency/)
 
 Сначала выясните, получает ли терминал новые сообщения в момент, когда котировки на экране замирают. SiliconForge поможет сопоставить время паузы с сетевыми счётчиками Windows. Чтобы проверить конкретное соединение WebSocket, понадобятся и данные приложения.
 
@@ -32,9 +32,9 @@
 
 ## Исходный код и документация
 
-- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py)
-- [latency_diag.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/latency_diag.ps1)
-- [windows-workload-latency.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/windows-workload-latency.md)
+- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py)
+- [latency_diag.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/latency_diag.ps1)
+- [windows-workload-latency.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/windows-workload-latency.md)
 - [Microsoft · netstat](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/netstat)
 
 ## По теме

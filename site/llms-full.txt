@@ -12,7 +12,7 @@ Windows 10 / 11 x64 · Python 3 · PowerShell 5.1 / 7+ · Codex, Claude Code, An
 npx skills add decoded-brain/SiliconForge
 ```
 
-The command follows the repository’s default branch. The instructions on this page describe v1.0.3.
+The command follows the repository’s default branch. The instructions on this page describe v1.0.4.
 
 SiliconForge gives a local AI agent scripts for inspecting a Windows PC and proposing changes. The skill asks the agent to start with a read-only audit and get approval for tuning. Updates to the skill itself follow a separate policy.
 
@@ -52,13 +52,13 @@ SiliconForge gives a local AI agent scripts for inspecting a Windows PC and prop
 - [Will SiliconForge work on my PC?](https://siliconforge.tech/docs/compatibility/)
 - [What can SiliconForge change on my PC?](https://siliconforge.tech/docs/)
 
-[GitHub](https://github.com/decoded-brain/SiliconForge) · [v1.0.3](https://github.com/decoded-brain/SiliconForge/releases/tag/v1.0.3) · [MIT](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/LICENSE)
+[GitHub](https://github.com/decoded-brain/SiliconForge) · [v1.0.4](https://github.com/decoded-brain/SiliconForge/releases/tag/v1.0.4) · [MIT](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/LICENSE)
 
 ---
 
 # How do I install SiliconForge?
 
-[SiliconForge · v1.0.3](https://siliconforge.tech/docs/installation/)
+[SiliconForge · v1.0.4](https://siliconforge.tech/docs/installation/)
 
 Install SiliconForge with the Skills CLI on the Windows PC you want to check. Select the agent you use, then start a new session and ask it to locate `silicon-forge`. The website itself cannot inspect your hardware.
 
@@ -70,7 +70,7 @@ Run the following command in your terminal. Select the agent and installation sc
 
 `npx skills add decoded-brain/SiliconForge`
 
-The command follows the repository’s default branch. The instructions on this page describe v1.0.3.
+The command follows the repository’s default branch. The instructions on this page describe v1.0.4.
 
 ## Verify what the agent loaded
 
@@ -92,10 +92,10 @@ Inspect the source before granting local access. Some operations require elevati
 
 ## Source code and documentation
 
-- [SKILL.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md)
-- [openai.yaml](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/agents/openai.yaml)
-- [Claude Code · plugin.json](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/.claude-plugin/plugin.json)
-- [Antigravity · plugin.json](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/plugin.json)
+- [SKILL.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/SKILL.md)
+- [openai.yaml](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/agents/openai.yaml)
+- [Claude Code · plugin.json](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/.claude-plugin/plugin.json)
+- [Antigravity · plugin.json](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/plugin.json)
 - [Skills CLI · vercel-labs](https://github.com/vercel-labs/skills/blob/main/docs/commands.md)
 
 ## Related reading
@@ -108,7 +108,7 @@ Inspect the source before granting local access. Some operations require elevati
 
 # Will SiliconForge work on my PC?
 
-[SiliconForge · v1.0.3](https://siliconforge.tech/docs/compatibility/)
+[SiliconForge · v1.0.4](https://siliconforge.tech/docs/compatibility/)
 
 SiliconForge targets Windows 10 and 11 on x64 PCs. It works through a local AI agent that can read files and run commands. The available checks depend on your hardware, installed drivers and permissions.
 
@@ -119,6 +119,8 @@ Examples here use Codex, Claude Code, Antigravity and Cursor. A remote chat with
 ## Match the check to the hardware
 
 CPU scheduling checks distinguish between processor layouts, including AMD Ryzen, single and dual chiplet X3D models and hybrid Intel CPUs. Recommendations for one layout can be wrong for another.
+
+For software that uses AVX-512, the audit can check whether Windows enables the required processor state. If the query fails, support remains unknown.
 
 The NVIDIA workflow uses NVAPI. AMD Radeon and Intel Arc have separate guidance. A missing sensor reading or unsupported interface should be recorded as unknown.
 
@@ -138,10 +140,11 @@ An audit can be useful even when some checks are unavailable. Keep a list of ski
 
 ## Source code and documentation
 
-- [SKILL.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md)
-- [cpu-topology-matrix.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/cpu-topology-matrix.md)
-- [overclocking-gpu.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/overclocking-gpu.md)
-- [bios-uefi-rea-pipeline.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/bios-uefi-rea-pipeline.md)
+- [SKILL.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/SKILL.md)
+- [cpu-topology-matrix.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/cpu-topology-matrix.md)
+- [overclocking-gpu.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/overclocking-gpu.md)
+- [bios-uefi-rea-pipeline.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/bios-uefi-rea-pipeline.md)
+- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py)
 
 ## Related reading
 
@@ -153,7 +156,7 @@ An audit can be useful even when some checks are unavailable. Keep a list of ski
 
 # What can SiliconForge change on my PC?
 
-[SiliconForge · v1.0.3](https://siliconforge.tech/docs/)
+[SiliconForge · v1.0.4](https://siliconforge.tech/docs/)
 
 SiliconForge gives a local AI agent scripts for inspecting a Windows PC and proposing changes. The skill asks the agent to start with a read-only audit and get approval for tuning. Updates to the skill itself follow a separate policy.
 
@@ -187,10 +190,10 @@ The site does not read your PC. Local diagnostics may contact GitHub to check fo
 
 ## Source code and documentation
 
-- [auto_updater.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/auto_updater.py)
-- [contribute_finding.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/contribute_finding.py)
-- [windows_optimizer.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/windows_optimizer.ps1)
-- [LICENSE](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/LICENSE)
+- [auto_updater.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/auto_updater.py)
+- [contribute_finding.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/contribute_finding.py)
+- [windows_optimizer.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/windows_optimizer.ps1)
+- [LICENSE](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/LICENSE)
 
 ## Related reading
 
@@ -202,7 +205,7 @@ The site does not read your PC. Local diagnostics may contact GitHub to check fo
 
 # How can I use an AI agent to optimize my Windows PC?
 
-[SiliconForge · v1.0.3](https://siliconforge.tech/guides/ai-pc-optimization/)
+[SiliconForge · v1.0.4](https://siliconforge.tech/guides/ai-pc-optimization/)
 
 Give an AI agent with local access a task you can repeat and tell it which programs must keep working. SiliconForge gives the agent scripts to inspect the PC, preview Windows settings and explain which change is worth testing first.
 
@@ -234,10 +237,10 @@ An audit can check GitHub Releases and cache the result. The default updater can
 
 ## Source code and documentation
 
-- [SKILL.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md)
-- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py)
-- [windows_optimizer.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/windows_optimizer.ps1)
-- [auto_updater.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/auto_updater.py)
+- [SKILL.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/SKILL.md)
+- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py)
+- [windows_optimizer.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/windows_optimizer.ps1)
+- [auto_updater.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/auto_updater.py)
 
 ## Related reading
 
@@ -249,7 +252,7 @@ An audit can check GitHub Releases and cache the result. The default updater can
 
 # Why does my game stutter even at high FPS?
 
-[SiliconForge · v1.0.3](https://siliconforge.tech/guides/game-stuttering/)
+[SiliconForge · v1.0.4](https://siliconforge.tech/guides/game-stuttering/)
 
 A high average FPS can hide individual frames that take unusually long to appear. Find a scene where the hitch repeats and ask SiliconForge to help check which changes in the PC or workload coincide with it.
 
@@ -281,10 +284,10 @@ Keep anti-cheat and Windows protections enabled. Ask the agent to explain any ex
 
 ## Source code and documentation
 
-- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py)
-- [latency_diag.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/latency_diag.ps1)
-- [cpu-topology-matrix.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/cpu-topology-matrix.md)
-- [windows-workload-latency.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/windows-workload-latency.md)
+- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py)
+- [latency_diag.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/latency_diag.ps1)
+- [cpu-topology-matrix.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/cpu-topology-matrix.md)
+- [windows-workload-latency.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/windows-workload-latency.md)
 - [Intel · PresentMon](https://github.com/GameTechDev/PresentMon/blob/main/README-ConsoleApplication.md)
 
 ## Related reading
@@ -297,7 +300,7 @@ Keep anti-cheat and Windows protections enabled. Ask the agent to explain any ex
 
 # Why does my mouse freeze when I copy files to a USB drive?
 
-[SiliconForge · v1.0.3](https://siliconforge.tech/guides/input-lag/)
+[SiliconForge · v1.0.4](https://siliconforge.tech/guides/input-lag/)
 
 A mouse and an external drive can share a USB controller even when they use different ports. SiliconForge can map their connections and check for device resets. To investigate the pause itself, first establish whether only the pointer stops or the whole screen freezes.
 
@@ -329,10 +332,10 @@ The optional kernel trace requires administrator access and can cancel a running
 
 ## Source code and documentation
 
-- [latency_diag.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/latency_diag.ps1)
-- [MouseDiagCollector.cs](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/assets/MouseDiagCollector.cs)
-- [UsbMouseDpc.wprp](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/assets/UsbMouseDpc.wprp)
-- [SKILL.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md)
+- [latency_diag.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/latency_diag.ps1)
+- [MouseDiagCollector.cs](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/assets/MouseDiagCollector.cs)
+- [UsbMouseDpc.wprp](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/assets/UsbMouseDpc.wprp)
+- [SKILL.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/SKILL.md)
 - [Microsoft · Windows Performance Recorder](https://learn.microsoft.com/en-us/windows-hardware/test/wpt/step-1--starting-and-stopping-a-recording-using-wpr)
 
 ## Related reading
@@ -345,7 +348,7 @@ The optional kernel trace requires administrator access and can cancel a running
 
 # Why do live quotes freeze when my VPN is on?
 
-[SiliconForge · v1.0.3](https://siliconforge.tech/guides/network-latency/)
+[SiliconForge · v1.0.4](https://siliconforge.tech/guides/network-latency/)
 
 Start by checking whether the terminal still receives messages during the pause. SiliconForge can compare Windows network counters with the timing of the freeze. Confirming what happened to a specific WebSocket feed also requires evidence from the application.
 
@@ -377,9 +380,9 @@ Keep live sessions intact. Do not restart an adapter, disconnect the VPN or appl
 
 ## Source code and documentation
 
-- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py)
-- [latency_diag.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/latency_diag.ps1)
-- [windows-workload-latency.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/windows-workload-latency.md)
+- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py)
+- [latency_diag.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/latency_diag.ps1)
+- [windows-workload-latency.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/windows-workload-latency.md)
 - [Microsoft · netstat](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/netstat)
 
 ## Related reading
@@ -392,7 +395,7 @@ Keep live sessions intact. Do not restart an adapter, disconnect the VPN or appl
 
 # Why does my Windows PC restart under load?
 
-[SiliconForge · v1.0.3](https://siliconforge.tech/guides/pc-stability/)
+[SiliconForge · v1.0.4](https://siliconforge.tech/guides/pc-stability/)
 
 An unexpected restart under load has several possible causes. Start with the last moments before the restart, then compare them with the next Windows boot. SiliconForge can help distinguish events recorded before the failure from those Windows logged afterward.
 
@@ -407,6 +410,8 @@ Include recent changes such as a driver installation or a new memory profile. Gi
 The `check-whea` command in `stress_orchestrator.py` reads Windows hardware error events. It reports `last_boot_utc`, `whea_count_since_boot` and up to five recent Kernel-Power 41 timestamps in `recent_kernel_power_41`.
 
 A zero WHEA count after a reboot leaves the previous session unexamined. Ask the agent to check the System log around the original incident, with all times converted to the same time zone. Event 41 alone cannot identify a failed component.
+
+If the screen went black first on an NVIDIA PC, `diagnose-tdr` can look for driver timeouts in `nvlddmkm` and `LiveKernelEvent` records. Compare their timestamps with the restart.
 
 ## Separate clues from conclusions
 
@@ -424,9 +429,10 @@ Save your work before further checks. If the computer keeps restarting, avoid de
 
 ## Source code and documentation
 
-- [stress_orchestrator.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/stress_orchestrator.py)
-- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py)
-- [overclocking-cpu-ram.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/overclocking-cpu-ram.md)
+- [stress_orchestrator.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/stress_orchestrator.py)
+- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py)
+- [overclocking-cpu-ram.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/overclocking-cpu-ram.md)
+- [gpu_nvidia_oc.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/gpu_nvidia_oc.py)
 - [Microsoft · Kernel-Power 41](https://learn.microsoft.com/en-us/troubleshoot/windows-client/performance/event-id-41-restart)
 
 ## Related reading
@@ -439,7 +445,7 @@ Save your work before further checks. If the computer keeps restarting, avoid de
 
 # How can I make my PC quieter without slowing down my work?
 
-[SiliconForge · v1.0.3](https://siliconforge.tech/guides/quiet-pc/)
+[SiliconForge · v1.0.4](https://siliconforge.tech/guides/quiet-pc/)
 
 Start by matching the noise to a particular task and a change in fan speed. Then choose a performance measure that matters to you. SiliconForge can help compare the two and identify what to check before you change any settings.
 
@@ -471,10 +477,10 @@ Do not slow or stop fans as a diagnostic experiment. If the machine shuts down o
 
 ## Source code and documentation
 
-- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py)
-- [gpu_nvidia_oc.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/gpu_nvidia_oc.py)
-- [windows_optimizer.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/windows_optimizer.ps1)
-- [SKILL.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md)
+- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py)
+- [gpu_nvidia_oc.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/gpu_nvidia_oc.py)
+- [windows_optimizer.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/windows_optimizer.ps1)
+- [SKILL.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/SKILL.md)
 - [NVIDIA · nvidia-smi](https://docs.nvidia.com/deploy/nvidia-smi/)
 
 ## Related reading
@@ -487,7 +493,7 @@ Do not slow or stop fans as a diagnostic experiment. If the machine shuts down o
 
 # What should I check after a BIOS update?
 
-[SiliconForge · v1.0.3](https://siliconforge.tech/guides/bios-settings/)
+[SiliconForge · v1.0.4](https://siliconforge.tech/guides/bios-settings/)
 
 First confirm the exact motherboard and firmware version. Then check the features your everyday tasks depend on. SiliconForge can read the current Windows inventory and inspect compatible exported profiles offline, even if you want to keep every setting as it is.
 
@@ -507,6 +513,8 @@ For a separate boot issue, the hardware audit records `pcie_refclk_locked` and `
 
 For supported ASUS `.CMO` or `.CMOS` files, `bios_cmo_tool.py` offers `inspect`, `verify-schema` and `diff`. Verify `board_name`, `build_token` and the correct slot for each file. A successful format check alone cannot establish compatibility across firmware versions.
 
+For supported ASUS profiles, `catalog` can match stored values with firmware menu labels and the text export. For some settings a stored zero means Enabled.
+
 For unmatched exports, request a checklist of confirmed menu items. After any separately approved correction, verify that the original application can start and complete its usual task.
 
 ## Ask your AI agent
@@ -519,10 +527,10 @@ Keep original exports untouched. Avoid importing profiles from another build or 
 
 ## Source code and documentation
 
-- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py)
-- [bios_cmo_tool.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/bios_cmo_tool.py)
-- [bios-uefi-rea-pipeline.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/bios-uefi-rea-pipeline.md)
-- [SKILL.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md)
+- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py)
+- [bios_cmo_tool.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/bios_cmo_tool.py)
+- [bios-uefi-rea-pipeline.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/bios-uefi-rea-pipeline.md)
+- [SKILL.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/SKILL.md)
 - [Microsoft · WSL](https://learn.microsoft.com/en-us/windows/wsl/troubleshooting)
 
 ## Related reading

@@ -1,6 +1,6 @@
 # Why does my mouse freeze when I copy files to a USB drive?
 
-[SiliconForge · v1.0.3](https://siliconforge.tech/guides/input-lag/)
+[SiliconForge · v1.0.4](https://siliconforge.tech/guides/input-lag/)
 
 A mouse and an external drive can share a USB controller even when they use different ports. SiliconForge can map their connections and check for device resets. To investigate the pause itself, first establish whether only the pointer stops or the whole screen freezes.
 
@@ -32,10 +32,10 @@ The optional kernel trace requires administrator access and can cancel a running
 
 ## Source code and documentation
 
-- [latency_diag.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/latency_diag.ps1)
-- [MouseDiagCollector.cs](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/assets/MouseDiagCollector.cs)
-- [UsbMouseDpc.wprp](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/assets/UsbMouseDpc.wprp)
-- [SKILL.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md)
+- [latency_diag.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/latency_diag.ps1)
+- [MouseDiagCollector.cs](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/assets/MouseDiagCollector.cs)
+- [UsbMouseDpc.wprp](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/assets/UsbMouseDpc.wprp)
+- [SKILL.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/SKILL.md)
 - [Microsoft · Windows Performance Recorder](https://learn.microsoft.com/en-us/windows-hardware/test/wpt/step-1--starting-and-stopping-a-recording-using-wpr)
 
 ## Related reading

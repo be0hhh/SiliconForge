@@ -12,7 +12,7 @@ Windows 10 / 11 x64 · Python 3 · PowerShell 5.1 / 7+ · Codex, Claude Code, An
 npx skills add decoded-brain/SiliconForge
 ```
 
-The command follows the repository’s default branch. The instructions on this page describe v1.0.3.
+The command follows the repository’s default branch. The instructions on this page describe v1.0.4.
 
 SiliconForge gives a local AI agent scripts for inspecting a Windows PC and proposing changes. The skill asks the agent to start with a read-only audit and get approval for tuning. Updates to the skill itself follow a separate policy.
 
@@ -52,4 +52,4 @@ SiliconForge gives a local AI agent scripts for inspecting a Windows PC and prop
 - [Will SiliconForge work on my PC?](https://siliconforge.tech/docs/compatibility/)
 - [What can SiliconForge change on my PC?](https://siliconforge.tech/docs/)
 
-[GitHub](https://github.com/decoded-brain/SiliconForge) · [v1.0.3](https://github.com/decoded-brain/SiliconForge/releases/tag/v1.0.3) · [MIT](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/LICENSE)
+[GitHub](https://github.com/decoded-brain/SiliconForge) · [v1.0.4](https://github.com/decoded-brain/SiliconForge/releases/tag/v1.0.4) · [MIT](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/LICENSE)

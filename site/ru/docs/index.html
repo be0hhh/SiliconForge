@@ -53,8 +53,8 @@
       "alternateName": "silicon-forge",
       "url": "https://siliconforge.tech/",
       "codeRepository": "https://github.com/decoded-brain/SiliconForge",
-      "version": "1.0.3",
-      "license": "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/LICENSE",
+      "version": "1.0.4",
+      "license": "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/LICENSE",
       "programmingLanguage": [
         "Python",
         "PowerShell"
@@ -118,10 +118,10 @@
       },
       "description": "Как посмотреть план настройки Windows, проверить резервные копии, управлять обновлениями SiliconForge и решить, какие данные можно отправлять.",
       "citation": [
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/auto_updater.py",
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/contribute_finding.py",
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/windows_optimizer.ps1",
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/LICENSE"
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/auto_updater.py",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/contribute_finding.py",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/windows_optimizer.ps1",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/LICENSE"
       ]
     }
   ]
@@ -153,8 +153,8 @@
         <section id="step-1"><h2>Посмотрите план настройки Windows</h2><p>Попросите показать <code>DryRun</code>. Сверьте текущее и предлагаемое значения, причину, возможные побочные эффекты и способ отмены каждого изменения. Укажите, какие программы должны остаться в рабочем состоянии. При прямом запуске скрипта диалога с агентом может не быть.</p><p>Для согласованных изменений Windows сохраните <code>state_backup_&lt;timestamp&gt;.json</code> и соответствующий <code>Rollback-SiliconForge.ps1</code>. Они охватывают только записанные изменения. Скрипт может продолжить работу, если Windows не создала точку восстановления. Сделайте отдельную копию важных файлов.</p></section> <section id="step-2"><h2>Выберите режим обновления</h2><p>Скрипт проверяет GitHub Releases и обычно сохраняет ответ на шесть часов. В режиме <code>auto</code> могут обновиться несколько отдельных копий навыка для Codex, Claude Code и Antigravity. При автоматическом поиске каталоги под управлением Git по умолчанию пропускаются.</p><p>Перед запуском агента задайте переменной <code>SILICONFORGE_AUTO_UPDATE</code> значение <code>check</code> для проверки без установки или <code>off</code> для отключения автоматических проверок и обновлений. В каталоге с <code>SKILL.md</code> можно посмотреть, что восстановит последняя резервная копия навыка.</p><p class="command-line"><code>python -B scripts/auto_updater.py rollback --dry-run --json</code></p><p>Откат файлов навыка оставляет настройки Windows без изменений. Для профилей оборудования тоже нужны собственные резервные копии.</p></section> <section id="step-3"><h2>Решите, чем готовы поделиться</h2><p>Скрипт подготовки отчёта создаёт локальный черновик и удаляет известные идентификаторы. Проверьте текст, вложения и адресата. Для отправки нужны отдельное согласие и флаг <code>--confirm-send</code>. У ИИ-клиента могут быть свои правила обработки запросов и журналов.</p></section>
         <section id="limits"><h2>Что учесть</h2><p>Сайт не читает данные с компьютера. Локальные скрипты могут обратиться к GitHub для проверки обновлений и записать кэш. Удалите личные данные перед публикацией отчётов.</p></section>
         <section class="sources" id="sources"><h2>Исходный код и документация</h2>
-        <p><a href="https://github.com/decoded-brain/SiliconForge/releases/tag/v1.0.3">SiliconForge v1.0.3</a> · <a href="https://github.com/decoded-brain/SiliconForge">decoded-brain/SiliconForge</a></p>
-        <ul><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/auto_updater.py">auto_updater.py</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/contribute_finding.py">contribute_finding.py</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/windows_optimizer.ps1">windows_optimizer.ps1</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/LICENSE">LICENSE</a></li></ul></section>
+        <p><a href="https://github.com/decoded-brain/SiliconForge/releases/tag/v1.0.4">SiliconForge v1.0.4</a> · <a href="https://github.com/decoded-brain/SiliconForge">decoded-brain/SiliconForge</a></p>
+        <ul><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/auto_updater.py">auto_updater.py</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/contribute_finding.py">contribute_finding.py</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/windows_optimizer.ps1">windows_optimizer.ps1</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/LICENSE">LICENSE</a></li></ul></section>
       </div>
     </div>
     <section class="more"><h2>По теме</h2><a href="/ru/guides/ai-pc-optimization/">Настройка всего ПК</a><a href="/ru/docs/installation/">Установка</a><a href="/ru/docs/compatibility/">Совместимость</a></section>

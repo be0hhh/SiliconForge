@@ -1,6 +1,6 @@
 # Почему игра дёргается даже при высоком FPS?
 
-[SiliconForge · v1.0.3](https://siliconforge.tech/ru/guides/game-stuttering/)
+[SiliconForge · v1.0.4](https://siliconforge.tech/ru/guides/game-stuttering/)
 
 Высокий средний FPS может скрывать отдельные кадры, которые выводятся с заметной задержкой. Найдите участок игры, где рывок повторяется, и попросите агента с SiliconForge проверить, с какими событиями на ПК он совпадает.
 
@@ -32,10 +32,10 @@
 
 ## Исходный код и документация
 
-- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py)
-- [latency_diag.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/latency_diag.ps1)
-- [cpu-topology-matrix.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/cpu-topology-matrix.md)
-- [windows-workload-latency.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/windows-workload-latency.md)
+- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py)
+- [latency_diag.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/latency_diag.ps1)
+- [cpu-topology-matrix.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/cpu-topology-matrix.md)
+- [windows-workload-latency.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/windows-workload-latency.md)
 - [Intel · PresentMon](https://github.com/GameTechDev/PresentMon/blob/main/README-ConsoleApplication.md)
 
 ## По теме

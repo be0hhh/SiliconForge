@@ -53,8 +53,8 @@
       "alternateName": "silicon-forge",
       "url": "https://siliconforge.tech/",
       "codeRepository": "https://github.com/decoded-brain/SiliconForge",
-      "version": "1.0.3",
-      "license": "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/LICENSE",
+      "version": "1.0.4",
+      "license": "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/LICENSE",
       "programmingLanguage": [
         "Python",
         "PowerShell"
@@ -118,9 +118,10 @@
       },
       "description": "Как сопоставить записи Windows и сохранённые результаты OCCT, разобраться в событии Kernel-Power 41 и правильно прочитать счётчик WHEA.",
       "citation": [
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/stress_orchestrator.py",
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py",
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/overclocking-cpu-ram.md",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/stress_orchestrator.py",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/overclocking-cpu-ram.md",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/gpu_nvidia_oc.py",
         "https://learn.microsoft.com/en-us/troubleshoot/windows-client/performance/event-id-41-restart"
       ]
     }
@@ -150,11 +151,11 @@
         <a href="/ru/?case=stability#cases">Другие примеры ↗</a>
       </aside>
       <div class="prose">
-        <section id="step-1"><h2>Уточните, что именно перестало работать</h2><p>Игра закрылась, а рабочий стол остался доступен? Экран погас, но звук продолжал идти? Снова появился логотип материнской платы? Запишите время, задачу и текст ошибки, если успели его прочитать. Эти детали помогут отличить сбой приложения от перезагрузки всего ПК.</p><p>Укажите, что менялось в последнее время. Вспомните, когда обновляли драйвер или выбирали другой профиль памяти. Если точная версия неизвестна, подойдёт примерная дата.</p></section> <section id="step-2"><h2>Проверьте, какой период охватывает отчёт</h2><p>Команда <code>check-whea</code> в <code>stress_orchestrator.py</code> читает записи об аппаратных ошибках Windows. В отчёте есть время загрузки <code>last_boot_utc</code>, счётчик <code>whea_count_since_boot</code> и до пяти последних отметок Kernel-Power 41 в <code>recent_kernel_power_41</code>.</p><p>Нулевое значение WHEA после перезагрузки ничего не говорит о предыдущем сеансе. Попросите агента проверить системный журнал за время исходного сбоя и привести отметки к одному часовому поясу. По событию 41 нельзя определить, какой компонент вышел из строя.</p></section> <section id="step-3"><h2>Оцените, что доказывают собранные данные</h2><p>Если в момент сбоя уже работал OCCT, команда <code>parse-occt-crash</code> может разобрать сохранённый отчёт. Посмотрите поля <code>ended</code>, <code>whea_errors</code> и <code>non_core_errors</code>. Прерванный тест не подтверждает стабильность.</p><p>Попросите агента назвать две наиболее вероятные причины и одно наблюдение, которое позволит их различить. Если сбой встречался только в игре, начните с событий именно этого игрового сеанса.</p></section>
+        <section id="step-1"><h2>Уточните, что именно перестало работать</h2><p>Игра закрылась, а рабочий стол остался доступен? Экран погас, но звук продолжал идти? Снова появился логотип материнской платы? Запишите время, задачу и текст ошибки, если успели его прочитать. Эти детали помогут отличить сбой приложения от перезагрузки всего ПК.</p><p>Укажите, что менялось в последнее время. Вспомните, когда обновляли драйвер или выбирали другой профиль памяти. Если точная версия неизвестна, подойдёт примерная дата.</p></section> <section id="step-2"><h2>Проверьте, какой период охватывает отчёт</h2><p>Команда <code>check-whea</code> в <code>stress_orchestrator.py</code> читает записи об аппаратных ошибках Windows. В отчёте есть время загрузки <code>last_boot_utc</code>, счётчик <code>whea_count_since_boot</code> и до пяти последних отметок Kernel-Power 41 в <code>recent_kernel_power_41</code>.</p><p>Нулевое значение WHEA после перезагрузки ничего не говорит о предыдущем сеансе. Попросите агента проверить системный журнал за время исходного сбоя и привести отметки к одному часовому поясу. По событию 41 нельзя определить, какой компонент вышел из строя.</p><p>Если на ПК с NVIDIA перед перезагрузкой погас экран, команда <code>diagnose-tdr</code> поможет найти признаки зависания видеодрайвера в событиях <code>nvlddmkm</code> и <code>LiveKernelEvent</code>. Сопоставьте их время с моментом перезагрузки.</p></section> <section id="step-3"><h2>Оцените, что доказывают собранные данные</h2><p>Если в момент сбоя уже работал OCCT, команда <code>parse-occt-crash</code> может разобрать сохранённый отчёт. Посмотрите поля <code>ended</code>, <code>whea_errors</code> и <code>non_core_errors</code>. Прерванный тест не подтверждает стабильность.</p><p>Попросите агента назвать две наиболее вероятные причины и одно наблюдение, которое позволит их различить. Если сбой встречался только в игре, начните с событий именно этого игрового сеанса.</p></section>
         <section id="limits"><h2>Что учесть</h2><p>Перед дальнейшей проверкой сохраните работу. Если перезагрузки повторяются, не пытайтесь специально вызвать ещё один сбой ради записи в журнале.</p></section>
         <section class="sources" id="sources"><h2>Исходный код и документация</h2>
-        <p><a href="https://github.com/decoded-brain/SiliconForge/releases/tag/v1.0.3">SiliconForge v1.0.3</a> · <a href="https://github.com/decoded-brain/SiliconForge">decoded-brain/SiliconForge</a></p>
-        <ul><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/stress_orchestrator.py">stress_orchestrator.py</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py">audit_hardware.py</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/overclocking-cpu-ram.md">overclocking-cpu-ram.md</a></li><li><a href="https://learn.microsoft.com/en-us/troubleshoot/windows-client/performance/event-id-41-restart">Microsoft · Kernel-Power 41</a></li></ul></section>
+        <p><a href="https://github.com/decoded-brain/SiliconForge/releases/tag/v1.0.4">SiliconForge v1.0.4</a> · <a href="https://github.com/decoded-brain/SiliconForge">decoded-brain/SiliconForge</a></p>
+        <ul><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/stress_orchestrator.py">stress_orchestrator.py</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py">audit_hardware.py</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/overclocking-cpu-ram.md">overclocking-cpu-ram.md</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/gpu_nvidia_oc.py">gpu_nvidia_oc.py</a></li><li><a href="https://learn.microsoft.com/en-us/troubleshoot/windows-client/performance/event-id-41-restart">Microsoft · Kernel-Power 41</a></li></ul></section>
       </div>
     </div>
     <section class="more"><h2>По теме</h2><a href="/ru/guides/quiet-pc/">Нагрев и шум</a><a href="/ru/guides/bios-settings/">Настройки BIOS</a><a href="/ru/docs/installation/">Установка</a></section>

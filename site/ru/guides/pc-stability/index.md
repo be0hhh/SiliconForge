@@ -1,6 +1,6 @@
 # Почему компьютер с Windows перезагружается под нагрузкой?
 
-[SiliconForge · v1.0.3](https://siliconforge.tech/ru/guides/pc-stability/)
+[SiliconForge · v1.0.4](https://siliconforge.tech/ru/guides/pc-stability/)
 
 Начните с того, что происходило в последние минуты перед перезагрузкой, и сопоставьте это с моментом следующего запуска Windows. SiliconForge поможет отделить записи, которые появились до сбоя, от событий, которые система зарегистрировала уже после него.
 
@@ -15,6 +15,8 @@
 Команда `check-whea` в `stress_orchestrator.py` читает записи об аппаратных ошибках Windows. В отчёте есть время загрузки `last_boot_utc`, счётчик `whea_count_since_boot` и до пяти последних отметок Kernel-Power 41 в `recent_kernel_power_41`.
 
 Нулевое значение WHEA после перезагрузки ничего не говорит о предыдущем сеансе. Попросите агента проверить системный журнал за время исходного сбоя и привести отметки к одному часовому поясу. По событию 41 нельзя определить, какой компонент вышел из строя.
+
+Если на ПК с NVIDIA перед перезагрузкой погас экран, команда `diagnose-tdr` поможет найти признаки зависания видеодрайвера в событиях `nvlddmkm` и `LiveKernelEvent`. Сопоставьте их время с моментом перезагрузки.
 
 ## Оцените, что доказывают собранные данные
 
@@ -32,9 +34,10 @@
 
 ## Исходный код и документация
 
-- [stress_orchestrator.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/stress_orchestrator.py)
-- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py)
-- [overclocking-cpu-ram.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/overclocking-cpu-ram.md)
+- [stress_orchestrator.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/stress_orchestrator.py)
+- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py)
+- [overclocking-cpu-ram.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/overclocking-cpu-ram.md)
+- [gpu_nvidia_oc.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/gpu_nvidia_oc.py)
 - [Microsoft · Kernel-Power 41](https://learn.microsoft.com/en-us/troubleshoot/windows-client/performance/event-id-41-restart)
 
 ## По теме

@@ -53,8 +53,8 @@
       "alternateName": "silicon-forge",
       "url": "https://siliconforge.tech/",
       "codeRepository": "https://github.com/decoded-brain/SiliconForge",
-      "version": "1.0.3",
-      "license": "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/LICENSE",
+      "version": "1.0.4",
+      "license": "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/LICENSE",
       "programmingLanguage": [
         "Python",
         "PowerShell"
@@ -118,10 +118,10 @@
       },
       "description": "Как сопоставить обороты вентиляторов, температуру, мощность видеокарты и время выполнения задачи, чтобы найти причину шума ПК.",
       "citation": [
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py",
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/gpu_nvidia_oc.py",
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/windows_optimizer.ps1",
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/gpu_nvidia_oc.py",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/windows_optimizer.ps1",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/SKILL.md",
         "https://docs.nvidia.com/deploy/nvidia-smi/"
       ]
     }
@@ -154,8 +154,8 @@
         <section id="step-1"><h2>Выберите задачу, которую легко повторить</h2><p>Возьмите знакомый проект и сохраните параметры экспорта. Отметьте, когда появляется шум, нарастает ли он плавно или возникает короткими всплесками. Запишите время экспорта и сколько минут после его завершения компьютер продолжает шуметь.</p><p>Если вентилятор резко ускоряется при открытии монтажной шкалы, а во время экспорта работает ровно, рассмотрите оба эпизода отдельно. Среднее значение за весь сеанс может скрыть короткий скачок.</p></section> <section id="step-2"><h2>Уточните, какие показания доступны</h2><p>На совместимой системе с видеокартой NVIDIA скрипт <code>audit_hardware.py</code> может показать текущую температуру и мощность в <code>gpu.nvidia_smi</code>. Команда <code>telemetry</code> в <code>gpu_nvidia_oc.py</code> позволяет получить серию показаний <code>temp_c</code>, <code>power_w</code>, <code>fan_rpm</code> и <code>throttle_reasons</code>, если их поддерживает драйвер.</p><p>Вместо недоступного значения иногда выводится ноль. Уточните, удалось ли получить данные. По оборотам вентилятора видеокарты нельзя определить громкость в комнате или исключить шум корпусного вентилятора.</p></section> <section id="step-3"><h2>Определите критерий успеха</h2><p>Попросите агента показать план <code>DryRun</code> для профиля <code>QuietWorkstation</code> в <code>windows_optimizer.ps1</code>. Посмотрите, какие параметры Windows он предлагает изменить, а какие пропускает. Сам план не предсказывает громкость компьютера.</p><p>После отдельно согласованного изменения повторите экспорт в похожих условиях. Сравните время выполнения, температуру, поведение вентиляторов и свои впечатления с того же места. Если компьютер стал тише, но экспорт занял больше времени, зафиксируйте оба результата.</p></section>
         <section id="limits"><h2>Что учесть</h2><p>Не замедляйте и не останавливайте вентиляторы ради диагностики. Если ПК выключается или сообщает о неисправности охлаждения, прекратите нагрузку и устраните причину до повторной проверки.</p></section>
         <section class="sources" id="sources"><h2>Исходный код и документация</h2>
-        <p><a href="https://github.com/decoded-brain/SiliconForge/releases/tag/v1.0.3">SiliconForge v1.0.3</a> · <a href="https://github.com/decoded-brain/SiliconForge">decoded-brain/SiliconForge</a></p>
-        <ul><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py">audit_hardware.py</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/gpu_nvidia_oc.py">gpu_nvidia_oc.py</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/windows_optimizer.ps1">windows_optimizer.ps1</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md">SKILL.md</a></li><li><a href="https://docs.nvidia.com/deploy/nvidia-smi/">NVIDIA · nvidia-smi</a></li></ul></section>
+        <p><a href="https://github.com/decoded-brain/SiliconForge/releases/tag/v1.0.4">SiliconForge v1.0.4</a> · <a href="https://github.com/decoded-brain/SiliconForge">decoded-brain/SiliconForge</a></p>
+        <ul><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py">audit_hardware.py</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/gpu_nvidia_oc.py">gpu_nvidia_oc.py</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/windows_optimizer.ps1">windows_optimizer.ps1</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/SKILL.md">SKILL.md</a></li><li><a href="https://docs.nvidia.com/deploy/nvidia-smi/">NVIDIA · nvidia-smi</a></li></ul></section>
       </div>
     </div>
     <section class="more"><h2>По теме</h2><a href="/ru/guides/ai-pc-optimization/">Настройка всего ПК</a><a href="/ru/guides/pc-stability/">Сбои и перезагрузки</a><a href="/ru/docs/installation/">Установка</a></section>

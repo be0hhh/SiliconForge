@@ -1,6 +1,6 @@
 # Как оптимизировать ПК с Windows с помощью ИИ?
 
-[SiliconForge · v1.0.3](https://siliconforge.tech/ru/guides/ai-pc-optimization/)
+[SiliconForge · v1.0.4](https://siliconforge.tech/ru/guides/ai-pc-optimization/)
 
 Опишите ИИ-агенту с доступом к ПК задачу, которую можете повторить, и назовите программы, которые должны продолжать работать. С помощью SiliconForge агент проверит систему, покажет предлагаемые изменения Windows и объяснит, что стоит проверить в первую очередь.
 
@@ -32,10 +32,10 @@
 
 ## Исходный код и документация
 
-- [SKILL.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md)
-- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py)
-- [windows_optimizer.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/windows_optimizer.ps1)
-- [auto_updater.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/auto_updater.py)
+- [SKILL.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/SKILL.md)
+- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py)
+- [windows_optimizer.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/windows_optimizer.ps1)
+- [auto_updater.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/auto_updater.py)
 
 ## По теме
 

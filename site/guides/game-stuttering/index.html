@@ -53,8 +53,8 @@
       "alternateName": "silicon-forge",
       "url": "https://siliconforge.tech/",
       "codeRepository": "https://github.com/decoded-brain/SiliconForge",
-      "version": "1.0.3",
-      "license": "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/LICENSE",
+      "version": "1.0.4",
+      "license": "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/LICENSE",
       "programmingLanguage": [
         "Python",
         "PowerShell"
@@ -118,10 +118,10 @@
       },
       "description": "Learn how to compare frame times with Windows settings, drive space and background activity when a game stutters despite high average FPS.",
       "citation": [
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py",
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/latency_diag.ps1",
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/cpu-topology-matrix.md",
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/windows-workload-latency.md",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/latency_diag.ps1",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/cpu-topology-matrix.md",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/windows-workload-latency.md",
         "https://github.com/GameTechDev/PresentMon/blob/main/README-ConsoleApplication.md"
       ]
     }
@@ -154,8 +154,8 @@
         <section id="step-1"><h2>Find a repeatable stretch of play</h2><p>Use the same save, route, resolution and frame limit. If the game shows a frame-time graph, watch the time between frames as you turn the camera. At a steady 120 FPS, a frame takes about 8.3 ms. A single 50 ms frame would occupy about six such intervals. These numbers illustrate the effect.</p><p>Note whether the hitch occurs on the first pass, on every pass, or at regular intervals even when standing still. If it only happens online, describe whether the whole picture pauses or other players jump while the camera stays smooth.</p></section> <section id="step-2"><h2>Match the pattern to a check</h2><p>For a hitch at the same point on the map, identify the drive that holds the game. The <code>storage.volumes</code> section of <code>audit_hardware.py</code> shows available space. A low-space warning alone cannot establish that the drive delayed a particular frame.</p><p>For repeated pauses across several games, ask about background monitoring in the <code>hooks_and_polling</code> section of <code>latency_diag.ps1</code>. If trouble started after a Windows tuning guide, check <code>anti_pattern_warnings</code> and the CPU layout before accepting any scheduling advice. A configuration report cannot reconstruct earlier frame times.</p></section> <section id="step-3"><h2>Change one condition for the comparison</h2><p>Suppose a sensor overlay is a plausible lead. With your approval, compare the route with that overlay visible and closed, leaving graphics settings alone. If the overlay supplies the graph, use the same independent timing source for both runs.</p><p>Compare the number and duration of hitches over equal runs. If closing the overlay makes no repeatable difference, restore your usual setup and move to the next hypothesis.</p></section>
         <section id="limits"><h2>Keep in mind</h2><p>Keep anti-cheat and Windows protections enabled. Ask the agent to explain any extra recording tool and what it will collect before you approve a trace.</p></section>
         <section class="sources" id="sources"><h2>Source code and documentation</h2>
-        <p><a href="https://github.com/decoded-brain/SiliconForge/releases/tag/v1.0.3">SiliconForge v1.0.3</a> · <a href="https://github.com/decoded-brain/SiliconForge">decoded-brain/SiliconForge</a></p>
-        <ul><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py">audit_hardware.py</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/latency_diag.ps1">latency_diag.ps1</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/cpu-topology-matrix.md">cpu-topology-matrix.md</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/windows-workload-latency.md">windows-workload-latency.md</a></li><li><a href="https://github.com/GameTechDev/PresentMon/blob/main/README-ConsoleApplication.md">Intel · PresentMon</a></li></ul></section>
+        <p><a href="https://github.com/decoded-brain/SiliconForge/releases/tag/v1.0.4">SiliconForge v1.0.4</a> · <a href="https://github.com/decoded-brain/SiliconForge">decoded-brain/SiliconForge</a></p>
+        <ul><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py">audit_hardware.py</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/latency_diag.ps1">latency_diag.ps1</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/cpu-topology-matrix.md">cpu-topology-matrix.md</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/windows-workload-latency.md">windows-workload-latency.md</a></li><li><a href="https://github.com/GameTechDev/PresentMon/blob/main/README-ConsoleApplication.md">Intel · PresentMon</a></li></ul></section>
       </div>
     </div>
     <section class="more"><h2>Related reading</h2><a href="/guides/input-lag/">Mouse and USB lag</a><a href="/guides/network-latency/">VPN and quote delays</a><a href="/docs/installation/">Installation</a></section>

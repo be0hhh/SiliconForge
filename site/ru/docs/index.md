@@ -1,6 +1,6 @@
 # Что SiliconForge может изменить на ПК?
 
-[SiliconForge · v1.0.3](https://siliconforge.tech/ru/docs/)
+[SiliconForge · v1.0.4](https://siliconforge.tech/ru/docs/)
 
 SiliconForge даёт локальному ИИ-агенту скрипты для диагностики и настройки ПК. Инструкция требует начать с проверки без изменения настроек и согласовать дальнейшие действия. Для обновлений самого навыка действует отдельный режим.
 
@@ -34,10 +34,10 @@ SiliconForge даёт локальному ИИ-агенту скрипты дл
 
 ## Исходный код и документация
 
-- [auto_updater.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/auto_updater.py)
-- [contribute_finding.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/contribute_finding.py)
-- [windows_optimizer.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/windows_optimizer.ps1)
-- [LICENSE](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/LICENSE)
+- [auto_updater.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/auto_updater.py)
+- [contribute_finding.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/contribute_finding.py)
+- [windows_optimizer.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/windows_optimizer.ps1)
+- [LICENSE](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/LICENSE)
 
 ## По теме
 

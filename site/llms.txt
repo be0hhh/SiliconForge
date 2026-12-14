@@ -2,7 +2,7 @@
 
 > SiliconForge is an open-source AI agent skill for diagnosing and tuning a Windows PC. The website itself does not scan the computer.
 
-Windows 10 / 11 x64 · Python 3 · PowerShell 5.1 / 7+ · v1.0.3
+Windows 10 / 11 x64 · Python 3 · PowerShell 5.1 / 7+ · v1.0.4
 
 ## Documentation
 
@@ -24,8 +24,8 @@ Windows 10 / 11 x64 · Python 3 · PowerShell 5.1 / 7+ · v1.0.3
 ## Sources
 
 - [GitHub · decoded-brain/SiliconForge](https://github.com/decoded-brain/SiliconForge)
-- [SKILL.md · v1.0.3](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md)
-- [MIT](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/LICENSE)
+- [SKILL.md · v1.0.4](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/SKILL.md)
+- [MIT](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/LICENSE)
 
 ## Optional
 

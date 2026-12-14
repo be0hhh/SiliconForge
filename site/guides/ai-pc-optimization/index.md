@@ -1,6 +1,6 @@
 # How can I use an AI agent to optimize my Windows PC?
 
-[SiliconForge · v1.0.3](https://siliconforge.tech/guides/ai-pc-optimization/)
+[SiliconForge · v1.0.4](https://siliconforge.tech/guides/ai-pc-optimization/)
 
 Give an AI agent with local access a task you can repeat and tell it which programs must keep working. SiliconForge gives the agent scripts to inspect the PC, preview Windows settings and explain which change is worth testing first.
 
@@ -32,10 +32,10 @@ An audit can check GitHub Releases and cache the result. The default updater can
 
 ## Source code and documentation
 
-- [SKILL.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md)
-- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py)
-- [windows_optimizer.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/windows_optimizer.ps1)
-- [auto_updater.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/auto_updater.py)
+- [SKILL.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/SKILL.md)
+- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py)
+- [windows_optimizer.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/windows_optimizer.ps1)
+- [auto_updater.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/auto_updater.py)
 
 ## Related reading
 

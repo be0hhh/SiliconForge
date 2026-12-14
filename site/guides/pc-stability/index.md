@@ -1,6 +1,6 @@
 # Why does my Windows PC restart under load?
 
-[SiliconForge · v1.0.3](https://siliconforge.tech/guides/pc-stability/)
+[SiliconForge · v1.0.4](https://siliconforge.tech/guides/pc-stability/)
 
 An unexpected restart under load has several possible causes. Start with the last moments before the restart, then compare them with the next Windows boot. SiliconForge can help distinguish events recorded before the failure from those Windows logged afterward.
 
@@ -15,6 +15,8 @@ Include recent changes such as a driver installation or a new memory profile. Gi
 The `check-whea` command in `stress_orchestrator.py` reads Windows hardware error events. It reports `last_boot_utc`, `whea_count_since_boot` and up to five recent Kernel-Power 41 timestamps in `recent_kernel_power_41`.
 
 A zero WHEA count after a reboot leaves the previous session unexamined. Ask the agent to check the System log around the original incident, with all times converted to the same time zone. Event 41 alone cannot identify a failed component.
+
+If the screen went black first on an NVIDIA PC, `diagnose-tdr` can look for driver timeouts in `nvlddmkm` and `LiveKernelEvent` records. Compare their timestamps with the restart.
 
 ## Separate clues from conclusions
 
@@ -32,9 +34,10 @@ Save your work before further checks. If the computer keeps restarting, avoid de
 
 ## Source code and documentation
 
-- [stress_orchestrator.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/stress_orchestrator.py)
-- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py)
-- [overclocking-cpu-ram.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/overclocking-cpu-ram.md)
+- [stress_orchestrator.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/stress_orchestrator.py)
+- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py)
+- [overclocking-cpu-ram.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/overclocking-cpu-ram.md)
+- [gpu_nvidia_oc.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/gpu_nvidia_oc.py)
 - [Microsoft · Kernel-Power 41](https://learn.microsoft.com/en-us/troubleshoot/windows-client/performance/event-id-41-restart)
 
 ## Related reading

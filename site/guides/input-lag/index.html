@@ -53,8 +53,8 @@
       "alternateName": "silicon-forge",
       "url": "https://siliconforge.tech/",
       "codeRepository": "https://github.com/decoded-brain/SiliconForge",
-      "version": "1.0.3",
-      "license": "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/LICENSE",
+      "version": "1.0.4",
+      "license": "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/LICENSE",
       "programmingLanguage": [
         "Python",
         "PowerShell"
@@ -118,10 +118,10 @@
       },
       "description": "Check whether a mouse or wireless receiver shares a USB controller with storage. Learn what input timing and Windows events can tell you.",
       "citation": [
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/latency_diag.ps1",
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/assets/MouseDiagCollector.cs",
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/assets/UsbMouseDpc.wprp",
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/latency_diag.ps1",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/assets/MouseDiagCollector.cs",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/assets/UsbMouseDpc.wprp",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/SKILL.md",
         "https://learn.microsoft.com/en-us/windows-hardware/test/wpt/step-1--starting-and-stopping-a-recording-using-wpr"
       ]
     }
@@ -154,8 +154,8 @@
         <section id="step-1"><h2>Observe one copy in progress</h2><p>During a normal transfer, move the pointer continuously and watch a clock or video on screen. Does the video continue during the pause? Does USB audio drop out? Note the time and whether the pointer moves normally once the transfer finishes.</p><p>Tell the agent whether the mouse is wired, connects through a USB receiver or uses Bluetooth. Include any dock or hub in the path. The receiver may appear under a different name from the mouse.</p></section> <section id="step-2"><h2>Identify the devices Windows can see</h2><p>Ask for <code>latency_diag.ps1 -AuditOnly -Json</code>. In <code>usb_topology.controllers</code>, look for the mouse or receiver and storage in the same <code>attached_devices</code> list. Roles are inferred from device names and IDs, so check the matches before acting.</p><p>Compare the time of the pause with entries in <code>pnp_xhci_clusters</code>. A disconnect or reset near the incident gives you a specific lead. Sharing a controller by itself cannot explain why the pointer stopped.</p></section> <section id="step-3"><h2>Compare one change at a time</h2><p>Once the transfer finishes, try moving only the mouse or receiver to another port, if available. Recheck the controller mapping, then repeat a comparable transfer. Check whether pauses also occur with no transfer running.</p><p>If a separate recording is justified, <code>mouse_diag_summary.json</code> reports <code>worst_active_mouse_gap_ms</code> and counts of gaps during activity. These describe the timing of input received by the recorder. Total delay from a physical movement to a visible frame requires other evidence.</p></section>
         <section id="limits"><h2>Keep in mind</h2><p>The optional kernel trace requires administrator access and can cancel a running Windows Performance Recorder session. Check for active recordings first. Review device paths in any report before sharing it.</p></section>
         <section class="sources" id="sources"><h2>Source code and documentation</h2>
-        <p><a href="https://github.com/decoded-brain/SiliconForge/releases/tag/v1.0.3">SiliconForge v1.0.3</a> · <a href="https://github.com/decoded-brain/SiliconForge">decoded-brain/SiliconForge</a></p>
-        <ul><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/latency_diag.ps1">latency_diag.ps1</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/assets/MouseDiagCollector.cs">MouseDiagCollector.cs</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/assets/UsbMouseDpc.wprp">UsbMouseDpc.wprp</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md">SKILL.md</a></li><li><a href="https://learn.microsoft.com/en-us/windows-hardware/test/wpt/step-1--starting-and-stopping-a-recording-using-wpr">Microsoft · Windows Performance Recorder</a></li></ul></section>
+        <p><a href="https://github.com/decoded-brain/SiliconForge/releases/tag/v1.0.4">SiliconForge v1.0.4</a> · <a href="https://github.com/decoded-brain/SiliconForge">decoded-brain/SiliconForge</a></p>
+        <ul><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/latency_diag.ps1">latency_diag.ps1</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/assets/MouseDiagCollector.cs">MouseDiagCollector.cs</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/assets/UsbMouseDpc.wprp">UsbMouseDpc.wprp</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/SKILL.md">SKILL.md</a></li><li><a href="https://learn.microsoft.com/en-us/windows-hardware/test/wpt/step-1--starting-and-stopping-a-recording-using-wpr">Microsoft · Windows Performance Recorder</a></li></ul></section>
       </div>
     </div>
     <section class="more"><h2>Related reading</h2><a href="/guides/ai-pc-optimization/">Whole-PC optimization</a><a href="/guides/game-stuttering/">Game stutter</a><a href="/docs/installation/">Installation</a></section>

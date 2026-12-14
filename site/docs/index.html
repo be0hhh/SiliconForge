@@ -53,8 +53,8 @@
       "alternateName": "silicon-forge",
       "url": "https://siliconforge.tech/",
       "codeRepository": "https://github.com/decoded-brain/SiliconForge",
-      "version": "1.0.3",
-      "license": "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/LICENSE",
+      "version": "1.0.4",
+      "license": "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/LICENSE",
       "programmingLanguage": [
         "Python",
         "PowerShell"
@@ -118,10 +118,10 @@
       },
       "description": "Understand what SiliconForge checks, how to review a Windows tuning plan, what each backup restores and how to control skill updates and sharing.",
       "citation": [
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/auto_updater.py",
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/contribute_finding.py",
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/windows_optimizer.ps1",
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/LICENSE"
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/auto_updater.py",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/contribute_finding.py",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/windows_optimizer.ps1",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/LICENSE"
       ]
     }
   ]
@@ -153,8 +153,8 @@
         <section id="step-1"><h2>Preview the Windows plan</h2><p>Ask for <code>DryRun</code> and review each proposed value, the reason, the expected trade-off and how to undo it. Specify what has to keep working, including networking and virtualization. Running a script directly can skip the conversation with the agent.</p><p>For approved Windows changes, keep the matching <code>state_backup_&lt;timestamp&gt;.json</code> and <code>Rollback-SiliconForge.ps1</code>. They cover tracked settings. The optimizer can continue when Windows cannot create a restore point. Keep an independent backup of important files.</p></section> <section id="step-2"><h2>Control which copies get updated</h2><p>The updater checks GitHub Releases and normally caches the result for six hours. In <code>auto</code> mode it can update several standalone copies for Codex, Claude Code and Antigravity. Automatic discovery skips Git checkouts by default.</p><p>Before starting the agent, set <code>SILICONFORGE_AUTO_UPDATE</code> to <code>check</code> for notifications only or <code>off</code> to disable automatic checks and updates. From the directory containing <code>SKILL.md</code>, preview the restoration of the latest skill backup with this command.</p><p class="command-line"><code>python -B scripts/auto_updater.py rollback --dry-run --json</code></p><p>Restoring the skill files leaves Windows settings unchanged. Hardware profiles also require their own backups.</p></section> <section id="step-3"><h2>Decide what to share</h2><p>The contribution tool can prepare a local draft and remove known identifiers. Review the report, attachments and destination. Submission requires separate permission and <code>--confirm-send</code>. The AI client may process prompts or logs under its own data policy.</p></section>
         <section id="limits"><h2>Keep in mind</h2><p>The site does not read your PC. Local diagnostics may contact GitHub to check for releases and can write a cache. Remove personal details before sharing any output.</p></section>
         <section class="sources" id="sources"><h2>Source code and documentation</h2>
-        <p><a href="https://github.com/decoded-brain/SiliconForge/releases/tag/v1.0.3">SiliconForge v1.0.3</a> · <a href="https://github.com/decoded-brain/SiliconForge">decoded-brain/SiliconForge</a></p>
-        <ul><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/auto_updater.py">auto_updater.py</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/contribute_finding.py">contribute_finding.py</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/windows_optimizer.ps1">windows_optimizer.ps1</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/LICENSE">LICENSE</a></li></ul></section>
+        <p><a href="https://github.com/decoded-brain/SiliconForge/releases/tag/v1.0.4">SiliconForge v1.0.4</a> · <a href="https://github.com/decoded-brain/SiliconForge">decoded-brain/SiliconForge</a></p>
+        <ul><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/auto_updater.py">auto_updater.py</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/contribute_finding.py">contribute_finding.py</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/windows_optimizer.ps1">windows_optimizer.ps1</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/LICENSE">LICENSE</a></li></ul></section>
       </div>
     </div>
     <section class="more"><h2>Related reading</h2><a href="/guides/ai-pc-optimization/">Whole-PC optimization</a><a href="/docs/installation/">Installation</a><a href="/docs/compatibility/">Compatibility</a></section>

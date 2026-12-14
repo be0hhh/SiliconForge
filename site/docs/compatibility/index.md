@@ -1,6 +1,6 @@
 # Will SiliconForge work on my PC?
 
-[SiliconForge · v1.0.3](https://siliconforge.tech/docs/compatibility/)
+[SiliconForge · v1.0.4](https://siliconforge.tech/docs/compatibility/)
 
 SiliconForge targets Windows 10 and 11 on x64 PCs. It works through a local AI agent that can read files and run commands. The available checks depend on your hardware, installed drivers and permissions.
 
@@ -11,6 +11,8 @@ Examples here use Codex, Claude Code, Antigravity and Cursor. A remote chat with
 ## Match the check to the hardware
 
 CPU scheduling checks distinguish between processor layouts, including AMD Ryzen, single and dual chiplet X3D models and hybrid Intel CPUs. Recommendations for one layout can be wrong for another.
+
+For software that uses AVX-512, the audit can check whether Windows enables the required processor state. If the query fails, support remains unknown.
 
 The NVIDIA workflow uses NVAPI. AMD Radeon and Intel Arc have separate guidance. A missing sensor reading or unsupported interface should be recorded as unknown.
 
@@ -30,10 +32,11 @@ An audit can be useful even when some checks are unavailable. Keep a list of ski
 
 ## Source code and documentation
 
-- [SKILL.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md)
-- [cpu-topology-matrix.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/cpu-topology-matrix.md)
-- [overclocking-gpu.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/overclocking-gpu.md)
-- [bios-uefi-rea-pipeline.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/bios-uefi-rea-pipeline.md)
+- [SKILL.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/SKILL.md)
+- [cpu-topology-matrix.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/cpu-topology-matrix.md)
+- [overclocking-gpu.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/overclocking-gpu.md)
+- [bios-uefi-rea-pipeline.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/bios-uefi-rea-pipeline.md)
+- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py)
 
 ## Related reading
 

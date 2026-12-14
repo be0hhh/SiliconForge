@@ -1,6 +1,6 @@
 # Why does my game stutter even at high FPS?
 
-[SiliconForge · v1.0.3](https://siliconforge.tech/guides/game-stuttering/)
+[SiliconForge · v1.0.4](https://siliconforge.tech/guides/game-stuttering/)
 
 A high average FPS can hide individual frames that take unusually long to appear. Find a scene where the hitch repeats and ask SiliconForge to help check which changes in the PC or workload coincide with it.
 
@@ -32,10 +32,10 @@ Keep anti-cheat and Windows protections enabled. Ask the agent to explain any ex
 
 ## Source code and documentation
 
-- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py)
-- [latency_diag.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/latency_diag.ps1)
-- [cpu-topology-matrix.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/cpu-topology-matrix.md)
-- [windows-workload-latency.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/windows-workload-latency.md)
+- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py)
+- [latency_diag.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/latency_diag.ps1)
+- [cpu-topology-matrix.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/cpu-topology-matrix.md)
+- [windows-workload-latency.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/windows-workload-latency.md)
 - [Intel · PresentMon](https://github.com/GameTechDev/PresentMon/blob/main/README-ConsoleApplication.md)
 
 ## Related reading

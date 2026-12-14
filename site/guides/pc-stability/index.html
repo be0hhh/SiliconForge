@@ -53,8 +53,8 @@
       "alternateName": "silicon-forge",
       "url": "https://siliconforge.tech/",
       "codeRepository": "https://github.com/decoded-brain/SiliconForge",
-      "version": "1.0.3",
-      "license": "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/LICENSE",
+      "version": "1.0.4",
+      "license": "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/LICENSE",
       "programmingLanguage": [
         "Python",
         "PowerShell"
@@ -118,9 +118,10 @@
       },
       "description": "Build a timeline of unexpected restarts using Windows event records and existing OCCT results. Learn what a clean WHEA count can tell you.",
       "citation": [
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/stress_orchestrator.py",
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py",
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/overclocking-cpu-ram.md",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/stress_orchestrator.py",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/overclocking-cpu-ram.md",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/gpu_nvidia_oc.py",
         "https://learn.microsoft.com/en-us/troubleshoot/windows-client/performance/event-id-41-restart"
       ]
     }
@@ -150,11 +151,11 @@
         <a href="/?case=stability#cases">More examples ↗</a>
       </aside>
       <div class="prose">
-        <section id="step-1"><h2>Describe exactly what stopped</h2><p>Did the game close while Windows stayed open? Did the display go black while sound continued? Did you see the motherboard logo again? Record the time, activity and any message you could read. These details help distinguish an application failure from a full restart.</p><p>Include recent changes such as a driver installation or a new memory profile. Give an approximate date if you do not know the exact version.</p></section> <section id="step-2"><h2>Check how far back the report goes</h2><p>The <code>check-whea</code> command in <code>stress_orchestrator.py</code> reads Windows hardware error events. It reports <code>last_boot_utc</code>, <code>whea_count_since_boot</code> and up to five recent Kernel-Power 41 timestamps in <code>recent_kernel_power_41</code>.</p><p>A zero WHEA count after a reboot leaves the previous session unexamined. Ask the agent to check the System log around the original incident, with all times converted to the same time zone. Event 41 alone cannot identify a failed component.</p></section> <section id="step-3"><h2>Separate clues from conclusions</h2><p>If OCCT was already running, <code>parse-occt-crash</code> can read its saved results. Check <code>ended</code>, <code>whea_errors</code> and <code>non_core_errors</code>. An incomplete test leaves stability unresolved.</p><p>Ask for the best-supported explanation, the strongest competing explanation and one observation that would distinguish them. If the incident never occurred during a test, keep the game timeline as the primary evidence.</p></section>
+        <section id="step-1"><h2>Describe exactly what stopped</h2><p>Did the game close while Windows stayed open? Did the display go black while sound continued? Did you see the motherboard logo again? Record the time, activity and any message you could read. These details help distinguish an application failure from a full restart.</p><p>Include recent changes such as a driver installation or a new memory profile. Give an approximate date if you do not know the exact version.</p></section> <section id="step-2"><h2>Check how far back the report goes</h2><p>The <code>check-whea</code> command in <code>stress_orchestrator.py</code> reads Windows hardware error events. It reports <code>last_boot_utc</code>, <code>whea_count_since_boot</code> and up to five recent Kernel-Power 41 timestamps in <code>recent_kernel_power_41</code>.</p><p>A zero WHEA count after a reboot leaves the previous session unexamined. Ask the agent to check the System log around the original incident, with all times converted to the same time zone. Event 41 alone cannot identify a failed component.</p><p>If the screen went black first on an NVIDIA PC, <code>diagnose-tdr</code> can look for driver timeouts in <code>nvlddmkm</code> and <code>LiveKernelEvent</code> records. Compare their timestamps with the restart.</p></section> <section id="step-3"><h2>Separate clues from conclusions</h2><p>If OCCT was already running, <code>parse-occt-crash</code> can read its saved results. Check <code>ended</code>, <code>whea_errors</code> and <code>non_core_errors</code>. An incomplete test leaves stability unresolved.</p><p>Ask for the best-supported explanation, the strongest competing explanation and one observation that would distinguish them. If the incident never occurred during a test, keep the game timeline as the primary evidence.</p></section>
         <section id="limits"><h2>Keep in mind</h2><p>Save your work before further checks. If the computer keeps restarting, avoid deliberately triggering another crash to collect a sample.</p></section>
         <section class="sources" id="sources"><h2>Source code and documentation</h2>
-        <p><a href="https://github.com/decoded-brain/SiliconForge/releases/tag/v1.0.3">SiliconForge v1.0.3</a> · <a href="https://github.com/decoded-brain/SiliconForge">decoded-brain/SiliconForge</a></p>
-        <ul><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/stress_orchestrator.py">stress_orchestrator.py</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py">audit_hardware.py</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/overclocking-cpu-ram.md">overclocking-cpu-ram.md</a></li><li><a href="https://learn.microsoft.com/en-us/troubleshoot/windows-client/performance/event-id-41-restart">Microsoft · Kernel-Power 41</a></li></ul></section>
+        <p><a href="https://github.com/decoded-brain/SiliconForge/releases/tag/v1.0.4">SiliconForge v1.0.4</a> · <a href="https://github.com/decoded-brain/SiliconForge">decoded-brain/SiliconForge</a></p>
+        <ul><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/stress_orchestrator.py">stress_orchestrator.py</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py">audit_hardware.py</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/overclocking-cpu-ram.md">overclocking-cpu-ram.md</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/gpu_nvidia_oc.py">gpu_nvidia_oc.py</a></li><li><a href="https://learn.microsoft.com/en-us/troubleshoot/windows-client/performance/event-id-41-restart">Microsoft · Kernel-Power 41</a></li></ul></section>
       </div>
     </div>
     <section class="more"><h2>Related reading</h2><a href="/guides/quiet-pc/">Heat and fan noise</a><a href="/guides/bios-settings/">BIOS settings</a><a href="/docs/installation/">Installation</a></section>

@@ -1,6 +1,6 @@
 # Что проверить после обновления BIOS?
 
-[SiliconForge · v1.0.3](https://siliconforge.tech/ru/guides/bios-settings/)
+[SiliconForge · v1.0.4](https://siliconforge.tech/ru/guides/bios-settings/)
 
 Сначала уточните модель материнской платы и установленную версию прошивки. Затем проверьте функции, от которых зависят ваши повседневные задачи. SiliconForge может собрать сведения из Windows и изучить совместимые файлы профилей без изменения настроек.
 
@@ -20,6 +20,8 @@
 
 Для поддерживаемых файлов ASUS `.CMO` и `.CMOS` у `bios_cmo_tool.py` есть команды `inspect`, `verify-schema` и `diff`. Сверьте `board_name`, `build_token` и нужный слот каждого файла. Успешная проверка формата сама по себе не подтверждает совместимость разных версий прошивки.
 
+Для поддерживаемых профилей ASUS команда `catalog` сопоставляет значения из файла с пунктами меню прошивки и текстовым экспортом. У некоторых параметров ноль в файле означает «Включено».
+
 Если формат не подтверждён, попросите список проверенных пунктов меню. После отдельно согласованного исправления убедитесь, что исходная программа запускается и выполняет привычную задачу.
 
 ## Запрос для ИИ-агента
@@ -32,10 +34,10 @@
 
 ## Исходный код и документация
 
-- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py)
-- [bios_cmo_tool.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/bios_cmo_tool.py)
-- [bios-uefi-rea-pipeline.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/bios-uefi-rea-pipeline.md)
-- [SKILL.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md)
+- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py)
+- [bios_cmo_tool.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/bios_cmo_tool.py)
+- [bios-uefi-rea-pipeline.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/bios-uefi-rea-pipeline.md)
+- [SKILL.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/SKILL.md)
 - [Microsoft · WSL](https://learn.microsoft.com/en-us/windows/wsl/troubleshooting)
 
 ## По теме

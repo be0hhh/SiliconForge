@@ -1,6 +1,6 @@
 # Диагностика ПК с ИИ
 
-[SiliconForge · v1.0.3](https://siliconforge.tech/ru/guides/)
+[SiliconForge · v1.0.4](https://siliconforge.tech/ru/guides/)
 
 Руководства по диагностике ПК с SiliconForge. Выберите симптом, начните с готового запроса и проверьте выводы агента по данным Windows.
 

@@ -1,6 +1,6 @@
 # What can SiliconForge change on my PC?
 
-[SiliconForge · v1.0.3](https://siliconforge.tech/docs/)
+[SiliconForge · v1.0.4](https://siliconforge.tech/docs/)
 
 SiliconForge gives a local AI agent scripts for inspecting a Windows PC and proposing changes. The skill asks the agent to start with a read-only audit and get approval for tuning. Updates to the skill itself follow a separate policy.
 
@@ -34,10 +34,10 @@ The site does not read your PC. Local diagnostics may contact GitHub to check fo
 
 ## Source code and documentation
 
-- [auto_updater.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/auto_updater.py)
-- [contribute_finding.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/contribute_finding.py)
-- [windows_optimizer.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/windows_optimizer.ps1)
-- [LICENSE](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/LICENSE)
+- [auto_updater.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/auto_updater.py)
+- [contribute_finding.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/contribute_finding.py)
+- [windows_optimizer.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/windows_optimizer.ps1)
+- [LICENSE](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/LICENSE)
 
 ## Related reading
 

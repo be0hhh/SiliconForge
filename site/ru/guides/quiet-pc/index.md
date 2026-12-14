@@ -1,6 +1,6 @@
 # Как сделать ПК тише и сохранить скорость работы?
 
-[SiliconForge · v1.0.3](https://siliconforge.tech/ru/guides/quiet-pc/)
+[SiliconForge · v1.0.4](https://siliconforge.tech/ru/guides/quiet-pc/)
 
 Сначала отметьте, при какой задаче появляется шум и меняются ли в этот момент обороты вентиляторов. Выберите показатель, по которому заметите замедление работы. SiliconForge поможет сравнить эти данные и определить, что проверить до изменения настроек.
 
@@ -32,10 +32,10 @@
 
 ## Исходный код и документация
 
-- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py)
-- [gpu_nvidia_oc.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/gpu_nvidia_oc.py)
-- [windows_optimizer.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/windows_optimizer.ps1)
-- [SKILL.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md)
+- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py)
+- [gpu_nvidia_oc.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/gpu_nvidia_oc.py)
+- [windows_optimizer.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/windows_optimizer.ps1)
+- [SKILL.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/SKILL.md)
 - [NVIDIA · nvidia-smi](https://docs.nvidia.com/deploy/nvidia-smi/)
 
 ## По теме

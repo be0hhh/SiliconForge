@@ -1,6 +1,6 @@
 # What should I check after a BIOS update?
 
-[SiliconForge · v1.0.3](https://siliconforge.tech/guides/bios-settings/)
+[SiliconForge · v1.0.4](https://siliconforge.tech/guides/bios-settings/)
 
 First confirm the exact motherboard and firmware version. Then check the features your everyday tasks depend on. SiliconForge can read the current Windows inventory and inspect compatible exported profiles offline, even if you want to keep every setting as it is.
 
@@ -20,6 +20,8 @@ For a separate boot issue, the hardware audit records `pcie_refclk_locked` and `
 
 For supported ASUS `.CMO` or `.CMOS` files, `bios_cmo_tool.py` offers `inspect`, `verify-schema` and `diff`. Verify `board_name`, `build_token` and the correct slot for each file. A successful format check alone cannot establish compatibility across firmware versions.
 
+For supported ASUS profiles, `catalog` can match stored values with firmware menu labels and the text export. For some settings a stored zero means Enabled.
+
 For unmatched exports, request a checklist of confirmed menu items. After any separately approved correction, verify that the original application can start and complete its usual task.
 
 ## Ask your AI agent
@@ -32,10 +34,10 @@ Keep original exports untouched. Avoid importing profiles from another build or 
 
 ## Source code and documentation
 
-- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py)
-- [bios_cmo_tool.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/bios_cmo_tool.py)
-- [bios-uefi-rea-pipeline.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/bios-uefi-rea-pipeline.md)
-- [SKILL.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md)
+- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py)
+- [bios_cmo_tool.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/bios_cmo_tool.py)
+- [bios-uefi-rea-pipeline.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/bios-uefi-rea-pipeline.md)
+- [SKILL.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/SKILL.md)
 - [Microsoft · WSL](https://learn.microsoft.com/en-us/windows/wsl/troubleshooting)
 
 ## Related reading

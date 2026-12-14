@@ -1,6 +1,6 @@
 # Why do live quotes freeze when my VPN is on?
 
-[SiliconForge · v1.0.3](https://siliconforge.tech/guides/network-latency/)
+[SiliconForge · v1.0.4](https://siliconforge.tech/guides/network-latency/)
 
 Start by checking whether the terminal still receives messages during the pause. SiliconForge can compare Windows network counters with the timing of the freeze. Confirming what happened to a specific WebSocket feed also requires evidence from the application.
 
@@ -32,9 +32,9 @@ Keep live sessions intact. Do not restart an adapter, disconnect the VPN or appl
 
 ## Source code and documentation
 
-- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py)
-- [latency_diag.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/latency_diag.ps1)
-- [windows-workload-latency.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/windows-workload-latency.md)
+- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py)
+- [latency_diag.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/latency_diag.ps1)
+- [windows-workload-latency.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/windows-workload-latency.md)
 - [Microsoft · netstat](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/netstat)
 
 ## Related reading

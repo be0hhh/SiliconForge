@@ -1,6 +1,6 @@
 # How can I make my PC quieter without slowing down my work?
 
-[SiliconForge · v1.0.3](https://siliconforge.tech/guides/quiet-pc/)
+[SiliconForge · v1.0.4](https://siliconforge.tech/guides/quiet-pc/)
 
 Start by matching the noise to a particular task and a change in fan speed. Then choose a performance measure that matters to you. SiliconForge can help compare the two and identify what to check before you change any settings.
 
@@ -32,10 +32,10 @@ Do not slow or stop fans as a diagnostic experiment. If the machine shuts down o
 
 ## Source code and documentation
 
-- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py)
-- [gpu_nvidia_oc.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/gpu_nvidia_oc.py)
-- [windows_optimizer.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/windows_optimizer.ps1)
-- [SKILL.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md)
+- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py)
+- [gpu_nvidia_oc.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/gpu_nvidia_oc.py)
+- [windows_optimizer.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/windows_optimizer.ps1)
+- [SKILL.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/SKILL.md)
 - [NVIDIA · nvidia-smi](https://docs.nvidia.com/deploy/nvidia-smi/)
 
 ## Related reading

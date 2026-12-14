@@ -1,6 +1,6 @@
 # Подойдёт ли SiliconForge для моего ПК?
 
-[SiliconForge · v1.0.3](https://siliconforge.tech/ru/docs/compatibility/)
+[SiliconForge · v1.0.4](https://siliconforge.tech/ru/docs/compatibility/)
 
 SiliconForge рассчитан на ПК с Windows 10 или 11 x64. Нужен ИИ-агент, который может локально читать файлы и выполнять команды. Список доступных проверок зависит от оборудования, драйверов и разрешений.
 
@@ -11,6 +11,8 @@ SiliconForge рассчитан на ПК с Windows 10 или 11 x64. Нуже�
 ## Уточните конфигурацию оборудования
 
 Проверки планировщика учитывают устройство процессора. В документации отдельно рассмотрены AMD Ryzen, модели X3D с одним и двумя чиплетами и гибридные процессоры Intel. Рекомендации для одной архитектуры могут не подойти другой.
+
+Если программа использует AVX-512, аудит поможет проверить, включена ли в Windows поддержка нужных регистров процессора. Если запрос завершился ошибкой, совместимость остаётся под вопросом.
 
 Для NVIDIA предусмотрен сценарий на базе NVAPI. Для AMD Radeon и Intel Arc есть отдельные инструкции. Если показания датчика недоступны или интерфейс не поддерживается, этот параметр остаётся неизвестным.
 
@@ -30,10 +32,11 @@ SiliconForge рассчитан на ПК с Windows 10 или 11 x64. Нуже�
 
 ## Исходный код и документация
 
-- [SKILL.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md)
-- [cpu-topology-matrix.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/cpu-topology-matrix.md)
-- [overclocking-gpu.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/overclocking-gpu.md)
-- [bios-uefi-rea-pipeline.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/bios-uefi-rea-pipeline.md)
+- [SKILL.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/SKILL.md)
+- [cpu-topology-matrix.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/cpu-topology-matrix.md)
+- [overclocking-gpu.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/overclocking-gpu.md)
+- [bios-uefi-rea-pipeline.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/bios-uefi-rea-pipeline.md)
+- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py)
 
 ## По теме
 

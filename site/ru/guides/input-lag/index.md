@@ -1,6 +1,6 @@
 # Почему мышь замирает при копировании на USB-диск?
 
-[SiliconForge · v1.0.3](https://siliconforge.tech/ru/guides/input-lag/)
+[SiliconForge · v1.0.4](https://siliconforge.tech/ru/guides/input-lag/)
 
 Мышь и внешний диск могут работать через один USB-контроллер, даже если занимают разные разъёмы. SiliconForge поможет проверить подключение и найти события сброса устройств. Сначала выясните, останавливается ли только указатель или замирает весь экран.
 
@@ -32,10 +32,10 @@
 
 ## Исходный код и документация
 
-- [latency_diag.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/latency_diag.ps1)
-- [MouseDiagCollector.cs](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/assets/MouseDiagCollector.cs)
-- [UsbMouseDpc.wprp](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/assets/UsbMouseDpc.wprp)
-- [SKILL.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md)
+- [latency_diag.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/latency_diag.ps1)
+- [MouseDiagCollector.cs](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/assets/MouseDiagCollector.cs)
+- [UsbMouseDpc.wprp](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/assets/UsbMouseDpc.wprp)
+- [SKILL.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/SKILL.md)
 - [Microsoft · Windows Performance Recorder](https://learn.microsoft.com/en-us/windows-hardware/test/wpt/step-1--starting-and-stopping-a-recording-using-wpr)
 
 ## По теме

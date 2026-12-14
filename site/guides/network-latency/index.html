@@ -53,8 +53,8 @@
       "alternateName": "silicon-forge",
       "url": "https://siliconforge.tech/",
       "codeRepository": "https://github.com/decoded-brain/SiliconForge",
-      "version": "1.0.3",
-      "license": "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/LICENSE",
+      "version": "1.0.4",
+      "license": "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/LICENSE",
       "programmingLanguage": [
         "Python",
         "PowerShell"
@@ -118,9 +118,9 @@
       },
       "description": "Compare Windows TCP counters, VPN settings and terminal timestamps to narrow down a stalled WebSocket feed without interrupting the session.",
       "citation": [
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py",
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/latency_diag.ps1",
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/windows-workload-latency.md",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/latency_diag.ps1",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/windows-workload-latency.md",
         "https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/netstat"
       ]
     }
@@ -153,8 +153,8 @@
         <section id="step-1"><h2>Find the first missing update</h2><p>Note the time and time zone, the affected feed and whether other windows still refresh. If the terminal already records message arrival times, compare those with the last visible update.</p><p>Suppose the chart stops moving while messages for that chart keep arriving. Check the terminal’s processing and display first. If arrivals also pause, investigate the connection and the source of the feed.</p></section> <section id="step-2"><h2>Compare two snapshots</h2><p>Ask your agent for a snapshot during normal activity and another just after a pause. In the <code>network</code> section of <code>audit_hardware.py</code>, compare the increases in <code>segments_sent</code> and <code>segments_retransmitted</code> separately for <code>tcp_ipv4</code> and <code>tcp_ipv6</code>.</p><p>These counters cover the computer’s TCP traffic. A download can move them too. If the report says <code>low_sample</code>, the script has seen fewer than 500 sent segments for that protocol. Avoid drawing conclusions from that percentage alone.</p></section> <section id="step-3"><h2>Check what the VPN warning means</h2><p>In <code>latency_diag.ps1</code>, the <code>vpn_tunnels</code> list shows interface metrics, MTU and packet counters when available. The metric alone cannot tell you which route the terminal used.</p><p>Compare the next pause with an equally long interval of normal use on the same connection. Note whether retransmissions repeatedly coincide with missing arrivals. If they do not, ask which application or provider timestamps would help isolate the delay.</p></section>
         <section id="limits"><h2>Keep in mind</h2><p>Keep live sessions intact. Do not restart an adapter, disconnect the VPN or apply a network profile during the investigation.</p></section>
         <section class="sources" id="sources"><h2>Source code and documentation</h2>
-        <p><a href="https://github.com/decoded-brain/SiliconForge/releases/tag/v1.0.3">SiliconForge v1.0.3</a> · <a href="https://github.com/decoded-brain/SiliconForge">decoded-brain/SiliconForge</a></p>
-        <ul><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py">audit_hardware.py</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/latency_diag.ps1">latency_diag.ps1</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/windows-workload-latency.md">windows-workload-latency.md</a></li><li><a href="https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/netstat">Microsoft · netstat</a></li></ul></section>
+        <p><a href="https://github.com/decoded-brain/SiliconForge/releases/tag/v1.0.4">SiliconForge v1.0.4</a> · <a href="https://github.com/decoded-brain/SiliconForge">decoded-brain/SiliconForge</a></p>
+        <ul><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py">audit_hardware.py</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/latency_diag.ps1">latency_diag.ps1</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/windows-workload-latency.md">windows-workload-latency.md</a></li><li><a href="https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/netstat">Microsoft · netstat</a></li></ul></section>
       </div>
     </div>
     <section class="more"><h2>Related reading</h2><a href="/guides/ai-pc-optimization/">Whole-PC optimization</a><a href="/guides/game-stuttering/">Game stutter</a><a href="/docs/installation/">Installation</a></section>

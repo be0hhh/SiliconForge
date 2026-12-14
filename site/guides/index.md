@@ -1,6 +1,6 @@
 # PC diagnostics with AI
 
-[SiliconForge · v1.0.3](https://siliconforge.tech/guides/)
+[SiliconForge · v1.0.4](https://siliconforge.tech/guides/)
 
 SiliconForge guides for diagnosing a Windows PC with an AI agent. Pick a symptom, try a sample request and check the evidence behind the answer.
 

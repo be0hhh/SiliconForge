@@ -53,8 +53,8 @@
       "alternateName": "silicon-forge",
       "url": "https://siliconforge.tech/",
       "codeRepository": "https://github.com/decoded-brain/SiliconForge",
-      "version": "1.0.3",
-      "license": "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/LICENSE",
+      "version": "1.0.4",
+      "license": "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/LICENSE",
       "programmingLanguage": [
         "Python",
         "PowerShell"
@@ -118,10 +118,10 @@
       },
       "description": "Use SiliconForge to inspect a Windows PC, review a proposed change and check whether it helps your workload without disrupting other apps.",
       "citation": [
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md",
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py",
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/windows_optimizer.ps1",
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/auto_updater.py"
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/SKILL.md",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/windows_optimizer.ps1",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/auto_updater.py"
       ]
     }
   ]
@@ -153,8 +153,8 @@
         <section id="step-1"><h2>Describe the slowdown in terms you can check</h2><p>Pick a specific action, such as switching back to a game during a container build. Record how long the game takes to respond and whether the build keeps progressing. Mention when this started and any drivers or settings you changed around that time.</p><p>A browser chat needs a local agent or evidence you supply to inspect your PC. With the skill installed, a local agent can run the bundled checks on Windows 10 or 11 x64. The website itself never examines your hardware.</p></section> <section id="step-2"><h2>Read the evidence behind the recommendation</h2><p>The <code>audit_hardware.py</code> report includes processor layout, memory, graphics, storage, networking and detected workloads. If <code>probe_error</code> appears, ask which observations are missing. Treat <code>anti_pattern_warnings</code> as leads to investigate.</p><p>The <code>summary_flags.suggested_profile</code> field is a starting point. An installed copy of Docker and a dedicated graphics card can lead to a <code>HybridDevGaming</code> suggestion even when Docker is idle. Your actual workload decides whether that profile fits.</p></section> <section id="step-3"><h2>Review one change and define success</h2><p>Ask for a <code>DryRun</code> from <code>windows_optimizer.ps1</code>. Read the current value, proposed value and reason in <code>ProposedTweaks</code>, then review <code>SkippedItems</code> and <code>ProtectedGuards</code>. Ask how the first proposal could affect both programs and how to restore the original setting.</p><p>After an approved change, repeat the same switch during a comparable build. Check both the response time and the build duration. If results vary more between runs than the apparent gain, collect another comparison before keeping the change.</p></section>
         <section id="limits"><h2>Keep in mind</h2><p>An audit can check GitHub Releases and cache the result. The default updater can replace standalone skill copies. For a fixed comparison, set <code>SILICONFORGE_AUTO_UPDATE</code> to <code>check</code> before starting the agent and keep an independent backup before tuning Windows.</p></section>
         <section class="sources" id="sources"><h2>Source code and documentation</h2>
-        <p><a href="https://github.com/decoded-brain/SiliconForge/releases/tag/v1.0.3">SiliconForge v1.0.3</a> · <a href="https://github.com/decoded-brain/SiliconForge">decoded-brain/SiliconForge</a></p>
-        <ul><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md">SKILL.md</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py">audit_hardware.py</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/windows_optimizer.ps1">windows_optimizer.ps1</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/auto_updater.py">auto_updater.py</a></li></ul></section>
+        <p><a href="https://github.com/decoded-brain/SiliconForge/releases/tag/v1.0.4">SiliconForge v1.0.4</a> · <a href="https://github.com/decoded-brain/SiliconForge">decoded-brain/SiliconForge</a></p>
+        <ul><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/SKILL.md">SKILL.md</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py">audit_hardware.py</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/windows_optimizer.ps1">windows_optimizer.ps1</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/auto_updater.py">auto_updater.py</a></li></ul></section>
       </div>
     </div>
     <section class="more"><h2>Related reading</h2><a href="/guides/game-stuttering/">Game stutter</a><a href="/guides/pc-stability/">Crashes and restarts</a><a href="/docs/installation/">Installation</a></section>

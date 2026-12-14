@@ -53,8 +53,8 @@
       "alternateName": "silicon-forge",
       "url": "https://siliconforge.tech/",
       "codeRepository": "https://github.com/decoded-brain/SiliconForge",
-      "version": "1.0.3",
-      "license": "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/LICENSE",
+      "version": "1.0.4",
+      "license": "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/LICENSE",
       "programmingLanguage": [
         "Python",
         "PowerShell"
@@ -118,10 +118,11 @@
       },
       "description": "Проверьте совместимость SiliconForge с версией Windows, агентом и оборудованием. Узнайте, когда понадобятся дополнительные программы.",
       "citation": [
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md",
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/cpu-topology-matrix.md",
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/overclocking-gpu.md",
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/bios-uefi-rea-pipeline.md"
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/SKILL.md",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/cpu-topology-matrix.md",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/overclocking-gpu.md",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/bios-uefi-rea-pipeline.md",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py"
       ]
     }
   ]
@@ -150,11 +151,11 @@
         <a href="/ru/?case=all#cases">Другие примеры ↗</a>
       </aside>
       <div class="prose">
-        <section id="step-1"><h2>Сначала проверьте окружение</h2><p>В примерах используются Codex, Claude Code, Antigravity и Cursor. Онлайн-чат без подключения к компьютеру может объяснить готовый отчёт, но сам не выполнит локальную диагностику. Скриптам нужны Python 3 и Windows PowerShell 5.1 либо PowerShell 7+.</p></section> <section id="step-2"><h2>Уточните конфигурацию оборудования</h2><p>Проверки планировщика учитывают устройство процессора. В документации отдельно рассмотрены AMD Ryzen, модели X3D с одним и двумя чиплетами и гибридные процессоры Intel. Рекомендации для одной архитектуры могут не подойти другой.</p><p>Для NVIDIA предусмотрен сценарий на базе NVAPI. Для AMD Radeon и Intel Arc есть отдельные инструкции. Если показания датчика недоступны или интерфейс не поддерживается, этот параметр остаётся неизвестным.</p><p>В случае с прошивкой важны точная модель платы, сборка BIOS и формат экспорта. В другой версии прошивки поля профиля могут располагаться иначе.</p></section> <section id="step-3"><h2>Когда нужны дополнительные программы</h2><p>Для базового сбора сведений достаточно скриптов из комплекта. Для подробного анализа прошивки может потребоваться REA, а для проверки стабильности — отдельные программы, например OCCT или y-cruncher. Сначала определите, на какой вопрос должен ответить инструмент.</p></section>
+        <section id="step-1"><h2>Сначала проверьте окружение</h2><p>В примерах используются Codex, Claude Code, Antigravity и Cursor. Онлайн-чат без подключения к компьютеру может объяснить готовый отчёт, но сам не выполнит локальную диагностику. Скриптам нужны Python 3 и Windows PowerShell 5.1 либо PowerShell 7+.</p></section> <section id="step-2"><h2>Уточните конфигурацию оборудования</h2><p>Проверки планировщика учитывают устройство процессора. В документации отдельно рассмотрены AMD Ryzen, модели X3D с одним и двумя чиплетами и гибридные процессоры Intel. Рекомендации для одной архитектуры могут не подойти другой.</p><p>Если программа использует AVX-512, аудит поможет проверить, включена ли в Windows поддержка нужных регистров процессора. Если запрос завершился ошибкой, совместимость остаётся под вопросом.</p><p>Для NVIDIA предусмотрен сценарий на базе NVAPI. Для AMD Radeon и Intel Arc есть отдельные инструкции. Если показания датчика недоступны или интерфейс не поддерживается, этот параметр остаётся неизвестным.</p><p>В случае с прошивкой важны точная модель платы, сборка BIOS и формат экспорта. В другой версии прошивки поля профиля могут располагаться иначе.</p></section> <section id="step-3"><h2>Когда нужны дополнительные программы</h2><p>Для базового сбора сведений достаточно скриптов из комплекта. Для подробного анализа прошивки может потребоваться REA, а для проверки стабильности — отдельные программы, например OCCT или y-cruncher. Сначала определите, на какой вопрос должен ответить инструмент.</p></section>
         <section id="limits"><h2>Что учесть</h2><p>Даже неполная диагностика бывает полезна. Сохраните список пропущенных проверок. По одному отчёту о конфигурации нельзя судить о стабильности оборудования.</p></section>
         <section class="sources" id="sources"><h2>Исходный код и документация</h2>
-        <p><a href="https://github.com/decoded-brain/SiliconForge/releases/tag/v1.0.3">SiliconForge v1.0.3</a> · <a href="https://github.com/decoded-brain/SiliconForge">decoded-brain/SiliconForge</a></p>
-        <ul><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md">SKILL.md</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/cpu-topology-matrix.md">cpu-topology-matrix.md</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/overclocking-gpu.md">overclocking-gpu.md</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/bios-uefi-rea-pipeline.md">bios-uefi-rea-pipeline.md</a></li></ul></section>
+        <p><a href="https://github.com/decoded-brain/SiliconForge/releases/tag/v1.0.4">SiliconForge v1.0.4</a> · <a href="https://github.com/decoded-brain/SiliconForge">decoded-brain/SiliconForge</a></p>
+        <ul><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/SKILL.md">SKILL.md</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/cpu-topology-matrix.md">cpu-topology-matrix.md</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/overclocking-gpu.md">overclocking-gpu.md</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/references/bios-uefi-rea-pipeline.md">bios-uefi-rea-pipeline.md</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/audit_hardware.py">audit_hardware.py</a></li></ul></section>
       </div>
     </div>
     <section class="more"><h2>По теме</h2><a href="/ru/guides/ai-pc-optimization/">Настройка всего ПК</a><a href="/ru/docs/installation/">Установка</a><a href="/ru/docs/">Обновления и откат</a></section>

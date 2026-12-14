@@ -53,8 +53,8 @@
       "alternateName": "silicon-forge",
       "url": "https://siliconforge.tech/",
       "codeRepository": "https://github.com/decoded-brain/SiliconForge",
-      "version": "1.0.3",
-      "license": "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/LICENSE",
+      "version": "1.0.4",
+      "license": "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/LICENSE",
       "programmingLanguage": [
         "Python",
         "PowerShell"
@@ -118,10 +118,10 @@
       },
       "description": "Как проверить, подключены ли мышь и диск к одному USB-контроллеру, сопоставить паузы с событиями Windows и прочитать отчёт о задержках.",
       "citation": [
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/latency_diag.ps1",
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/assets/MouseDiagCollector.cs",
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/assets/UsbMouseDpc.wprp",
-        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/latency_diag.ps1",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/assets/MouseDiagCollector.cs",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/assets/UsbMouseDpc.wprp",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/SKILL.md",
         "https://learn.microsoft.com/en-us/windows-hardware/test/wpt/step-1--starting-and-stopping-a-recording-using-wpr"
       ]
     }
@@ -154,8 +154,8 @@
         <section id="step-1"><h2>Посмотрите, что происходит во время копирования</h2><p>При обычном копировании непрерывно двигайте мышью и следите за видео или часами с секундной стрелкой. Продолжается ли воспроизведение, когда указатель застывает? Пропадает ли звук в USB-наушниках? Запишите время паузы и отметьте, возвращается ли плавность после завершения копирования.</p><p>Уточните, как подключена мышь. Это может быть провод, USB-приёмник или Bluetooth. Упомяните док-станцию или концентратор, если они есть. В Windows название приёмника может отличаться от названия мыши.</p></section> <section id="step-2"><h2>Найдите устройства в отчёте Windows</h2><p>Попросите агента выполнить <code>latency_diag.ps1 -AuditOnly -Json</code>. В разделе <code>usb_topology.controllers</code> посмотрите, встречаются ли мышь или приёмник и накопитель в одном списке <code>attached_devices</code>. Скрипт определяет назначение устройств по названиям и идентификаторам. Перепроверьте, что он распознал их верно.</p><p>Сопоставьте время паузы с событиями в <code>pnp_xhci_clusters</code>. Если рядом по времени есть отключение или сброс, выясните, какого устройства оно касается. Сам факт подключения к одному контроллеру ещё не доказывает причину сбоя.</p></section> <section id="step-3"><h2>Измените одно условие и повторите проверку</h2><p>Дождитесь окончания копирования. Если есть свободный порт, переставьте только мышь или её приёмник. Снова проверьте, изменился ли контроллер, и повторите похожее копирование. Сравните результат с работой мыши без передачи файлов.</p><p>Если вы согласовали отдельную запись событий, в <code>mouse_diag_summary.json</code> появятся максимальная пауза <code>worst_active_mouse_gap_ms</code> и число длинных интервалов при активном вводе. Эти данные показывают, с какими промежутками программа получала события мыши. Для оценки всей задержки от движения рукой до обновления изображения нужны дополнительные измерения.</p></section>
         <section id="limits"><h2>Что учесть</h2><p>Для записи событий ядра нужны права администратора. Запуск может прервать текущую сессию Windows Performance Recorder. Сначала уточните, идёт ли другая запись. Перед отправкой отчёта проверьте, какие пути к устройствам он содержит.</p></section>
         <section class="sources" id="sources"><h2>Исходный код и документация</h2>
-        <p><a href="https://github.com/decoded-brain/SiliconForge/releases/tag/v1.0.3">SiliconForge v1.0.3</a> · <a href="https://github.com/decoded-brain/SiliconForge">decoded-brain/SiliconForge</a></p>
-        <ul><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/latency_diag.ps1">latency_diag.ps1</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/assets/MouseDiagCollector.cs">MouseDiagCollector.cs</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/assets/UsbMouseDpc.wprp">UsbMouseDpc.wprp</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md">SKILL.md</a></li><li><a href="https://learn.microsoft.com/en-us/windows-hardware/test/wpt/step-1--starting-and-stopping-a-recording-using-wpr">Microsoft · Windows Performance Recorder</a></li></ul></section>
+        <p><a href="https://github.com/decoded-brain/SiliconForge/releases/tag/v1.0.4">SiliconForge v1.0.4</a> · <a href="https://github.com/decoded-brain/SiliconForge">decoded-brain/SiliconForge</a></p>
+        <ul><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/scripts/latency_diag.ps1">latency_diag.ps1</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/assets/MouseDiagCollector.cs">MouseDiagCollector.cs</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/assets/UsbMouseDpc.wprp">UsbMouseDpc.wprp</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/SKILL.md">SKILL.md</a></li><li><a href="https://learn.microsoft.com/en-us/windows-hardware/test/wpt/step-1--starting-and-stopping-a-recording-using-wpr">Microsoft · Windows Performance Recorder</a></li></ul></section>
       </div>
     </div>
     <section class="more"><h2>По теме</h2><a href="/ru/guides/ai-pc-optimization/">Настройка всего ПК</a><a href="/ru/guides/game-stuttering/">Рывки в играх</a><a href="/ru/docs/installation/">Установка</a></section>

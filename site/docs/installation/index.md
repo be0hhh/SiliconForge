@@ -1,6 +1,6 @@
 # How do I install SiliconForge?
 
-[SiliconForge · v1.0.3](https://siliconforge.tech/docs/installation/)
+[SiliconForge · v1.0.4](https://siliconforge.tech/docs/installation/)
 
 Install SiliconForge with the Skills CLI on the Windows PC you want to check. Select the agent you use, then start a new session and ask it to locate `silicon-forge`. The website itself cannot inspect your hardware.
 
@@ -12,7 +12,7 @@ Run the following command in your terminal. Select the agent and installation sc
 
 `npx skills add decoded-brain/SiliconForge`
 
-The command follows the repository’s default branch. The instructions on this page describe v1.0.3.
+The command follows the repository’s default branch. The instructions on this page describe v1.0.4.
 
 ## Verify what the agent loaded
 
@@ -34,10 +34,10 @@ Inspect the source before granting local access. Some operations require elevati
 
 ## Source code and documentation
 
-- [SKILL.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md)
-- [openai.yaml](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/agents/openai.yaml)
-- [Claude Code · plugin.json](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/.claude-plugin/plugin.json)
-- [Antigravity · plugin.json](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/plugin.json)
+- [SKILL.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/SKILL.md)
+- [openai.yaml](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/skills/silicon-forge/agents/openai.yaml)
+- [Claude Code · plugin.json](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/.claude-plugin/plugin.json)
+- [Antigravity · plugin.json](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/plugin.json)
 - [Skills CLI · vercel-labs](https://github.com/vercel-labs/skills/blob/main/docs/commands.md)
 
 ## Related reading

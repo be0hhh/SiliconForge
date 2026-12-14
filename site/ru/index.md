@@ -12,7 +12,7 @@ Windows 10 / 11 x64 · Python 3 · PowerShell 5.1 / 7+ · Codex, Claude Code, An
 npx skills add decoded-brain/SiliconForge
 ```
 
-Команда устанавливает навык из основной ветки репозитория. В этом руководстве описан релиз v1.0.3.
+Команда устанавливает навык из основной ветки репозитория. В этом руководстве описан релиз v1.0.4.
 
 SiliconForge даёт локальному ИИ-агенту скрипты для диагностики и настройки ПК. Инструкция требует начать с проверки без изменения настроек и согласовать дальнейшие действия. Для обновлений самого навыка действует отдельный режим.
 
@@ -52,4 +52,4 @@ SiliconForge даёт локальному ИИ-агенту скрипты дл
 - [Подойдёт ли SiliconForge для моего ПК?](https://siliconforge.tech/ru/docs/compatibility/)
 - [Что SiliconForge может изменить на ПК?](https://siliconforge.tech/ru/docs/)
 
-[GitHub](https://github.com/decoded-brain/SiliconForge) · [v1.0.3](https://github.com/decoded-brain/SiliconForge/releases/tag/v1.0.3) · [MIT](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/LICENSE)
+[GitHub](https://github.com/decoded-brain/SiliconForge) · [v1.0.4](https://github.com/decoded-brain/SiliconForge/releases/tag/v1.0.4) · [MIT](https://github.com/decoded-brain/SiliconForge/blob/v1.0.4/LICENSE)
