@@ -2,6 +2,7 @@
   const canvas = document.querySelector('canvas')
   const scene = document.querySelector('.scene')
   const sheet = document.querySelector('.hero')
+  const story = document.querySelector('.assembly-story')
   const language = document.querySelector('.language')
   const destination = language.getAttribute('href')
   const { searchParams } = new URL(location.href)
@@ -16,7 +17,7 @@
   const firstTitle = notes[0].querySelector('h2')
   const firstBody = notes[0].querySelector('p')
   const startTitle = firstTitle.textContent
-  let startBody = firstBody.textContent
+  const startBody = firstBody.textContent
   let packed = false
   function setPacked(closed) {
     if (closed === packed) return
@@ -52,13 +53,17 @@
   const enlarge = document.querySelector('.enlarge')
   const front = document.querySelector('.spread')
   function toggle(enter) {
-    if (enter) previousTop = window.scrollY
-    const parent = enter ? front : sheet
-    parent.append(scene, reading, controls)
+    stopMotion()
     if (enter) {
+      previousTop = window.scrollY
+      sheet.style.height = sheet.offsetHeight + 'px'
+      front.append(scene, reading, controls)
+      loadModel()
       storedFocus = isolated ? solo : enlarge
       dialog.showModal()
     } else {
+      sheet.append(scene, reading)
+      sheet.style.removeProperty('height')
       if (isolated) inspectPart(false)
       const returnTo = storedFocus?.hidden ? enlarge : storedFocus
       const restore = () => {
@@ -70,6 +75,7 @@
       }
       restore()
       requestAnimationFrame(restore)
+      if (active < 0 && motionEnabled) followScroll()
     }
     requestAnimationFrame(draw)
   }
@@ -78,7 +84,20 @@
   dialog.addEventListener('close', () => toggle(false))
   const slider = document.querySelector('[type=range]')
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+  const motion = document.querySelector('.motion')
+  const motionKey = 'siliconforge.motion'
+  let optedIn = false
+  try {
+    optedIn = localStorage.getItem(motionKey) === 'on'
+  } catch {
+    // Use the browser setting if storage is blocked.
+  }
+  let motionEnabled
   const initial = [0.61, 0.395, 1, 1, 0]
+  const closed = [0.63, 0.77, 0, 1, 0]
+  const clamp = (n, a, b) => Math.min(b, Math.max(a, n))
+  const fraction = Number(searchParams.get('space'))
+  let customSpace = searchParams.has('space') && fraction >= 0 && fraction <= 100
   let active = -1,
     model = null,
     state = initial.slice(),
@@ -96,7 +115,7 @@
     const selected = document.querySelector('[data-case][aria-pressed=true]')
     if (selected && selected.dataset.case !== 'all') params.set('case', selected.dataset.case)
     if (active !== -1) params.set('layer', names[active])
-    if (state[2] !== 1) params.set('space', Math.round(state[2] * 100))
+    if (customSpace) params.set('space', Math.round(state[2] * 100))
     params.set('lang', language.hreflang)
     language.href = destination + '?' + params + location.hash
   }
@@ -110,11 +129,12 @@
     const visible =
       !isolated &&
       !small &&
-      state[2] > 0.84 &&
+      state[2] > 0.42 &&
       Math.abs(state[0] - 0.61) < 0.85 &&
       state[3] < 1.2 &&
       state[1] < 0.68
     diagram.style.visibility = visible ? 'visible' : 'hidden'
+    diagram.style.opacity = clamp((state[2] - 0.42) / 0.32, 0, 1)
     if (!visible) return
     const bounds = canvas.getBoundingClientRect(),
       box = scene.getBoundingClientRect()
@@ -139,12 +159,12 @@
   const still = document.querySelector('.still')
   const initialSources = still.srcset
   function draw() {
-    setPacked(state[2] < 0.13 && active === -1)
+    setPacked(dialog.open && state[2] < 0.13 && active === -1)
     if (model) annotate(model.render(...state, isolated ? active : -1))
     else {
       const k = Math.round(state[2] * 4)
-      if (k !== 4) still.removeAttribute('srcset')
-      else if (!still.srcset) still.srcset = initialSources
+      if (k !== 4 && still.srcset) still.removeAttribute('srcset')
+      else if (k === 4 && !still.srcset) still.srcset = initialSources
       const url = k === 4 ? '/kit.webp' : '/phase-' + k + '.webp'
       if (still.getAttribute('src') !== url) still.src = url
       if (k === 4) {
@@ -162,18 +182,24 @@
     }
     slider.value = Math.round(state[2] * 100)
   }
-  function animate(next, duration = 620) {
+  function stopMotion() {
+    cancelAnimationFrame(frame)
+    cancelAnimationFrame(scrollFrame)
+    scrollFrame = 0
+  }
+  function animate(next, duration = 620, done) {
+    stopMotion()
     if (!model) {
       state = next
       draw()
       sync()
+      done?.()
       return
     }
-    cancelAnimationFrame(frame)
     const start = performance.now(),
       from = state.slice()
     function tick(now) {
-      let t = reduced.matches ? 1 : Math.min(1, (now - start) / duration)
+      const t = !motionEnabled ? 1 : clamp((now - start) / duration, 0, 1)
       let alpha = 1 - (1 - t) ** 4 * (1 + 4 * t)
       state = next.map((v, i) => from[i] + (v - from[i]) * alpha)
       draw()
@@ -181,11 +207,13 @@
       else {
         state = next
         sync()
+        done?.()
       }
     }
     tick(start)
   }
   function select(index, move = true) {
+    if (move) customSpace = false
     active = index
     if (index < 0 && isolated) {
       isolated = false
@@ -201,14 +229,14 @@
         if (note.bottom > innerHeight - 12)
           window.scrollBy({
             top: note.bottom - innerHeight + 18,
-            behavior: reduced.matches ? 'instant' : 'smooth',
+            behavior: !motionEnabled ? 'instant' : 'smooth',
           })
       })
     }
     notes.forEach((n, i) => (n.hidden = i !== index + 1))
     marks.forEach((m, i) => m.setAttribute('aria-pressed', String(index === i)))
     if (move) {
-      // Focus vertically without changing the orbit around the processor.
+      // Take the shortest orbit back to the cartridge's front face.
       let a = initial.slice()
       if (Math.abs(state[0] - 0.61) > Math.PI)
         state[0] = 0.61 + Math.atan2(Math.sin(state[0] - 0.61), Math.cos(state[0] - 0.61))
@@ -218,7 +246,8 @@
         a[3] = 1.012
         a[4] = [0.1, 0.04, -0.04, -0.09][index]
       }
-      animate(a)
+      if (index < 0 && !dialog.open && motionEnabled) followScroll()
+      else animate(a)
     }
     sync()
   }
@@ -232,18 +261,15 @@
   const param = searchParams.get('layer')
   select(names.indexOf(param), false)
 
-  const clamp = (n, a, b) => Math.min(b, Math.max(a, n))
   function interactive() {
     model = ForgeViewer.createAssembly(canvas)
-    controls.hidden = false
-    enlarge.hidden = false
     solo.hidden = active < 0
     canvas.removeAttribute('aria-hidden')
     canvas.tabIndex = 0
     draw()
     scene.classList.add('live')
     canvas.addEventListener('webglcontextlost', () => {
-      cancelAnimationFrame(frame)
+      stopMotion()
       simple()
     })
 
@@ -251,23 +277,6 @@
     document.querySelector('[data-rotate="-1"]').onclick = () => rotate(-Math.PI / 4)
     document.querySelector('[data-rotate="1"]').onclick = () => rotate(Math.PI / 4)
     document.querySelector('[data-home]').onclick = () => select(-1)
-    document.querySelector('[data-fold]').onclick = () => {
-      select(-1, false)
-      animate([0.63, 0.77, 0, 1, 0], 1140)
-    }
-    document.querySelector('[data-open]').onclick = () => {
-      select(-1, false)
-      animate(initial.slice(), 900)
-    }
-    slider.addEventListener('input', () => {
-      cancelAnimationFrame(frame)
-      if (active !== -1) select(-1, false)
-      state[2] = Number(slider.value) * 0.01
-      state[3] = 1
-      state[4] = 0
-      draw()
-      sync()
-    })
     canvas.addEventListener('keydown', (event) => {
       if (event.key === 'Home') select(-1)
       else if (event.key === 'ArrowLeft') rotate(-0.32)
@@ -288,11 +297,6 @@
   }
   function simple() {
     model = null
-    startBody = ru
-      ? 'Выберите слой или соберите картридж. Модель не сканирует ваш ПК.'
-      : 'Pick a layer or assemble the cartridge. This illustration never scans your PC.'
-    if (!packed) firstBody.textContent = startBody
-    controls.hidden = false
     solo.hidden = true
     document.querySelector('.orientation').hidden = true
     slider.step = 25
@@ -303,8 +307,7 @@
     if (isolated) inspectPart(false)
     draw()
   }
-  // Progressive enhancement: operate the layout using small local views, then
-  // allocate a WebGL context and compile shaders only on interaction.
+  // The lightweight poster remains visible until the first real WebGL frame.
   let ready
   function loadModel() {
     if (!ready)
@@ -327,8 +330,7 @@
       })
     return ready
   }
-  const fraction = Number(searchParams.get('space'))
-  if (searchParams.has('space') && fraction >= 0 && fraction <= 100) state[2] = fraction * 0.01
+  if (customSpace) state[2] = fraction * 0.01
   controls.hidden = false
   enlarge.hidden = false
   const stage = scene.querySelector('.stage')
@@ -338,7 +340,7 @@
   }
   stage.addEventListener('pointerdown', (e) => {
     if (!e.isPrimary || e.button !== 0) return
-    cancelAnimationFrame(frame)
+    stopMotion()
     loadModel()
     stage.setPointerCapture(e.pointerId)
     drag = { x: e.clientX, y: e.clientY, a: state[0], b: state[1], moved: false }
@@ -348,6 +350,7 @@
     const x = e.clientX - drag.x,
       y = e.clientY - drag.y
     if (Math.abs(x) + Math.abs(y) < 5 && !drag.moved) return
+    if (e.pointerType === 'touch' && !drag.moved && Math.abs(y) > Math.abs(x)) return
     drag.moved = true
     state = [
       drag.a - (x * 5) / canvas.clientWidth,
@@ -380,26 +383,147 @@
     })
   }
   slider.addEventListener('input', () => {
-    if (model) return
-    loadModel()
+    stopMotion()
     select(-1, false)
+    customSpace = true
     state[2] = Number(slider.value) / 100
+    state[3] = 1
+    state[4] = 0
     draw()
     sync()
   })
-  document.querySelector('[data-fold]').onclick = async () => {
-    await loadModel()
+  document.querySelector('[data-fold]').onclick = () => {
+    customSpace = true
     select(-1, false)
-    animate([0.63, 0.77, 0, 1, 0], 1140)
+    animate(closed.slice(), 1140)
   }
-  document.querySelector('[data-open]').onclick = async () => {
-    await loadModel()
+  document.querySelector('[data-open]').onclick = () => {
+    customSpace = false
     select(-1, false)
     animate(initial.slice(), 980)
   }
-  new ResizeObserver(draw).observe(scene)
-  document.fonts.ready.then(draw)
-  window.addEventListener('pageshow', sync)
+
+  // The browser owns scrolling. Only the short sticky section drives the camera.
+  let scrollFrame = 0
+  let travel = 1
+  let previousY = window.scrollY
+  let packedScale
+  function measure() {
+    if (dialog.open) return
+    packedScale = Number(getComputedStyle(stage).getPropertyValue('--packed-scale')) || 1
+    const height = sheet.offsetHeight
+    // On a short phone, let a complete block of text leave before pinning the model.
+    let top = 0
+    const overflow = height - window.innerHeight
+    if (overflow > 0 && scene.offsetTop > 0) {
+      const offer = sheet.querySelector('.offer')
+      const breaks = ['p', '.cta'].map((selector) =>
+        offer.offsetTop + offer.querySelector(selector).offsetTop - 12)
+      top = -(breaks.find((y) => y >= overflow) ?? scene.offsetTop)
+    }
+    sheet.style.setProperty('--pin-top', top + 'px')
+    travel = Math.max(1, story.offsetTop + story.offsetHeight - height - top)
+  }
+  function pose() {
+    const t = clamp(window.scrollY / travel, 0, 1)
+    const ease = t * t * (3 - 2 * t)
+    const arc = Math.sin(Math.PI * ease)
+    return [
+      initial[0] + 0.32 * arc + (closed[0] - initial[0]) * ease,
+      initial[1] + (closed[1] - initial[1]) * ease,
+      1 - ease,
+      1 - (1 - packedScale) * ease - 0.025 * arc,
+      0,
+    ]
+  }
+  function followScroll() {
+    if (!motionEnabled || dialog.open || drag || scrollFrame) return
+    cancelAnimationFrame(frame)
+    customSpace = false
+    let last = performance.now()
+    function step(now) {
+      scrollFrame = 0
+      const target = pose()
+      const amount = 1 - Math.exp(-clamp(now - last, 8, 80) / 62)
+      last = now
+      const settled = state.every((v, i) => Math.abs(v - target[i]) < 0.001)
+      state = settled ? target : state.map((v, i) => v + (target[i] - v) * amount)
+      draw()
+      if (!settled) scrollFrame = requestAnimationFrame(step)
+      else sync()
+    }
+    scrollFrame = requestAnimationFrame(step)
+  }
+  function onScroll() {
+    const y = window.scrollY
+    const away = previousY >= travel && y >= travel
+    previousY = y
+    if (away || !motionEnabled || dialog.open) return
+    followScroll()
+  }
+  function onLayout() {
+    measure()
+    if (!dialog.open && motionEnabled && !customSpace && active < 0 && window.scrollY > 0)
+      followScroll()
+    draw()
+  }
+  function updateMotion() {
+    motionEnabled = !reduced.matches || optedIn
+    motion.hidden = !reduced.matches
+    motion.setAttribute('aria-pressed', String(motionEnabled))
+    motion.setAttribute('aria-label', ru ? 'Анимация при прокрутке' : 'Scroll animation')
+    motion.title = motionEnabled
+      ? ru ? 'Отключить анимацию' : 'Disable animation'
+      : ru ? 'Включить анимацию' : 'Enable animation'
+    story.classList.toggle('scrolling', motionEnabled)
+    measure()
+  }
+  function changeMotion() {
+    stopMotion()
+    updateMotion()
+    if (!dialog.open && !customSpace && active < 0)
+      state = motionEnabled ? pose() : initial.slice()
+    draw()
+    if (motionEnabled) loadModel()
+  }
+  motion.addEventListener('click', async () => {
+    optedIn = !optedIn
+    try {
+      if (optedIn) localStorage.setItem(motionKey, 'on')
+      else localStorage.removeItem(motionKey)
+    } catch {
+      // The toggle still works for this page.
+    }
+    changeMotion()
+    if (!motionEnabled) return
+    await loadModel()
+    if (model && motionEnabled && !window.scrollY && !dialog.open && active < 0 && !drag && !customSpace)
+      animate([closed[0], closed[1], 0, packedScale, 0], 720, () => animate(initial.slice(), 1000))
+  })
+  reduced.addEventListener('change', changeMotion)
+  story.classList.add('enhanced')
+  updateMotion()
+  const intro = motionEnabled && !customSpace && active < 0 && window.scrollY === 0 &&
+    ['', '#start', '#main'].includes(location.hash)
+  if (intro) state = [closed[0], closed[1], 0, packedScale, 0]
+  else if (motionEnabled && !customSpace && active < 0) state = pose()
+  const observer = new ResizeObserver(onLayout)
+  observer.observe(scene)
+  observer.observe(sheet)
+  window.addEventListener('resize', onLayout)
+  window.addEventListener('scroll', onScroll, { passive: true })
+  window.addEventListener('pageshow', () => {
+    if (window.scrollY > 0) onLayout()
+    sync()
+  })
+  document.fonts.ready.then(onLayout)
+  if (motionEnabled) {
+    loadModel().then(() => {
+      if (intro && !window.scrollY && !dialog.open && active < 0 && !drag && !scrollFrame)
+        animate(initial.slice(), 1350)
+    })
+  }
   draw()
+  still.parentElement.querySelector('source')?.remove()
   sync()
 })()
