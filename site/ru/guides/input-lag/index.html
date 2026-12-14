@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Почему мышь замирает при копировании на USB-диск? | SiliconForge</title>
+<meta name="description" content="Как проверить, подключены ли мышь и диск к одному USB-контроллеру, сопоставить паузы с событиями Windows и прочитать отчёт о задержках.">
+<meta name="theme-color" content="#efeee9">
+<link rel="canonical" href="https://siliconforge.tech/ru/guides/input-lag/">
+<link rel="alternate" hreflang="en" href="https://siliconforge.tech/guides/input-lag/">
+<link rel="alternate" hreflang="ru" href="https://siliconforge.tech/ru/guides/input-lag/">
+<link rel="alternate" hreflang="x-default" href="https://siliconforge.tech/guides/input-lag/">
+<link rel="alternate" type="text/markdown" href="https://siliconforge.tech/ru/guides/input-lag/index.md">
+<link rel="describedby" type="text/plain" href="https://siliconforge.tech/ru/llms.txt">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Почему мышь замирает при копировании на USB-диск? | SiliconForge">
+<meta property="og:description" content="Как проверить, подключены ли мышь и диск к одному USB-контроллеру, сопоставить паузы с событиями Windows и прочитать отчёт о задержках.">
+<meta property="og:site_name" content="SiliconForge">
+<meta property="og:url" content="https://siliconforge.tech/ru/guides/input-lag/">
+<meta property="og:locale" content="ru_RU">
+<meta property="og:image" content="https://siliconforge.tech/brand/social-ru.png">
+<meta property="og:image:alt" content="Один навык. Весь ПК.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Почему мышь замирает при копировании на USB-диск? | SiliconForge">
+<meta name="twitter:description" content="Как проверить, подключены ли мышь и диск к одному USB-контроллеру, сопоставить паузы с событиями Windows и прочитать отчёт о задержках.">
+<meta name="twitter:image" content="https://siliconforge.tech/brand/social-ru.png">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.png" sizes="64x64" type="image/png">
+<link rel="stylesheet" href="/page.css?v=5">
+<link rel="stylesheet" href="/guide.css">
+<script src="/guide.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": "https://siliconforge.tech/#website",
+      "url": "https://siliconforge.tech/",
+      "name": "SiliconForge",
+      "inLanguage": [
+        "en",
+        "ru"
+      ],
+      "mainEntity": {
+        "@id": "https://siliconforge.tech/#skill"
+      }
+    },
+    {
+      "@type": "SoftwareSourceCode",
+      "@id": "https://siliconforge.tech/#skill",
+      "name": "SiliconForge",
+      "alternateName": "silicon-forge",
+      "url": "https://siliconforge.tech/",
+      "codeRepository": "https://github.com/decoded-brain/SiliconForge",
+      "version": "1.0.3",
+      "license": "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/LICENSE",
+      "programmingLanguage": [
+        "Python",
+        "PowerShell"
+      ],
+      "description": "Открытый навык для ИИ-агентов, который помогает проверять и настраивать ПК с Windows 10 и 11 x64."
+    },
+    {
+      "@type": "WebPage",
+      "@id": "https://siliconforge.tech/ru/guides/input-lag/#page",
+      "url": "https://siliconforge.tech/ru/guides/input-lag/",
+      "name": "Почему мышь замирает при копировании на USB-диск?",
+      "description": "Как проверить, подключены ли мышь и диск к одному USB-контроллеру, сопоставить паузы с событиями Windows и прочитать отчёт о задержках.",
+      "inLanguage": "ru",
+      "isPartOf": {
+        "@id": "https://siliconforge.tech/#website"
+      },
+      "about": {
+        "@id": "https://siliconforge.tech/#skill"
+      },
+      "breadcrumb": {
+        "@id": "https://siliconforge.tech/ru/guides/input-lag/#trail"
+      },
+      "mainEntity": {
+        "@id": "https://siliconforge.tech/ru/guides/input-lag/#article"
+      }
+    },
+    {
+      "@type": "BreadcrumbList",
+      "@id": "https://siliconforge.tech/ru/guides/input-lag/#trail",
+      "itemListElement": [
+        {
+          "@type": "ListItem",
+          "position": 1,
+          "name": "SiliconForge",
+          "item": "https://siliconforge.tech/ru/"
+        },
+        {
+          "@type": "ListItem",
+          "position": 2,
+          "name": "Руководства",
+          "item": "https://siliconforge.tech/ru/guides/"
+        },
+        {
+          "@type": "ListItem",
+          "position": 3,
+          "name": "Почему мышь замирает при копировании на USB-диск?",
+          "item": "https://siliconforge.tech/ru/guides/input-lag/"
+        }
+      ]
+    },
+    {
+      "@type": "TechArticle",
+      "@id": "https://siliconforge.tech/ru/guides/input-lag/#article",
+      "headline": "Почему мышь замирает при копировании на USB-диск?",
+      "mainEntityOfPage": {
+        "@id": "https://siliconforge.tech/ru/guides/input-lag/#page"
+      },
+      "inLanguage": "ru",
+      "about": {
+        "@id": "https://siliconforge.tech/#skill"
+      },
+      "description": "Как проверить, подключены ли мышь и диск к одному USB-контроллеру, сопоставить паузы с событиями Windows и прочитать отчёт о задержках.",
+      "citation": [
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/latency_diag.ps1",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/assets/MouseDiagCollector.cs",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/assets/UsbMouseDpc.wprp",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md",
+        "https://learn.microsoft.com/en-us/windows-hardware/test/wpt/step-1--starting-and-stopping-a-recording-using-wpr"
+      ]
+    }
+  ]
+}
+</script>
+</head>
+<body class="manual" id="start">
+<a class="skip" href="#main">К содержанию</a>
+<header class="page">
+  <a class="word" href="/ru/"><img src="/lockup.svg" width="254" height="32" alt="SiliconForge"></a>
+  <div class="go"><a href="https://github.com/decoded-brain/SiliconForge">GitHub</a><a class="language" href="/guides/input-lag/" lang="en" hreflang="en">EN</a></div>
+</header>
+<main id="main" class="page">
+  <nav aria-label="Путь к странице"><a href="/ru/">SiliconForge</a> / <a href="/ru/guides/">Руководства</a> / Задержки мыши и USB</nav>
+  <article>
+    <div class="lead">
+      <div><h1>Почему мышь замирает при копировании на USB-диск?</h1><p>Мышь и внешний диск могут работать через один USB-контроллер, даже если занимают разные разъёмы. SiliconForge поможет проверить подключение и найти события сброса устройств. Сначала выясните, останавливается ли только указатель или замирает весь экран.</p></div>
+      <img class="plate" src="/brand/tools.webp" alt="Панель диагностики SiliconForge" width="960" height="680">
+    </div>
+    <div class="chapter">
+      <aside>
+        <h2>Запрос для ИИ-агента</h2>
+        <blockquote>При копировании на внешний SSD иногда замирает указатель мыши. С помощью SiliconForge выясни, как подключены мышь, её приёмник и диск. Проверь недавние события USB. Покажи, какие устройства делят контроллер. Настройки не меняй, перед записью спроси.</blockquote>
+        <button class="action" type="button" hidden>Скопировать запрос</button>
+        <span role="status"></span>
+        <a href="/ru/?case=input#cases">Другие примеры ↗</a>
+      </aside>
+      <div class="prose">
+        <section id="step-1"><h2>Посмотрите, что происходит во время копирования</h2><p>При обычном копировании непрерывно двигайте мышью и следите за видео или часами с секундной стрелкой. Продолжается ли воспроизведение, когда указатель застывает? Пропадает ли звук в USB-наушниках? Запишите время паузы и отметьте, возвращается ли плавность после завершения копирования.</p><p>Уточните, как подключена мышь. Это может быть провод, USB-приёмник или Bluetooth. Упомяните док-станцию или концентратор, если они есть. В Windows название приёмника может отличаться от названия мыши.</p></section> <section id="step-2"><h2>Найдите устройства в отчёте Windows</h2><p>Попросите агента выполнить <code>latency_diag.ps1 -AuditOnly -Json</code>. В разделе <code>usb_topology.controllers</code> посмотрите, встречаются ли мышь или приёмник и накопитель в одном списке <code>attached_devices</code>. Скрипт определяет назначение устройств по названиям и идентификаторам. Перепроверьте, что он распознал их верно.</p><p>Сопоставьте время паузы с событиями в <code>pnp_xhci_clusters</code>. Если рядом по времени есть отключение или сброс, выясните, какого устройства оно касается. Сам факт подключения к одному контроллеру ещё не доказывает причину сбоя.</p></section> <section id="step-3"><h2>Измените одно условие и повторите проверку</h2><p>Дождитесь окончания копирования. Если есть свободный порт, переставьте только мышь или её приёмник. Снова проверьте, изменился ли контроллер, и повторите похожее копирование. Сравните результат с работой мыши без передачи файлов.</p><p>Если вы согласовали отдельную запись событий, в <code>mouse_diag_summary.json</code> появятся максимальная пауза <code>worst_active_mouse_gap_ms</code> и число длинных интервалов при активном вводе. Эти данные показывают, с какими промежутками программа получала события мыши. Для оценки всей задержки от движения рукой до обновления изображения нужны дополнительные измерения.</p></section>
+        <section id="limits"><h2>Что учесть</h2><p>Для записи событий ядра нужны права администратора. Запуск может прервать текущую сессию Windows Performance Recorder. Сначала уточните, идёт ли другая запись. Перед отправкой отчёта проверьте, какие пути к устройствам он содержит.</p></section>
+        <section class="sources" id="sources"><h2>Исходный код и документация</h2>
+        <p><a href="https://github.com/decoded-brain/SiliconForge/releases/tag/v1.0.3">SiliconForge v1.0.3</a> · <a href="https://github.com/decoded-brain/SiliconForge">decoded-brain/SiliconForge</a></p>
+        <ul><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/latency_diag.ps1">latency_diag.ps1</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/assets/MouseDiagCollector.cs">MouseDiagCollector.cs</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/assets/UsbMouseDpc.wprp">UsbMouseDpc.wprp</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md">SKILL.md</a></li><li><a href="https://learn.microsoft.com/en-us/windows-hardware/test/wpt/step-1--starting-and-stopping-a-recording-using-wpr">Microsoft · Windows Performance Recorder</a></li></ul></section>
+      </div>
+    </div>
+    <section class="more"><h2>По теме</h2><a href="/ru/guides/ai-pc-optimization/">Настройка всего ПК</a><a href="/ru/guides/game-stuttering/">Рывки в играх</a><a href="/ru/docs/installation/">Установка</a></section>
+  </article>
+</main>
+<footer class="page">
+  <a href="/ru/guides/">Руководства</a>
+  <a href="/ru/docs/installation/">Установка</a>
+  <a href="/ru/docs/compatibility/">Совместимость</a>
+  <a href="/ru/docs/">Обновления и откат</a>
+  <a href="/ru/guides/input-lag/index.md">Markdown</a>
+  <a href="#start">Наверх ↑</a>
+</footer>
+</body>
+</html>

@@ -1,0 +1,33 @@
+# SiliconForge
+
+> SiliconForge — открытый навык для ИИ-агентов, который помогает проверить и настроить весь ПК с Windows. Сам сайт не сканирует компьютер.
+
+Windows 10 / 11 x64 · Python 3 · PowerShell 5.1 / 7+ · v1.0.3
+
+## Документация
+
+- [Обзор и примеры](https://siliconforge.tech/ru/index.md)
+- [Как установить SiliconForge?](https://siliconforge.tech/ru/docs/installation/index.md)
+- [Подойдёт ли SiliconForge для моего ПК?](https://siliconforge.tech/ru/docs/compatibility/index.md)
+- [Что SiliconForge может изменить на ПК?](https://siliconforge.tech/ru/docs/index.md)
+
+## Диагностика
+
+- [Как оптимизировать ПК с Windows с помощью ИИ?](https://siliconforge.tech/ru/guides/ai-pc-optimization/index.md)
+- [Почему игра дёргается даже при высоком FPS?](https://siliconforge.tech/ru/guides/game-stuttering/index.md)
+- [Почему мышь замирает при копировании на USB-диск?](https://siliconforge.tech/ru/guides/input-lag/index.md)
+- [Почему при включённом VPN замирают котировки?](https://siliconforge.tech/ru/guides/network-latency/index.md)
+- [Почему компьютер с Windows перезагружается под нагрузкой?](https://siliconforge.tech/ru/guides/pc-stability/index.md)
+- [Как сделать ПК тише и сохранить скорость работы?](https://siliconforge.tech/ru/guides/quiet-pc/index.md)
+- [Что проверить после обновления BIOS?](https://siliconforge.tech/ru/guides/bios-settings/index.md)
+
+## Источники
+
+- [GitHub · decoded-brain/SiliconForge](https://github.com/decoded-brain/SiliconForge)
+- [SKILL.md · v1.0.3](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md)
+- [MIT](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/LICENSE)
+
+## Optional
+
+- [Полный текст](https://siliconforge.tech/ru/llms-full.txt)
+- [English](https://siliconforge.tech/llms.txt)

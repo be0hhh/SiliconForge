@@ -26,3 +26,80 @@
 
 /*.css
   Cache-Control: public, max-age=3600, must-revalidate
+
+# Generated Markdown links
+
+/*.md
+  Content-Type: text/markdown; charset=utf-8
+
+/index.md
+  Link: <https://siliconforge.tech/>; rel="canonical"
+
+/ru/index.md
+  Link: <https://siliconforge.tech/ru/>; rel="canonical"
+
+/guides/index.md
+  Link: <https://siliconforge.tech/guides/>; rel="canonical"
+
+/ru/guides/index.md
+  Link: <https://siliconforge.tech/ru/guides/>; rel="canonical"
+
+/guides/ai-pc-optimization/index.md
+  Link: <https://siliconforge.tech/guides/ai-pc-optimization/>; rel="canonical"
+
+/ru/guides/ai-pc-optimization/index.md
+  Link: <https://siliconforge.tech/ru/guides/ai-pc-optimization/>; rel="canonical"
+
+/guides/game-stuttering/index.md
+  Link: <https://siliconforge.tech/guides/game-stuttering/>; rel="canonical"
+
+/ru/guides/game-stuttering/index.md
+  Link: <https://siliconforge.tech/ru/guides/game-stuttering/>; rel="canonical"
+
+/guides/input-lag/index.md
+  Link: <https://siliconforge.tech/guides/input-lag/>; rel="canonical"
+
+/ru/guides/input-lag/index.md
+  Link: <https://siliconforge.tech/ru/guides/input-lag/>; rel="canonical"
+
+/guides/network-latency/index.md
+  Link: <https://siliconforge.tech/guides/network-latency/>; rel="canonical"
+
+/ru/guides/network-latency/index.md
+  Link: <https://siliconforge.tech/ru/guides/network-latency/>; rel="canonical"
+
+/guides/pc-stability/index.md
+  Link: <https://siliconforge.tech/guides/pc-stability/>; rel="canonical"
+
+/ru/guides/pc-stability/index.md
+  Link: <https://siliconforge.tech/ru/guides/pc-stability/>; rel="canonical"
+
+/guides/quiet-pc/index.md
+  Link: <https://siliconforge.tech/guides/quiet-pc/>; rel="canonical"
+
+/ru/guides/quiet-pc/index.md
+  Link: <https://siliconforge.tech/ru/guides/quiet-pc/>; rel="canonical"
+
+/guides/bios-settings/index.md
+  Link: <https://siliconforge.tech/guides/bios-settings/>; rel="canonical"
+
+/ru/guides/bios-settings/index.md
+  Link: <https://siliconforge.tech/ru/guides/bios-settings/>; rel="canonical"
+
+/docs/installation/index.md
+  Link: <https://siliconforge.tech/docs/installation/>; rel="canonical"
+
+/ru/docs/installation/index.md
+  Link: <https://siliconforge.tech/ru/docs/installation/>; rel="canonical"
+
+/docs/compatibility/index.md
+  Link: <https://siliconforge.tech/docs/compatibility/>; rel="canonical"
+
+/ru/docs/compatibility/index.md
+  Link: <https://siliconforge.tech/ru/docs/compatibility/>; rel="canonical"
+
+/docs/index.md
+  Link: <https://siliconforge.tech/docs/>; rel="canonical"
+
+/ru/docs/index.md
+  Link: <https://siliconforge.tech/ru/docs/>; rel="canonical"

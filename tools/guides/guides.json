@@ -1,0 +1,504 @@
+[
+  {
+    "slug": "ai-pc-optimization",
+    "case": "all",
+    "sources": [
+      "skills/silicon-forge/SKILL.md",
+      "skills/silicon-forge/scripts/audit_hardware.py",
+      "skills/silicon-forge/scripts/windows_optimizer.ps1",
+      "skills/silicon-forge/scripts/auto_updater.py"
+    ],
+    "en": {
+      "label": "Whole-PC optimization",
+      "title": "How can I use an AI agent to optimize my Windows PC?",
+      "description": "Use SiliconForge to inspect a Windows PC, review a proposed change and check whether it helps your workload without disrupting other apps.",
+      "answer": "Give an AI agent with local access a task you can repeat and tell it which programs must keep working. SiliconForge gives the agent scripts to inspect the PC, preview Windows settings and explain which change is worth testing first.",
+      "prompt": "Use SiliconForge to check my PC. Switching between my editor and a game has become slow. I need Docker and WSL2 running. Inspect settings only, show me what you found and propose one test. Ask before changing anything.",
+      "sections": [
+        {
+          "heading": "Describe the slowdown in terms you can check",
+          "body": [
+            "Pick a specific action, such as switching back to a game during a container build. Record how long the game takes to respond and whether the build keeps progressing. Mention when this started and any drivers or settings you changed around that time.",
+            "A browser chat needs a local agent or evidence you supply to inspect your PC. With the skill installed, a local agent can run the bundled checks on Windows 10 or 11 x64. The website itself never examines your hardware."
+          ]
+        },
+        {
+          "heading": "Read the evidence behind the recommendation",
+          "body": [
+            "The `audit_hardware.py` report includes processor layout, memory, graphics, storage, networking and detected workloads. If `probe_error` appears, ask which observations are missing. Treat `anti_pattern_warnings` as leads to investigate.",
+            "The `summary_flags.suggested_profile` field is a starting point. An installed copy of Docker and a dedicated graphics card can lead to a `HybridDevGaming` suggestion even when Docker is idle. Your actual workload decides whether that profile fits."
+          ]
+        },
+        {
+          "heading": "Review one change and define success",
+          "body": [
+            "Ask for a `DryRun` from `windows_optimizer.ps1`. Read the current value, proposed value and reason in `ProposedTweaks`, then review `SkippedItems` and `ProtectedGuards`. Ask how the first proposal could affect both programs and how to restore the original setting.",
+            "After an approved change, repeat the same switch during a comparable build. Check both the response time and the build duration. If results vary more between runs than the apparent gain, collect another comparison before keeping the change."
+          ]
+        }
+      ],
+      "caution": "An audit can check GitHub Releases and cache the result. The default updater can replace standalone skill copies. For a fixed comparison, set `SILICONFORGE_AUTO_UPDATE` to `check` before starting the agent and keep an independent backup before tuning Windows."
+    },
+    "ru": {
+      "label": "Настройка всего ПК",
+      "title": "Как оптимизировать ПК с Windows с помощью ИИ?",
+      "description": "Как с помощью SiliconForge проверить компьютер, оценить предложенные настройки Windows и сравнить результат без ущерба для работы.",
+      "answer": "Опишите ИИ-агенту с доступом к ПК задачу, которую можете повторить, и назовите программы, которые должны продолжать работать. С помощью SiliconForge агент проверит систему, покажет предлагаемые изменения Windows и объяснит, что стоит проверить в первую очередь.",
+      "prompt": "Проверь весь ПК с помощью SiliconForge. Между редактором кода и игрой стало долго переключаться. Мне нужны запущенные Docker и WSL2. Покажи результаты диагностики и предложи одну проверку. Пока ничего не меняй.",
+      "sections": [
+        {
+          "heading": "Опишите конкретный момент, когда ПК тормозит",
+          "body": [
+            "Выберите действие, которое легко повторить. Например, во время сборки контейнера переключитесь из редактора обратно в игру. Отметьте, через сколько секунд игра снова реагирует на управление, и проверьте, продолжается ли сборка. Вспомните, когда появилась задержка и что вы тогда меняли.",
+            "Чтобы проверить ваш ПК, ИИ нужен локальный доступ или данные, которые вы ему передадите. На Windows 10 или 11 x64 агент с установленным навыком может запустить скрипты из комплекта. Сам сайт компьютер не сканирует."
+          ]
+        },
+        {
+          "heading": "Посмотрите, откуда взялась рекомендация",
+          "body": [
+            "В отчёте `audit_hardware.py` есть сведения о процессоре, памяти, видеокартах, накопителях, сети и рабочих программах. Если есть поле `probe_error`, уточните, каких данных не хватает. Предупреждения из `anti_pattern_warnings` подскажут, что стоит перепроверить.",
+            "В поле `summary_flags.suggested_profile` скрипт предлагает профиль. Например, если установлены Docker и дискретная видеокарта, он может предложить `HybridDevGaming`, даже когда Docker простаивает. Объясните агенту, как часто вы запускаете эти задачи одновременно."
+          ]
+        },
+        {
+          "heading": "Выберите одно изменение и критерий успеха",
+          "body": [
+            "Попросите запустить `windows_optimizer.ps1` в режиме `DryRun`. В списке `ProposedTweaks` сопоставьте текущее и предлагаемое значения, прочитайте обоснование. В `SkippedItems` и `ProtectedGuards` проверьте, какие пункты агент пропустил и какие ограничения учёл. Уточните, как вернуть настройку назад.",
+            "Если вы одобрили изменение, повторите переключение во время похожей сборки. Сравните и задержку в игре, и время сборки. Если обычный разброс результатов больше предполагаемого выигрыша, повторите сравнение, прежде чем оставлять настройку."
+          ]
+        }
+      ],
+      "caution": "Во время диагностики скрипт может проверить релизы на GitHub и записать кэш. По умолчанию отдельные копии навыка могут обновляться. Для сравнения на одной версии до запуска агента задайте переменной `SILICONFORGE_AUTO_UPDATE` значение `check`. Перед настройкой Windows сохраните резервную копию важных данных."
+    }
+  },
+  {
+    "slug": "game-stuttering",
+    "case": "games",
+    "sources": [
+      "skills/silicon-forge/scripts/audit_hardware.py",
+      "skills/silicon-forge/scripts/latency_diag.ps1",
+      "skills/silicon-forge/references/cpu-topology-matrix.md",
+      "skills/silicon-forge/references/windows-workload-latency.md"
+    ],
+    "en": {
+      "label": "Game stutter",
+      "title": "Why does my game stutter even at high FPS?",
+      "description": "Learn how to compare frame times with Windows settings, drive space and background activity when a game stutters despite high average FPS.",
+      "answer": "A high average FPS can hide individual frames that take unusually long to appear. Find a scene where the hitch repeats and ask SiliconForge to help check which changes in the PC or workload coincide with it.",
+      "prompt": "My game hitches when I turn the camera at the same corner. Average FPS stays high. Use SiliconForge to inspect Windows and the hardware. Ask for any missing frame data. Keep settings unchanged and ask before recording.",
+      "sections": [
+        {
+          "heading": "Find a repeatable stretch of play",
+          "body": [
+            "Use the same save, route, resolution and frame limit. If the game shows a frame-time graph, watch the time between frames as you turn the camera. At a steady 120 FPS, a frame takes about 8.3 ms. A single 50 ms frame would occupy about six such intervals. These numbers illustrate the effect.",
+            "Note whether the hitch occurs on the first pass, on every pass, or at regular intervals even when standing still. If it only happens online, describe whether the whole picture pauses or other players jump while the camera stays smooth."
+          ]
+        },
+        {
+          "heading": "Match the pattern to a check",
+          "body": [
+            "For a hitch at the same point on the map, identify the drive that holds the game. The `storage.volumes` section of `audit_hardware.py` shows available space. A low-space warning alone cannot establish that the drive delayed a particular frame.",
+            "For repeated pauses across several games, ask about background monitoring in the `hooks_and_polling` section of `latency_diag.ps1`. If trouble started after a Windows tuning guide, check `anti_pattern_warnings` and the CPU layout before accepting any scheduling advice. A configuration report cannot reconstruct earlier frame times."
+          ]
+        },
+        {
+          "heading": "Change one condition for the comparison",
+          "body": [
+            "Suppose a sensor overlay is a plausible lead. With your approval, compare the route with that overlay visible and closed, leaving graphics settings alone. If the overlay supplies the graph, use the same independent timing source for both runs.",
+            "Compare the number and duration of hitches over equal runs. If closing the overlay makes no repeatable difference, restore your usual setup and move to the next hypothesis."
+          ]
+        }
+      ],
+      "caution": "Keep anti-cheat and Windows protections enabled. Ask the agent to explain any extra recording tool and what it will collect before you approve a trace."
+    },
+    "ru": {
+      "label": "Рывки в играх",
+      "title": "Почему игра дёргается даже при высоком FPS?",
+      "description": "Как сопоставить время кадра с настройками Windows, свободным местом на диске и фоновыми программами, если игра дёргается при высоком FPS.",
+      "answer": "Высокий средний FPS может скрывать отдельные кадры, которые выводятся с заметной задержкой. Найдите участок игры, где рывок повторяется, и попросите агента с SiliconForge проверить, с какими событиями на ПК он совпадает.",
+      "prompt": "Игра дёргается, когда я поворачиваю камеру на одном и том же перекрёстке. Средний FPS высокий. Проверь Windows и оборудование с SiliconForge. Скажи, каких данных о кадрах не хватает. Ничего не меняй и спроси перед записью.",
+      "sections": [
+        {
+          "heading": "Найдите участок, который можно пройти повторно",
+          "body": [
+            "Загрузите то же сохранение. Сохраните маршрут, разрешение и ограничение FPS. Если в игре есть график времени кадра, посмотрите на него при повороте камеры. При ровных 120 FPS на кадр приходится примерно 8,3 мс. Если один кадр занял 50 мс, за это время обычно сменились бы шесть кадров. Это условный пример.",
+            "Отметьте, когда возникает рывок. Только при первом проходе, каждый раз на том же месте или через равные интервалы, даже если персонаж стоит на месте? Если проблема только в сетевой игре, уточните, замирает ли вся картинка или персонажи скачут при плавном движении камеры."
+          ]
+        },
+        {
+          "heading": "Подберите проверку под характер рывков",
+          "body": [
+            "Если игра замирает на одном участке карты, выясните, где она установлена. Раздел `storage.volumes` в отчёте `audit_hardware.py` показывает свободное место на дисках. Одного предупреждения о нехватке места недостаточно, чтобы связать задержку конкретного кадра с накопителем.",
+            "Если паузы повторяются в разных играх, попросите агента проверить фоновые программы в разделе `hooks_and_polling` отчёта `latency_diag.ps1`. Если всё началось после настройки Windows по инструкции, изучите `anti_pattern_warnings` и конфигурацию ядер процессора. По текущим настройкам нельзя восстановить время вывода прошлых кадров."
+          ]
+        },
+        {
+          "heading": "Измените одно условие",
+          "body": [
+            "Допустим, есть основания проверить программу, которая выводит показатели датчиков поверх игры. Если вы согласны, сравните прохождение с этой программой и без неё при тех же настройках графики. Если она же строит график, для обоих проходов понадобится другой общий источник данных.",
+            "Сравните частоту и длительность рывков за одинаковое время. Если устойчивой разницы нет, верните привычные условия и переходите к следующей гипотезе."
+          ]
+        }
+      ],
+      "caution": "Оставьте включёнными античит и защиту Windows. Перед записью событий попросите агента объяснить, какой инструмент понадобится и какие данные он сохранит."
+    }
+  },
+  {
+    "slug": "input-lag",
+    "case": "input",
+    "sources": [
+      "skills/silicon-forge/scripts/latency_diag.ps1",
+      "skills/silicon-forge/assets/MouseDiagCollector.cs",
+      "skills/silicon-forge/assets/UsbMouseDpc.wprp",
+      "skills/silicon-forge/SKILL.md"
+    ],
+    "en": {
+      "label": "Mouse and USB lag",
+      "title": "Why does my mouse freeze when I copy files to a USB drive?",
+      "description": "Check whether a mouse or wireless receiver shares a USB controller with storage. Learn what input timing and Windows events can tell you.",
+      "answer": "A mouse and an external drive can share a USB controller even when they use different ports. SiliconForge can map their connections and check for device resets. To investigate the pause itself, first establish whether only the pointer stops or the whole screen freezes.",
+      "prompt": "The pointer stops briefly during copies to my external SSD. Use SiliconForge to check the mouse or receiver, the drive and recent USB events. Show me which devices share a controller. Leave settings unchanged and ask before recording.",
+      "sections": [
+        {
+          "heading": "Observe one copy in progress",
+          "body": [
+            "During a normal transfer, move the pointer continuously and watch a clock or video on screen. Does the video continue during the pause? Does USB audio drop out? Note the time and whether the pointer moves normally once the transfer finishes.",
+            "Tell the agent whether the mouse is wired, connects through a USB receiver or uses Bluetooth. Include any dock or hub in the path. The receiver may appear under a different name from the mouse."
+          ]
+        },
+        {
+          "heading": "Identify the devices Windows can see",
+          "body": [
+            "Ask for `latency_diag.ps1 -AuditOnly -Json`. In `usb_topology.controllers`, look for the mouse or receiver and storage in the same `attached_devices` list. Roles are inferred from device names and IDs, so check the matches before acting.",
+            "Compare the time of the pause with entries in `pnp_xhci_clusters`. A disconnect or reset near the incident gives you a specific lead. Sharing a controller by itself cannot explain why the pointer stopped."
+          ]
+        },
+        {
+          "heading": "Compare one change at a time",
+          "body": [
+            "Once the transfer finishes, try moving only the mouse or receiver to another port, if available. Recheck the controller mapping, then repeat a comparable transfer. Check whether pauses also occur with no transfer running.",
+            "If a separate recording is justified, `mouse_diag_summary.json` reports `worst_active_mouse_gap_ms` and counts of gaps during activity. These describe the timing of input received by the recorder. Total delay from a physical movement to a visible frame requires other evidence."
+          ]
+        }
+      ],
+      "caution": "The optional kernel trace requires administrator access and can cancel a running Windows Performance Recorder session. Check for active recordings first. Review device paths in any report before sharing it."
+    },
+    "ru": {
+      "label": "Задержки мыши и USB",
+      "title": "Почему мышь замирает при копировании на USB-диск?",
+      "description": "Как проверить, подключены ли мышь и диск к одному USB-контроллеру, сопоставить паузы с событиями Windows и прочитать отчёт о задержках.",
+      "answer": "Мышь и внешний диск могут работать через один USB-контроллер, даже если занимают разные разъёмы. SiliconForge поможет проверить подключение и найти события сброса устройств. Сначала выясните, останавливается ли только указатель или замирает весь экран.",
+      "prompt": "При копировании на внешний SSD иногда замирает указатель мыши. С помощью SiliconForge выясни, как подключены мышь, её приёмник и диск. Проверь недавние события USB. Покажи, какие устройства делят контроллер. Настройки не меняй, перед записью спроси.",
+      "sections": [
+        {
+          "heading": "Посмотрите, что происходит во время копирования",
+          "body": [
+            "При обычном копировании непрерывно двигайте мышью и следите за видео или часами с секундной стрелкой. Продолжается ли воспроизведение, когда указатель застывает? Пропадает ли звук в USB-наушниках? Запишите время паузы и отметьте, возвращается ли плавность после завершения копирования.",
+            "Уточните, как подключена мышь. Это может быть провод, USB-приёмник или Bluetooth. Упомяните док-станцию или концентратор, если они есть. В Windows название приёмника может отличаться от названия мыши."
+          ]
+        },
+        {
+          "heading": "Найдите устройства в отчёте Windows",
+          "body": [
+            "Попросите агента выполнить `latency_diag.ps1 -AuditOnly -Json`. В разделе `usb_topology.controllers` посмотрите, встречаются ли мышь или приёмник и накопитель в одном списке `attached_devices`. Скрипт определяет назначение устройств по названиям и идентификаторам. Перепроверьте, что он распознал их верно.",
+            "Сопоставьте время паузы с событиями в `pnp_xhci_clusters`. Если рядом по времени есть отключение или сброс, выясните, какого устройства оно касается. Сам факт подключения к одному контроллеру ещё не доказывает причину сбоя."
+          ]
+        },
+        {
+          "heading": "Измените одно условие и повторите проверку",
+          "body": [
+            "Дождитесь окончания копирования. Если есть свободный порт, переставьте только мышь или её приёмник. Снова проверьте, изменился ли контроллер, и повторите похожее копирование. Сравните результат с работой мыши без передачи файлов.",
+            "Если вы согласовали отдельную запись событий, в `mouse_diag_summary.json` появятся максимальная пауза `worst_active_mouse_gap_ms` и число длинных интервалов при активном вводе. Эти данные показывают, с какими промежутками программа получала события мыши. Для оценки всей задержки от движения рукой до обновления изображения нужны дополнительные измерения."
+          ]
+        }
+      ],
+      "caution": "Для записи событий ядра нужны права администратора. Запуск может прервать текущую сессию Windows Performance Recorder. Сначала уточните, идёт ли другая запись. Перед отправкой отчёта проверьте, какие пути к устройствам он содержит."
+    }
+  },
+  {
+    "slug": "network-latency",
+    "case": "network",
+    "sources": [
+      "skills/silicon-forge/scripts/audit_hardware.py",
+      "skills/silicon-forge/scripts/latency_diag.ps1",
+      "skills/silicon-forge/references/windows-workload-latency.md"
+    ],
+    "en": {
+      "label": "VPN and quote delays",
+      "title": "Why do live quotes freeze when my VPN is on?",
+      "description": "Compare Windows TCP counters, VPN settings and terminal timestamps to narrow down a stalled WebSocket feed without interrupting the session.",
+      "answer": "Start by checking whether the terminal still receives messages during the pause. SiliconForge can compare Windows network counters with the timing of the freeze. Confirming what happened to a specific WebSocket feed also requires evidence from the application.",
+      "prompt": "Use SiliconForge to investigate pauses in my quotes. Keep the VPN and terminal running. Read existing counters and logs only. Tell me what changed during each pause and what we still need to verify.",
+      "sections": [
+        {
+          "heading": "Find the first missing update",
+          "body": [
+            "Note the time and time zone, the affected feed and whether other windows still refresh. If the terminal already records message arrival times, compare those with the last visible update.",
+            "Suppose the chart stops moving while messages for that chart keep arriving. Check the terminal’s processing and display first. If arrivals also pause, investigate the connection and the source of the feed."
+          ]
+        },
+        {
+          "heading": "Compare two snapshots",
+          "body": [
+            "Ask your agent for a snapshot during normal activity and another just after a pause. In the `network` section of `audit_hardware.py`, compare the increases in `segments_sent` and `segments_retransmitted` separately for `tcp_ipv4` and `tcp_ipv6`.",
+            "These counters cover the computer’s TCP traffic. A download can move them too. If the report says `low_sample`, the script has seen fewer than 500 sent segments for that protocol. Avoid drawing conclusions from that percentage alone."
+          ]
+        },
+        {
+          "heading": "Check what the VPN warning means",
+          "body": [
+            "In `latency_diag.ps1`, the `vpn_tunnels` list shows interface metrics, MTU and packet counters when available. The metric alone cannot tell you which route the terminal used.",
+            "Compare the next pause with an equally long interval of normal use on the same connection. Note whether retransmissions repeatedly coincide with missing arrivals. If they do not, ask which application or provider timestamps would help isolate the delay."
+          ]
+        }
+      ],
+      "caution": "Keep live sessions intact. Do not restart an adapter, disconnect the VPN or apply a network profile during the investigation."
+    },
+    "ru": {
+      "label": "VPN и задержки котировок",
+      "title": "Почему при включённом VPN замирают котировки?",
+      "description": "Как сопоставить счётчики TCP в Windows, данные VPN и журнал терминала, чтобы разобраться в задержках WebSocket без разрыва соединения.",
+      "answer": "Сначала выясните, получает ли терминал новые сообщения в момент, когда котировки на экране замирают. SiliconForge поможет сопоставить время паузы с сетевыми счётчиками Windows. Чтобы проверить конкретное соединение WebSocket, понадобятся и данные приложения.",
+      "prompt": "Проверь через SiliconForge, почему иногда замирают котировки. Оставь VPN и терминал включёнными. Используй только имеющиеся счётчики и журналы. Покажи, что изменилось во время паузы и каких данных ещё не хватает.",
+      "sections": [
+        {
+          "heading": "Найдите момент задержки",
+          "body": [
+            "Запишите время с часовым поясом, какой поток данных задержался и продолжали ли обновляться другие окна. Если терминал уже ведёт журнал входящих сообщений, сравните время их получения с последним обновлением на экране.",
+            "Допустим, график замер, а сообщения для этого графика продолжают поступать. Сначала проверьте обработку и отрисовку данных в терминале. Если прервался и приём сообщений, стоит проверить соединение и источник котировок."
+          ]
+        },
+        {
+          "heading": "Сравните два снимка счётчиков",
+          "body": [
+            "Попросите агента снять показания при обычной работе и сразу после паузы. В разделе `network` отчёта `audit_hardware.py` сравните прирост `segments_sent` и `segments_retransmitted` отдельно для `tcp_ipv4` и `tcp_ipv6`.",
+            "Это общие счётчики TCP на компьютере. На них влияет даже фоновая загрузка файла. Статус `low_sample` означает, что скрипт увидел меньше 500 отправленных сегментов по этому протоколу. Одного процента повторных передач для вывода мало."
+          ]
+        },
+        {
+          "heading": "Разберите предупреждение о VPN",
+          "body": [
+            "Список `vpn_tunnels` в отчёте `latency_diag.ps1` показывает доступные метрики интерфейсов, MTU и счётчики пакетов. По одной метрике нельзя установить, каким маршрутом шёл трафик терминала.",
+            "Сопоставьте следующую паузу с таким же по длительности отрезком обычной работы при том же подключении. Проверьте, совпадает ли рост повторных передач с перерывами в получении сообщений. Если связи нет, выясните, какие отметки времени можно получить от терминала или поставщика данных."
+          ]
+        }
+      ],
+      "caution": "Во время работы терминала не перезапускайте сетевой адаптер, не отключайте VPN и не применяйте профиль настройки сети."
+    }
+  },
+  {
+    "slug": "pc-stability",
+    "case": "stability",
+    "sources": [
+      "skills/silicon-forge/scripts/stress_orchestrator.py",
+      "skills/silicon-forge/scripts/audit_hardware.py",
+      "skills/silicon-forge/references/overclocking-cpu-ram.md"
+    ],
+    "en": {
+      "label": "Crashes and restarts",
+      "title": "Why does my Windows PC restart under load?",
+      "description": "Build a timeline of unexpected restarts using Windows event records and existing OCCT results. Learn what a clean WHEA count can tell you.",
+      "answer": "An unexpected restart under load has several possible causes. Start with the last moments before the restart, then compare them with the next Windows boot. SiliconForge can help distinguish events recorded before the failure from those Windows logged afterward.",
+      "prompt": "My PC restarted during a game. Use SiliconForge to review existing Windows events and any saved test reports. Show the timeline and rank the possible causes. Do not run tests or change settings.",
+      "sections": [
+        {
+          "heading": "Describe exactly what stopped",
+          "body": [
+            "Did the game close while Windows stayed open? Did the display go black while sound continued? Did you see the motherboard logo again? Record the time, activity and any message you could read. These details help distinguish an application failure from a full restart.",
+            "Include recent changes such as a driver installation or a new memory profile. Give an approximate date if you do not know the exact version."
+          ]
+        },
+        {
+          "heading": "Check how far back the report goes",
+          "body": [
+            "The `check-whea` command in `stress_orchestrator.py` reads Windows hardware error events. It reports `last_boot_utc`, `whea_count_since_boot` and up to five recent Kernel-Power 41 timestamps in `recent_kernel_power_41`.",
+            "A zero WHEA count after a reboot leaves the previous session unexamined. Ask the agent to check the System log around the original incident, with all times converted to the same time zone. Event 41 alone cannot identify a failed component."
+          ]
+        },
+        {
+          "heading": "Separate clues from conclusions",
+          "body": [
+            "If OCCT was already running, `parse-occt-crash` can read its saved results. Check `ended`, `whea_errors` and `non_core_errors`. An incomplete test leaves stability unresolved.",
+            "Ask for the best-supported explanation, the strongest competing explanation and one observation that would distinguish them. If the incident never occurred during a test, keep the game timeline as the primary evidence."
+          ]
+        }
+      ],
+      "caution": "Save your work before further checks. If the computer keeps restarting, avoid deliberately triggering another crash to collect a sample."
+    },
+    "ru": {
+      "label": "Сбои и перезагрузки",
+      "title": "Почему компьютер с Windows перезагружается под нагрузкой?",
+      "description": "Как сопоставить записи Windows и сохранённые результаты OCCT, разобраться в событии Kernel-Power 41 и правильно прочитать счётчик WHEA.",
+      "answer": "Начните с того, что происходило в последние минуты перед перезагрузкой, и сопоставьте это с моментом следующего запуска Windows. SiliconForge поможет отделить записи, которые появились до сбоя, от событий, которые система зарегистрировала уже после него.",
+      "prompt": "Во время игры компьютер перезагрузился. Проверь через SiliconForge имеющиеся события Windows и сохранённые отчёты тестов. Покажи хронологию и обоснуй возможные причины. Ничего не меняй и не запускай тесты.",
+      "sections": [
+        {
+          "heading": "Уточните, что именно перестало работать",
+          "body": [
+            "Игра закрылась, а рабочий стол остался доступен? Экран погас, но звук продолжал идти? Снова появился логотип материнской платы? Запишите время, задачу и текст ошибки, если успели его прочитать. Эти детали помогут отличить сбой приложения от перезагрузки всего ПК.",
+            "Укажите, что менялось в последнее время. Вспомните, когда обновляли драйвер или выбирали другой профиль памяти. Если точная версия неизвестна, подойдёт примерная дата."
+          ]
+        },
+        {
+          "heading": "Проверьте, какой период охватывает отчёт",
+          "body": [
+            "Команда `check-whea` в `stress_orchestrator.py` читает записи об аппаратных ошибках Windows. В отчёте есть время загрузки `last_boot_utc`, счётчик `whea_count_since_boot` и до пяти последних отметок Kernel-Power 41 в `recent_kernel_power_41`.",
+            "Нулевое значение WHEA после перезагрузки ничего не говорит о предыдущем сеансе. Попросите агента проверить системный журнал за время исходного сбоя и привести отметки к одному часовому поясу. По событию 41 нельзя определить, какой компонент вышел из строя."
+          ]
+        },
+        {
+          "heading": "Оцените, что доказывают собранные данные",
+          "body": [
+            "Если в момент сбоя уже работал OCCT, команда `parse-occt-crash` может разобрать сохранённый отчёт. Посмотрите поля `ended`, `whea_errors` и `non_core_errors`. Прерванный тест не подтверждает стабильность.",
+            "Попросите агента назвать две наиболее вероятные причины и одно наблюдение, которое позволит их различить. Если сбой встречался только в игре, начните с событий именно этого игрового сеанса."
+          ]
+        }
+      ],
+      "caution": "Перед дальнейшей проверкой сохраните работу. Если перезагрузки повторяются, не пытайтесь специально вызвать ещё один сбой ради записи в журнале."
+    }
+  },
+  {
+    "slug": "quiet-pc",
+    "case": "quiet",
+    "sources": [
+      "skills/silicon-forge/scripts/audit_hardware.py",
+      "skills/silicon-forge/scripts/gpu_nvidia_oc.py",
+      "skills/silicon-forge/scripts/windows_optimizer.ps1",
+      "skills/silicon-forge/SKILL.md"
+    ],
+    "en": {
+      "label": "Heat and fan noise",
+      "title": "How can I make my PC quieter without slowing down my work?",
+      "description": "Compare fan speed, GPU temperature, power and task duration during normal use. Find out which measurements can explain a noisy PC.",
+      "answer": "Start by matching the noise to a particular task and a change in fan speed. Then choose a performance measure that matters to you. SiliconForge can help compare the two and identify what to check before you change any settings.",
+      "prompt": "My PC gets loud during long video exports. Use SiliconForge to check existing readings, identify likely noise sources and explain how to compare noise with export time. Leave all settings alone.",
+      "sections": [
+        {
+          "heading": "Choose one repeatable task",
+          "body": [
+            "Use a familiar project with the same export settings. Note the time when the noise begins, whether it builds steadily or pulses, and how long the export takes. Include the delay until the system quiets down afterward.",
+            "If the fan surges when opening a timeline but stays steady during exports, track these as two separate events. An average over the entire session can hide a brief surge."
+          ]
+        },
+        {
+          "heading": "Identify which readings are available",
+          "body": [
+            "On a compatible NVIDIA setup, `audit_hardware.py` can show a snapshot of temperature and power under `gpu.nvidia_smi`. The `telemetry` command in `gpu_nvidia_oc.py` can sample `temp_c`, `power_w`, `fan_rpm` and `throttle_reasons` when supported.",
+            "Some unavailable readings can appear as zero. Ask whether the driver supplied valid data. A GPU fan reading cannot identify a case fan, measure sound levels or rule out another source of noise."
+          ]
+        },
+        {
+          "heading": "Decide what counts as an improvement",
+          "body": [
+            "Ask for a `DryRun` of the `QuietWorkstation` profile in `windows_optimizer.ps1`. Review which Windows settings it proposes and which it skips. That preview cannot predict how loud your PC will be.",
+            "After any separately approved change, repeat the same export under similar conditions. Compare completion time, temperature, fan behavior and your impression from the same seat. Record any slowdown alongside the noise reduction."
+          ]
+        }
+      ],
+      "caution": "Do not slow or stop fans as a diagnostic experiment. If the machine shuts down or reports a cooling fault, stop the workload and address the fault before testing again."
+    },
+    "ru": {
+      "label": "Нагрев и шум",
+      "title": "Как сделать ПК тише и сохранить скорость работы?",
+      "description": "Как сопоставить обороты вентиляторов, температуру, мощность видеокарты и время выполнения задачи, чтобы найти причину шума ПК.",
+      "answer": "Сначала отметьте, при какой задаче появляется шум и меняются ли в этот момент обороты вентиляторов. Выберите показатель, по которому заметите замедление работы. SiliconForge поможет сравнить эти данные и определить, что проверить до изменения настроек.",
+      "prompt": "Во время долгого экспорта видео компьютер сильно шумит. Проверь через SiliconForge доступные показания, назови возможные источники шума и объясни, как сравнить шум со временем экспорта. Настройки не меняй.",
+      "sections": [
+        {
+          "heading": "Выберите задачу, которую легко повторить",
+          "body": [
+            "Возьмите знакомый проект и сохраните параметры экспорта. Отметьте, когда появляется шум, нарастает ли он плавно или возникает короткими всплесками. Запишите время экспорта и сколько минут после его завершения компьютер продолжает шуметь.",
+            "Если вентилятор резко ускоряется при открытии монтажной шкалы, а во время экспорта работает ровно, рассмотрите оба эпизода отдельно. Среднее значение за весь сеанс может скрыть короткий скачок."
+          ]
+        },
+        {
+          "heading": "Уточните, какие показания доступны",
+          "body": [
+            "На совместимой системе с видеокартой NVIDIA скрипт `audit_hardware.py` может показать текущую температуру и мощность в `gpu.nvidia_smi`. Команда `telemetry` в `gpu_nvidia_oc.py` позволяет получить серию показаний `temp_c`, `power_w`, `fan_rpm` и `throttle_reasons`, если их поддерживает драйвер.",
+            "Вместо недоступного значения иногда выводится ноль. Уточните, удалось ли получить данные. По оборотам вентилятора видеокарты нельзя определить громкость в комнате или исключить шум корпусного вентилятора."
+          ]
+        },
+        {
+          "heading": "Определите критерий успеха",
+          "body": [
+            "Попросите агента показать план `DryRun` для профиля `QuietWorkstation` в `windows_optimizer.ps1`. Посмотрите, какие параметры Windows он предлагает изменить, а какие пропускает. Сам план не предсказывает громкость компьютера.",
+            "После отдельно согласованного изменения повторите экспорт в похожих условиях. Сравните время выполнения, температуру, поведение вентиляторов и свои впечатления с того же места. Если компьютер стал тише, но экспорт занял больше времени, зафиксируйте оба результата."
+          ]
+        }
+      ],
+      "caution": "Не замедляйте и не останавливайте вентиляторы ради диагностики. Если ПК выключается или сообщает о неисправности охлаждения, прекратите нагрузку и устраните причину до повторной проверки."
+    }
+  },
+  {
+    "slug": "bios-settings",
+    "case": "firmware",
+    "sources": [
+      "skills/silicon-forge/scripts/audit_hardware.py",
+      "skills/silicon-forge/scripts/bios_cmo_tool.py",
+      "skills/silicon-forge/references/bios-uefi-rea-pipeline.md",
+      "skills/silicon-forge/SKILL.md"
+    ],
+    "en": {
+      "label": "BIOS settings",
+      "title": "What should I check after a BIOS update?",
+      "description": "Check board identity, firmware version and boot layout before comparing BIOS exports. Learn which profile differences an AI agent can verify.",
+      "answer": "First confirm the exact motherboard and firmware version. Then check the features your everyday tasks depend on. SiliconForge can read the current Windows inventory and inspect compatible exported profiles offline, even if you want to keep every setting as it is.",
+      "prompt": "After a BIOS update, my virtual machines stopped starting. Use SiliconForge to check board details, Windows boot layout and available exports. List verified differences and unknowns. Do not change settings or generate a profile.",
+      "sections": [
+        {
+          "heading": "Establish a reliable baseline",
+          "body": [
+            "In the `board_bios` section of `audit_hardware.py`, find `board_product` and `smbios_bios_ver`. Compare these with the board label and firmware screen. If you have a screenshot or export from before the update, record the build it came from.",
+            "Without a previous record, the agent can document current settings and identify missing prerequisites. It cannot reconstruct exactly what the update changed."
+          ]
+        },
+        {
+          "heading": "If WSL2 stops working after a BIOS update",
+          "body": [
+            "Save the exact WSL2 error and the time it occurred. For example, error `0x80370102` can point to a missing virtualization prerequisite. Check whether Windows has Virtual Machine Platform enabled and whether hardware virtualization is available in the BIOS. A firmware update alone does not establish which requirement is missing.",
+            "For a separate boot issue, the hardware audit records `pcie_refclk_locked` and `reason`. A split boot layout means the EFI partition and Windows may use different drives. If partition mapping is unavailable, treat the layout as unknown even if the flag is `false`."
+          ]
+        },
+        {
+          "heading": "Compare only compatible exports",
+          "body": [
+            "For supported ASUS `.CMO` or `.CMOS` files, `bios_cmo_tool.py` offers `inspect`, `verify-schema` and `diff`. Verify `board_name`, `build_token` and the correct slot for each file. A successful format check alone cannot establish compatibility across firmware versions.",
+            "For unmatched exports, request a checklist of confirmed menu items. After any separately approved correction, verify that the original application can start and complete its usual task."
+          ]
+        }
+      ],
+      "caution": "Keep original exports untouched. Avoid importing profiles from another build or board. Never flash a modified firmware image or write raw settings into live UEFI storage."
+    },
+    "ru": {
+      "label": "Настройки BIOS",
+      "title": "Что проверить после обновления BIOS?",
+      "description": "Как сверить модель платы, версию BIOS и расположение загрузочных разделов, а затем проверить совместимость экспортированных профилей.",
+      "answer": "Сначала уточните модель материнской платы и установленную версию прошивки. Затем проверьте функции, от которых зависят ваши повседневные задачи. SiliconForge может собрать сведения из Windows и изучить совместимые файлы профилей без изменения настроек.",
+      "prompt": "После обновления BIOS перестали запускаться виртуальные машины. Проверь через SiliconForge модель платы, расположение загрузочных разделов Windows и имеющиеся файлы профилей. Отдели подтверждённые различия от предположений. Ничего не меняй и не создавай новый профиль.",
+      "sections": [
+        {
+          "heading": "Соберите исходные данные",
+          "body": [
+            "В разделе `board_bios` отчёта `audit_hardware.py` найдите `board_product` и `smbios_bios_ver`. Сверьте их с обозначением платы и версией на экране BIOS. Если сохранились снимок экрана или профиль до обновления, уточните, к какой сборке они относятся.",
+            "Без прежних записей агент может описать текущее состояние и найти недостающие условия для запуска программ. Восстановить точный список изменений после обновления по одному снимку не получится."
+          ]
+        },
+        {
+          "heading": "Если после обновления BIOS перестал запускаться WSL2",
+          "body": [
+            "Запишите точную ошибку WSL2 и время её появления. Например, код `0x80370102` может указывать на проблему с виртуализацией. Проверьте, включён ли компонент Windows «Платформа виртуальной машины» и доступна ли аппаратная виртуализация в BIOS. По одному совпадению с обновлением прошивки нельзя установить, какое условие нарушено.",
+            "Для проверки загрузочных дисков в отчёте есть поля `pcie_refclk_locked` и `reason`. Раздел EFI и Windows могут находиться на разных дисках. Если скрипт не определил расположение разделов, считайте его неизвестным, даже когда флаг равен `false`."
+          ]
+        },
+        {
+          "heading": "Сравнивайте совместимые профили",
+          "body": [
+            "Для поддерживаемых файлов ASUS `.CMO` и `.CMOS` у `bios_cmo_tool.py` есть команды `inspect`, `verify-schema` и `diff`. Сверьте `board_name`, `build_token` и нужный слот каждого файла. Успешная проверка формата сама по себе не подтверждает совместимость разных версий прошивки.",
+            "Если формат не подтверждён, попросите список проверенных пунктов меню. После отдельно согласованного исправления убедитесь, что исходная программа запускается и выполняет привычную задачу."
+          ]
+        }
+      ],
+      "caution": "Сохраните исходные файлы без изменений. Избегайте импорта профилей от другой платы или сборки BIOS. Не прошивайте изменённые образы и не записывайте необработанные данные напрямую в память настроек UEFI."
+    }
+  }
+]

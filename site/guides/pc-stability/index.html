@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Why does my Windows PC restart under load? | SiliconForge</title>
+<meta name="description" content="Build a timeline of unexpected restarts using Windows event records and existing OCCT results. Learn what a clean WHEA count can tell you.">
+<meta name="theme-color" content="#efeee9">
+<link rel="canonical" href="https://siliconforge.tech/guides/pc-stability/">
+<link rel="alternate" hreflang="en" href="https://siliconforge.tech/guides/pc-stability/">
+<link rel="alternate" hreflang="ru" href="https://siliconforge.tech/ru/guides/pc-stability/">
+<link rel="alternate" hreflang="x-default" href="https://siliconforge.tech/guides/pc-stability/">
+<link rel="alternate" type="text/markdown" href="https://siliconforge.tech/guides/pc-stability/index.md">
+<link rel="describedby" type="text/plain" href="https://siliconforge.tech/llms.txt">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Why does my Windows PC restart under load? | SiliconForge">
+<meta property="og:description" content="Build a timeline of unexpected restarts using Windows event records and existing OCCT results. Learn what a clean WHEA count can tell you.">
+<meta property="og:site_name" content="SiliconForge">
+<meta property="og:url" content="https://siliconforge.tech/guides/pc-stability/">
+<meta property="og:locale" content="en_US">
+<meta property="og:image" content="https://siliconforge.tech/brand/social.png">
+<meta property="og:image:alt" content="One skill. Your entire PC.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Why does my Windows PC restart under load? | SiliconForge">
+<meta name="twitter:description" content="Build a timeline of unexpected restarts using Windows event records and existing OCCT results. Learn what a clean WHEA count can tell you.">
+<meta name="twitter:image" content="https://siliconforge.tech/brand/social.png">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.png" sizes="64x64" type="image/png">
+<link rel="stylesheet" href="/page.css?v=5">
+<link rel="stylesheet" href="/guide.css">
+<script src="/guide.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": "https://siliconforge.tech/#website",
+      "url": "https://siliconforge.tech/",
+      "name": "SiliconForge",
+      "inLanguage": [
+        "en",
+        "ru"
+      ],
+      "mainEntity": {
+        "@id": "https://siliconforge.tech/#skill"
+      }
+    },
+    {
+      "@type": "SoftwareSourceCode",
+      "@id": "https://siliconforge.tech/#skill",
+      "name": "SiliconForge",
+      "alternateName": "silicon-forge",
+      "url": "https://siliconforge.tech/",
+      "codeRepository": "https://github.com/decoded-brain/SiliconForge",
+      "version": "1.0.3",
+      "license": "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/LICENSE",
+      "programmingLanguage": [
+        "Python",
+        "PowerShell"
+      ],
+      "description": "An open-source AI agent skill to diagnose and tune Windows 10 and 11 x64 PCs."
+    },
+    {
+      "@type": "WebPage",
+      "@id": "https://siliconforge.tech/guides/pc-stability/#page",
+      "url": "https://siliconforge.tech/guides/pc-stability/",
+      "name": "Why does my Windows PC restart under load?",
+      "description": "Build a timeline of unexpected restarts using Windows event records and existing OCCT results. Learn what a clean WHEA count can tell you.",
+      "inLanguage": "en",
+      "isPartOf": {
+        "@id": "https://siliconforge.tech/#website"
+      },
+      "about": {
+        "@id": "https://siliconforge.tech/#skill"
+      },
+      "breadcrumb": {
+        "@id": "https://siliconforge.tech/guides/pc-stability/#trail"
+      },
+      "mainEntity": {
+        "@id": "https://siliconforge.tech/guides/pc-stability/#article"
+      }
+    },
+    {
+      "@type": "BreadcrumbList",
+      "@id": "https://siliconforge.tech/guides/pc-stability/#trail",
+      "itemListElement": [
+        {
+          "@type": "ListItem",
+          "position": 1,
+          "name": "SiliconForge",
+          "item": "https://siliconforge.tech/"
+        },
+        {
+          "@type": "ListItem",
+          "position": 2,
+          "name": "Guides",
+          "item": "https://siliconforge.tech/guides/"
+        },
+        {
+          "@type": "ListItem",
+          "position": 3,
+          "name": "Why does my Windows PC restart under load?",
+          "item": "https://siliconforge.tech/guides/pc-stability/"
+        }
+      ]
+    },
+    {
+      "@type": "TechArticle",
+      "@id": "https://siliconforge.tech/guides/pc-stability/#article",
+      "headline": "Why does my Windows PC restart under load?",
+      "mainEntityOfPage": {
+        "@id": "https://siliconforge.tech/guides/pc-stability/#page"
+      },
+      "inLanguage": "en",
+      "about": {
+        "@id": "https://siliconforge.tech/#skill"
+      },
+      "description": "Build a timeline of unexpected restarts using Windows event records and existing OCCT results. Learn what a clean WHEA count can tell you.",
+      "citation": [
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/stress_orchestrator.py",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/overclocking-cpu-ram.md",
+        "https://learn.microsoft.com/en-us/troubleshoot/windows-client/performance/event-id-41-restart"
+      ]
+    }
+  ]
+}
+</script>
+</head>
+<body class="manual" id="start">
+<a class="skip" href="#main">Skip to content</a>
+<header class="page">
+  <a class="word" href="/"><img src="/lockup.svg" width="254" height="32" alt="SiliconForge"></a>
+  <div class="go"><a href="https://github.com/decoded-brain/SiliconForge">GitHub</a><a class="language" href="/ru/guides/pc-stability/" lang="ru" hreflang="ru">RU</a></div>
+</header>
+<main id="main" class="page">
+  <nav aria-label="Breadcrumb"><a href="/">SiliconForge</a> / <a href="/guides/">Guides</a> / Crashes and restarts</nav>
+  <article>
+    <div class="lead">
+      <div><h1>Why does my Windows PC restart under load?</h1><p>An unexpected restart under load has several possible causes. Start with the last moments before the restart, then compare them with the next Windows boot. SiliconForge can help distinguish events recorded before the failure from those Windows logged afterward.</p></div>
+      <img class="plate" src="/brand/plan.webp" alt="Action plan SiliconForge" width="960" height="680">
+    </div>
+    <div class="chapter">
+      <aside>
+        <h2>Ask your AI agent</h2>
+        <blockquote>My PC restarted during a game. Use SiliconForge to review existing Windows events and any saved test reports. Show the timeline and rank the possible causes. Do not run tests or change settings.</blockquote>
+        <button class="action" type="button" hidden>Copy request</button>
+        <span role="status"></span>
+        <a href="/?case=stability#cases">More examples ↗</a>
+      </aside>
+      <div class="prose">
+        <section id="step-1"><h2>Describe exactly what stopped</h2><p>Did the game close while Windows stayed open? Did the display go black while sound continued? Did you see the motherboard logo again? Record the time, activity and any message you could read. These details help distinguish an application failure from a full restart.</p><p>Include recent changes such as a driver installation or a new memory profile. Give an approximate date if you do not know the exact version.</p></section> <section id="step-2"><h2>Check how far back the report goes</h2><p>The <code>check-whea</code> command in <code>stress_orchestrator.py</code> reads Windows hardware error events. It reports <code>last_boot_utc</code>, <code>whea_count_since_boot</code> and up to five recent Kernel-Power 41 timestamps in <code>recent_kernel_power_41</code>.</p><p>A zero WHEA count after a reboot leaves the previous session unexamined. Ask the agent to check the System log around the original incident, with all times converted to the same time zone. Event 41 alone cannot identify a failed component.</p></section> <section id="step-3"><h2>Separate clues from conclusions</h2><p>If OCCT was already running, <code>parse-occt-crash</code> can read its saved results. Check <code>ended</code>, <code>whea_errors</code> and <code>non_core_errors</code>. An incomplete test leaves stability unresolved.</p><p>Ask for the best-supported explanation, the strongest competing explanation and one observation that would distinguish them. If the incident never occurred during a test, keep the game timeline as the primary evidence.</p></section>
+        <section id="limits"><h2>Keep in mind</h2><p>Save your work before further checks. If the computer keeps restarting, avoid deliberately triggering another crash to collect a sample.</p></section>
+        <section class="sources" id="sources"><h2>Source code and documentation</h2>
+        <p><a href="https://github.com/decoded-brain/SiliconForge/releases/tag/v1.0.3">SiliconForge v1.0.3</a> · <a href="https://github.com/decoded-brain/SiliconForge">decoded-brain/SiliconForge</a></p>
+        <ul><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/stress_orchestrator.py">stress_orchestrator.py</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py">audit_hardware.py</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/overclocking-cpu-ram.md">overclocking-cpu-ram.md</a></li><li><a href="https://learn.microsoft.com/en-us/troubleshoot/windows-client/performance/event-id-41-restart">Microsoft · Kernel-Power 41</a></li></ul></section>
+      </div>
+    </div>
+    <section class="more"><h2>Related reading</h2><a href="/guides/quiet-pc/">Heat and fan noise</a><a href="/guides/bios-settings/">BIOS settings</a><a href="/docs/installation/">Installation</a></section>
+  </article>
+</main>
+<footer class="page">
+  <a href="/guides/">Guides</a>
+  <a href="/docs/installation/">Install</a>
+  <a href="/docs/compatibility/">Compatibility</a>
+  <a href="/docs/">Updates and recovery</a>
+  <a href="/guides/pc-stability/index.md">Markdown</a>
+  <a href="#start">Top ↑</a>
+</footer>
+</body>
+</html>

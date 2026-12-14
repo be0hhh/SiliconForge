@@ -1,0 +1,532 @@
+# SiliconForge
+
+SiliconForge is an open-source AI agent skill for diagnosing and tuning a Windows PC. The website itself does not scan the computer.
+
+[SiliconForge — AI skill for Windows diagnostics and tuning](https://siliconforge.tech/)
+
+Windows 10 / 11 x64 · Python 3 · PowerShell 5.1 / 7+ · Codex, Claude Code, Antigravity, Cursor
+
+## Install
+
+```sh
+npx skills add decoded-brain/SiliconForge
+```
+
+The command follows the repository’s default branch. The instructions on this page describe v1.0.3.
+
+SiliconForge gives a local AI agent scripts for inspecting a Windows PC and proposing changes. The skill asks the agent to start with a read-only audit and get approval for tuning. Updates to the skill itself follow a separate policy.
+
+## Sample requests
+
+### [Whole-PC optimization](https://siliconforge.tech/guides/ai-pc-optimization/)
+
+> I want better performance for work and gaming. Use SiliconForge to review my whole PC and show me a plan. Don’t change anything yet.
+
+### [Game stutter](https://siliconforge.tech/guides/game-stuttering/)
+
+> My games stutter even when the frame rate looks fine. Use SiliconForge to check why and tell me what I could test first. Read only.
+
+### [Mouse and USB lag](https://siliconforge.tech/guides/input-lag/)
+
+> The mouse freezes when I copy files to a USB drive. Can SiliconForge check whether the two are connected? Ask before recording or changing anything.
+
+### [VPN and quote delays](https://siliconforge.tech/guides/network-latency/)
+
+> Price updates stop for a few seconds on my VPN. Use SiliconForge to check my PC and connection without changing settings or interrupting my work.
+
+### [Crashes and restarts](https://siliconforge.tech/guides/pc-stability/)
+
+> My PC restarts under load. Use SiliconForge to check for clues and propose a test plan. Ask me before running tests or changing anything.
+
+### [Heat and fan noise](https://siliconforge.tech/guides/quiet-pc/)
+
+> My PC gets loud during long sessions. Use SiliconForge to suggest how to quiet it down and measure the effect on performance. Show me the plan first.
+
+### [BIOS settings](https://siliconforge.tech/guides/bios-settings/)
+
+> I updated my BIOS. Use SiliconForge to check which settings matter for the way I use this PC and what I should leave alone. No changes.
+
+## Documentation
+
+- [How do I install SiliconForge?](https://siliconforge.tech/docs/installation/)
+- [Will SiliconForge work on my PC?](https://siliconforge.tech/docs/compatibility/)
+- [What can SiliconForge change on my PC?](https://siliconforge.tech/docs/)
+
+[GitHub](https://github.com/decoded-brain/SiliconForge) · [v1.0.3](https://github.com/decoded-brain/SiliconForge/releases/tag/v1.0.3) · [MIT](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/LICENSE)
+
+---
+
+# How do I install SiliconForge?
+
+[SiliconForge · v1.0.3](https://siliconforge.tech/docs/installation/)
+
+Install SiliconForge with the Skills CLI on the Windows PC you want to check. Select the agent you use, then start a new session and ask it to locate `silicon-forge`. The website itself cannot inspect your hardware.
+
+## Choose the right installation
+
+Use a local agent with access to the PC, such as Codex, Claude Code, Antigravity or Cursor. Check that Node.js and `npx` are available in your terminal. The diagnostic scripts use Python 3 and PowerShell 5.1 or 7+.
+
+Run the following command in your terminal. Select the agent and installation scope when prompted.
+
+`npx skills add decoded-brain/SiliconForge`
+
+The command follows the repository’s default branch. The instructions on this page describe v1.0.3.
+
+## Verify what the agent loaded
+
+Ask for the path to `SKILL.md` and its `metadata.version`. The same folder should contain `scripts` and `references`. If two copies turn up, establish which one the current session uses before updating either.
+
+A project installation may only be available when that project is open. If the skill is missing, check the selected project, reopen the agent and check its skill list.
+
+## Keep a specific version
+
+For a reproducible installation, use the complete `skills/silicon-forge` folder from the release tag. Keep its subdirectories together. To review updates before installing them, set `SILICONFORGE_AUTO_UPDATE` to `check` in the environment that starts your agent.
+
+## Ask your AI agent
+
+> Find the silicon-forge skill and tell me which version and folder you found. Explain what you would check first on this PC. Do not change settings or install tools.
+
+## Keep in mind
+
+Inspect the source before granting local access. Some operations require elevation. Ask the agent to explain the need for each tool and permission.
+
+## Source code and documentation
+
+- [SKILL.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md)
+- [openai.yaml](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/agents/openai.yaml)
+- [Claude Code · plugin.json](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/.claude-plugin/plugin.json)
+- [Antigravity · plugin.json](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/plugin.json)
+- [Skills CLI · vercel-labs](https://github.com/vercel-labs/skills/blob/main/docs/commands.md)
+
+## Related reading
+
+- [How can I use an AI agent to optimize my Windows PC?](https://siliconforge.tech/guides/ai-pc-optimization/)
+- [Will SiliconForge work on my PC?](https://siliconforge.tech/docs/compatibility/)
+- [What can SiliconForge change on my PC?](https://siliconforge.tech/docs/)
+
+---
+
+# Will SiliconForge work on my PC?
+
+[SiliconForge · v1.0.3](https://siliconforge.tech/docs/compatibility/)
+
+SiliconForge targets Windows 10 and 11 on x64 PCs. It works through a local AI agent that can read files and run commands. The available checks depend on your hardware, installed drivers and permissions.
+
+## Check the environment first
+
+Examples here use Codex, Claude Code, Antigravity and Cursor. A remote chat without a connection to the PC can help interpret a report but cannot run the local audit on its own. The included scripts use Python 3 and Windows PowerShell 5.1 or PowerShell 7+.
+
+## Match the check to the hardware
+
+CPU scheduling checks distinguish between processor layouts, including AMD Ryzen, single and dual chiplet X3D models and hybrid Intel CPUs. Recommendations for one layout can be wrong for another.
+
+The NVIDIA workflow uses NVAPI. AMD Radeon and Intel Arc have separate guidance. A missing sensor reading or unsupported interface should be recorded as unknown.
+
+Firmware support depends on the exact board, BIOS build and export format. An exported profile from a different build may have a different layout.
+
+## Choose tools for a specific question
+
+The basic system inventory uses the bundled scripts. A deeper firmware investigation may require REA. Stability work may call for separate programs such as OCCT or y-cruncher. Identify the question and the relevant evidence before adding tools.
+
+## Ask your AI agent
+
+> Use SiliconForge to list which checks apply to my Windows build, CPU, GPU and motherboard. Mark unsupported or unverified items. Do not install anything or change my PC.
+
+## Keep in mind
+
+An audit can be useful even when some checks are unavailable. Keep a list of skipped items. A successful inventory does not establish hardware stability.
+
+## Source code and documentation
+
+- [SKILL.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md)
+- [cpu-topology-matrix.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/cpu-topology-matrix.md)
+- [overclocking-gpu.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/overclocking-gpu.md)
+- [bios-uefi-rea-pipeline.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/bios-uefi-rea-pipeline.md)
+
+## Related reading
+
+- [How can I use an AI agent to optimize my Windows PC?](https://siliconforge.tech/guides/ai-pc-optimization/)
+- [How do I install SiliconForge?](https://siliconforge.tech/docs/installation/)
+- [What can SiliconForge change on my PC?](https://siliconforge.tech/docs/)
+
+---
+
+# What can SiliconForge change on my PC?
+
+[SiliconForge · v1.0.3](https://siliconforge.tech/docs/)
+
+SiliconForge gives a local AI agent scripts for inspecting a Windows PC and proposing changes. The skill asks the agent to start with a read-only audit and get approval for tuning. Updates to the skill itself follow a separate policy.
+
+## Preview the Windows plan
+
+Ask for `DryRun` and review each proposed value, the reason, the expected trade-off and how to undo it. Specify what has to keep working, including networking and virtualization. Running a script directly can skip the conversation with the agent.
+
+For approved Windows changes, keep the matching `state_backup_<timestamp>.json` and `Rollback-SiliconForge.ps1`. They cover tracked settings. The optimizer can continue when Windows cannot create a restore point. Keep an independent backup of important files.
+
+## Control which copies get updated
+
+The updater checks GitHub Releases and normally caches the result for six hours. In `auto` mode it can update several standalone copies for Codex, Claude Code and Antigravity. Automatic discovery skips Git checkouts by default.
+
+Before starting the agent, set `SILICONFORGE_AUTO_UPDATE` to `check` for notifications only or `off` to disable automatic checks and updates. From the directory containing `SKILL.md`, preview the restoration of the latest skill backup with this command.
+
+`python -B scripts/auto_updater.py rollback --dry-run --json`
+
+Restoring the skill files leaves Windows settings unchanged. Hardware profiles also require their own backups.
+
+## Decide what to share
+
+The contribution tool can prepare a local draft and remove known identifiers. Review the report, attachments and destination. Submission requires separate permission and `--confirm-send`. The AI client may process prompts or logs under its own data policy.
+
+## Ask your AI agent
+
+> Check which SiliconForge installations you see and explain the update policy. Show the proposed Windows changes and rollback options. Do not apply settings, update the skill or send reports.
+
+## Keep in mind
+
+The site does not read your PC. Local diagnostics may contact GitHub to check for releases and can write a cache. Remove personal details before sharing any output.
+
+## Source code and documentation
+
+- [auto_updater.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/auto_updater.py)
+- [contribute_finding.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/contribute_finding.py)
+- [windows_optimizer.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/windows_optimizer.ps1)
+- [LICENSE](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/LICENSE)
+
+## Related reading
+
+- [How can I use an AI agent to optimize my Windows PC?](https://siliconforge.tech/guides/ai-pc-optimization/)
+- [How do I install SiliconForge?](https://siliconforge.tech/docs/installation/)
+- [Will SiliconForge work on my PC?](https://siliconforge.tech/docs/compatibility/)
+
+---
+
+# How can I use an AI agent to optimize my Windows PC?
+
+[SiliconForge · v1.0.3](https://siliconforge.tech/guides/ai-pc-optimization/)
+
+Give an AI agent with local access a task you can repeat and tell it which programs must keep working. SiliconForge gives the agent scripts to inspect the PC, preview Windows settings and explain which change is worth testing first.
+
+## Describe the slowdown in terms you can check
+
+Pick a specific action, such as switching back to a game during a container build. Record how long the game takes to respond and whether the build keeps progressing. Mention when this started and any drivers or settings you changed around that time.
+
+A browser chat needs a local agent or evidence you supply to inspect your PC. With the skill installed, a local agent can run the bundled checks on Windows 10 or 11 x64. The website itself never examines your hardware.
+
+## Read the evidence behind the recommendation
+
+The `audit_hardware.py` report includes processor layout, memory, graphics, storage, networking and detected workloads. If `probe_error` appears, ask which observations are missing. Treat `anti_pattern_warnings` as leads to investigate.
+
+The `summary_flags.suggested_profile` field is a starting point. An installed copy of Docker and a dedicated graphics card can lead to a `HybridDevGaming` suggestion even when Docker is idle. Your actual workload decides whether that profile fits.
+
+## Review one change and define success
+
+Ask for a `DryRun` from `windows_optimizer.ps1`. Read the current value, proposed value and reason in `ProposedTweaks`, then review `SkippedItems` and `ProtectedGuards`. Ask how the first proposal could affect both programs and how to restore the original setting.
+
+After an approved change, repeat the same switch during a comparable build. Check both the response time and the build duration. If results vary more between runs than the apparent gain, collect another comparison before keeping the change.
+
+## Ask your AI agent
+
+> Use SiliconForge to check my PC. Switching between my editor and a game has become slow. I need Docker and WSL2 running. Inspect settings only, show me what you found and propose one test. Ask before changing anything.
+
+## Keep in mind
+
+An audit can check GitHub Releases and cache the result. The default updater can replace standalone skill copies. For a fixed comparison, set `SILICONFORGE_AUTO_UPDATE` to `check` before starting the agent and keep an independent backup before tuning Windows.
+
+## Source code and documentation
+
+- [SKILL.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md)
+- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py)
+- [windows_optimizer.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/windows_optimizer.ps1)
+- [auto_updater.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/auto_updater.py)
+
+## Related reading
+
+- [Why does my game stutter even at high FPS?](https://siliconforge.tech/guides/game-stuttering/)
+- [Why does my Windows PC restart under load?](https://siliconforge.tech/guides/pc-stability/)
+- [How do I install SiliconForge?](https://siliconforge.tech/docs/installation/)
+
+---
+
+# Why does my game stutter even at high FPS?
+
+[SiliconForge · v1.0.3](https://siliconforge.tech/guides/game-stuttering/)
+
+A high average FPS can hide individual frames that take unusually long to appear. Find a scene where the hitch repeats and ask SiliconForge to help check which changes in the PC or workload coincide with it.
+
+## Find a repeatable stretch of play
+
+Use the same save, route, resolution and frame limit. If the game shows a frame-time graph, watch the time between frames as you turn the camera. At a steady 120 FPS, a frame takes about 8.3 ms. A single 50 ms frame would occupy about six such intervals. These numbers illustrate the effect.
+
+Note whether the hitch occurs on the first pass, on every pass, or at regular intervals even when standing still. If it only happens online, describe whether the whole picture pauses or other players jump while the camera stays smooth.
+
+## Match the pattern to a check
+
+For a hitch at the same point on the map, identify the drive that holds the game. The `storage.volumes` section of `audit_hardware.py` shows available space. A low-space warning alone cannot establish that the drive delayed a particular frame.
+
+For repeated pauses across several games, ask about background monitoring in the `hooks_and_polling` section of `latency_diag.ps1`. If trouble started after a Windows tuning guide, check `anti_pattern_warnings` and the CPU layout before accepting any scheduling advice. A configuration report cannot reconstruct earlier frame times.
+
+## Change one condition for the comparison
+
+Suppose a sensor overlay is a plausible lead. With your approval, compare the route with that overlay visible and closed, leaving graphics settings alone. If the overlay supplies the graph, use the same independent timing source for both runs.
+
+Compare the number and duration of hitches over equal runs. If closing the overlay makes no repeatable difference, restore your usual setup and move to the next hypothesis.
+
+## Ask your AI agent
+
+> My game hitches when I turn the camera at the same corner. Average FPS stays high. Use SiliconForge to inspect Windows and the hardware. Ask for any missing frame data. Keep settings unchanged and ask before recording.
+
+## Keep in mind
+
+Keep anti-cheat and Windows protections enabled. Ask the agent to explain any extra recording tool and what it will collect before you approve a trace.
+
+## Source code and documentation
+
+- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py)
+- [latency_diag.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/latency_diag.ps1)
+- [cpu-topology-matrix.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/cpu-topology-matrix.md)
+- [windows-workload-latency.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/windows-workload-latency.md)
+- [Intel · PresentMon](https://github.com/GameTechDev/PresentMon/blob/main/README-ConsoleApplication.md)
+
+## Related reading
+
+- [Why does my mouse freeze when I copy files to a USB drive?](https://siliconforge.tech/guides/input-lag/)
+- [Why do live quotes freeze when my VPN is on?](https://siliconforge.tech/guides/network-latency/)
+- [How do I install SiliconForge?](https://siliconforge.tech/docs/installation/)
+
+---
+
+# Why does my mouse freeze when I copy files to a USB drive?
+
+[SiliconForge · v1.0.3](https://siliconforge.tech/guides/input-lag/)
+
+A mouse and an external drive can share a USB controller even when they use different ports. SiliconForge can map their connections and check for device resets. To investigate the pause itself, first establish whether only the pointer stops or the whole screen freezes.
+
+## Observe one copy in progress
+
+During a normal transfer, move the pointer continuously and watch a clock or video on screen. Does the video continue during the pause? Does USB audio drop out? Note the time and whether the pointer moves normally once the transfer finishes.
+
+Tell the agent whether the mouse is wired, connects through a USB receiver or uses Bluetooth. Include any dock or hub in the path. The receiver may appear under a different name from the mouse.
+
+## Identify the devices Windows can see
+
+Ask for `latency_diag.ps1 -AuditOnly -Json`. In `usb_topology.controllers`, look for the mouse or receiver and storage in the same `attached_devices` list. Roles are inferred from device names and IDs, so check the matches before acting.
+
+Compare the time of the pause with entries in `pnp_xhci_clusters`. A disconnect or reset near the incident gives you a specific lead. Sharing a controller by itself cannot explain why the pointer stopped.
+
+## Compare one change at a time
+
+Once the transfer finishes, try moving only the mouse or receiver to another port, if available. Recheck the controller mapping, then repeat a comparable transfer. Check whether pauses also occur with no transfer running.
+
+If a separate recording is justified, `mouse_diag_summary.json` reports `worst_active_mouse_gap_ms` and counts of gaps during activity. These describe the timing of input received by the recorder. Total delay from a physical movement to a visible frame requires other evidence.
+
+## Ask your AI agent
+
+> The pointer stops briefly during copies to my external SSD. Use SiliconForge to check the mouse or receiver, the drive and recent USB events. Show me which devices share a controller. Leave settings unchanged and ask before recording.
+
+## Keep in mind
+
+The optional kernel trace requires administrator access and can cancel a running Windows Performance Recorder session. Check for active recordings first. Review device paths in any report before sharing it.
+
+## Source code and documentation
+
+- [latency_diag.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/latency_diag.ps1)
+- [MouseDiagCollector.cs](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/assets/MouseDiagCollector.cs)
+- [UsbMouseDpc.wprp](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/assets/UsbMouseDpc.wprp)
+- [SKILL.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md)
+- [Microsoft · Windows Performance Recorder](https://learn.microsoft.com/en-us/windows-hardware/test/wpt/step-1--starting-and-stopping-a-recording-using-wpr)
+
+## Related reading
+
+- [How can I use an AI agent to optimize my Windows PC?](https://siliconforge.tech/guides/ai-pc-optimization/)
+- [Why does my game stutter even at high FPS?](https://siliconforge.tech/guides/game-stuttering/)
+- [How do I install SiliconForge?](https://siliconforge.tech/docs/installation/)
+
+---
+
+# Why do live quotes freeze when my VPN is on?
+
+[SiliconForge · v1.0.3](https://siliconforge.tech/guides/network-latency/)
+
+Start by checking whether the terminal still receives messages during the pause. SiliconForge can compare Windows network counters with the timing of the freeze. Confirming what happened to a specific WebSocket feed also requires evidence from the application.
+
+## Find the first missing update
+
+Note the time and time zone, the affected feed and whether other windows still refresh. If the terminal already records message arrival times, compare those with the last visible update.
+
+Suppose the chart stops moving while messages for that chart keep arriving. Check the terminal’s processing and display first. If arrivals also pause, investigate the connection and the source of the feed.
+
+## Compare two snapshots
+
+Ask your agent for a snapshot during normal activity and another just after a pause. In the `network` section of `audit_hardware.py`, compare the increases in `segments_sent` and `segments_retransmitted` separately for `tcp_ipv4` and `tcp_ipv6`.
+
+These counters cover the computer’s TCP traffic. A download can move them too. If the report says `low_sample`, the script has seen fewer than 500 sent segments for that protocol. Avoid drawing conclusions from that percentage alone.
+
+## Check what the VPN warning means
+
+In `latency_diag.ps1`, the `vpn_tunnels` list shows interface metrics, MTU and packet counters when available. The metric alone cannot tell you which route the terminal used.
+
+Compare the next pause with an equally long interval of normal use on the same connection. Note whether retransmissions repeatedly coincide with missing arrivals. If they do not, ask which application or provider timestamps would help isolate the delay.
+
+## Ask your AI agent
+
+> Use SiliconForge to investigate pauses in my quotes. Keep the VPN and terminal running. Read existing counters and logs only. Tell me what changed during each pause and what we still need to verify.
+
+## Keep in mind
+
+Keep live sessions intact. Do not restart an adapter, disconnect the VPN or apply a network profile during the investigation.
+
+## Source code and documentation
+
+- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py)
+- [latency_diag.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/latency_diag.ps1)
+- [windows-workload-latency.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/windows-workload-latency.md)
+- [Microsoft · netstat](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/netstat)
+
+## Related reading
+
+- [How can I use an AI agent to optimize my Windows PC?](https://siliconforge.tech/guides/ai-pc-optimization/)
+- [Why does my game stutter even at high FPS?](https://siliconforge.tech/guides/game-stuttering/)
+- [How do I install SiliconForge?](https://siliconforge.tech/docs/installation/)
+
+---
+
+# Why does my Windows PC restart under load?
+
+[SiliconForge · v1.0.3](https://siliconforge.tech/guides/pc-stability/)
+
+An unexpected restart under load has several possible causes. Start with the last moments before the restart, then compare them with the next Windows boot. SiliconForge can help distinguish events recorded before the failure from those Windows logged afterward.
+
+## Describe exactly what stopped
+
+Did the game close while Windows stayed open? Did the display go black while sound continued? Did you see the motherboard logo again? Record the time, activity and any message you could read. These details help distinguish an application failure from a full restart.
+
+Include recent changes such as a driver installation or a new memory profile. Give an approximate date if you do not know the exact version.
+
+## Check how far back the report goes
+
+The `check-whea` command in `stress_orchestrator.py` reads Windows hardware error events. It reports `last_boot_utc`, `whea_count_since_boot` and up to five recent Kernel-Power 41 timestamps in `recent_kernel_power_41`.
+
+A zero WHEA count after a reboot leaves the previous session unexamined. Ask the agent to check the System log around the original incident, with all times converted to the same time zone. Event 41 alone cannot identify a failed component.
+
+## Separate clues from conclusions
+
+If OCCT was already running, `parse-occt-crash` can read its saved results. Check `ended`, `whea_errors` and `non_core_errors`. An incomplete test leaves stability unresolved.
+
+Ask for the best-supported explanation, the strongest competing explanation and one observation that would distinguish them. If the incident never occurred during a test, keep the game timeline as the primary evidence.
+
+## Ask your AI agent
+
+> My PC restarted during a game. Use SiliconForge to review existing Windows events and any saved test reports. Show the timeline and rank the possible causes. Do not run tests or change settings.
+
+## Keep in mind
+
+Save your work before further checks. If the computer keeps restarting, avoid deliberately triggering another crash to collect a sample.
+
+## Source code and documentation
+
+- [stress_orchestrator.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/stress_orchestrator.py)
+- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py)
+- [overclocking-cpu-ram.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/overclocking-cpu-ram.md)
+- [Microsoft · Kernel-Power 41](https://learn.microsoft.com/en-us/troubleshoot/windows-client/performance/event-id-41-restart)
+
+## Related reading
+
+- [How can I make my PC quieter without slowing down my work?](https://siliconforge.tech/guides/quiet-pc/)
+- [What should I check after a BIOS update?](https://siliconforge.tech/guides/bios-settings/)
+- [How do I install SiliconForge?](https://siliconforge.tech/docs/installation/)
+
+---
+
+# How can I make my PC quieter without slowing down my work?
+
+[SiliconForge · v1.0.3](https://siliconforge.tech/guides/quiet-pc/)
+
+Start by matching the noise to a particular task and a change in fan speed. Then choose a performance measure that matters to you. SiliconForge can help compare the two and identify what to check before you change any settings.
+
+## Choose one repeatable task
+
+Use a familiar project with the same export settings. Note the time when the noise begins, whether it builds steadily or pulses, and how long the export takes. Include the delay until the system quiets down afterward.
+
+If the fan surges when opening a timeline but stays steady during exports, track these as two separate events. An average over the entire session can hide a brief surge.
+
+## Identify which readings are available
+
+On a compatible NVIDIA setup, `audit_hardware.py` can show a snapshot of temperature and power under `gpu.nvidia_smi`. The `telemetry` command in `gpu_nvidia_oc.py` can sample `temp_c`, `power_w`, `fan_rpm` and `throttle_reasons` when supported.
+
+Some unavailable readings can appear as zero. Ask whether the driver supplied valid data. A GPU fan reading cannot identify a case fan, measure sound levels or rule out another source of noise.
+
+## Decide what counts as an improvement
+
+Ask for a `DryRun` of the `QuietWorkstation` profile in `windows_optimizer.ps1`. Review which Windows settings it proposes and which it skips. That preview cannot predict how loud your PC will be.
+
+After any separately approved change, repeat the same export under similar conditions. Compare completion time, temperature, fan behavior and your impression from the same seat. Record any slowdown alongside the noise reduction.
+
+## Ask your AI agent
+
+> My PC gets loud during long video exports. Use SiliconForge to check existing readings, identify likely noise sources and explain how to compare noise with export time. Leave all settings alone.
+
+## Keep in mind
+
+Do not slow or stop fans as a diagnostic experiment. If the machine shuts down or reports a cooling fault, stop the workload and address the fault before testing again.
+
+## Source code and documentation
+
+- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py)
+- [gpu_nvidia_oc.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/gpu_nvidia_oc.py)
+- [windows_optimizer.ps1](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/windows_optimizer.ps1)
+- [SKILL.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md)
+- [NVIDIA · nvidia-smi](https://docs.nvidia.com/deploy/nvidia-smi/)
+
+## Related reading
+
+- [How can I use an AI agent to optimize my Windows PC?](https://siliconforge.tech/guides/ai-pc-optimization/)
+- [Why does my Windows PC restart under load?](https://siliconforge.tech/guides/pc-stability/)
+- [How do I install SiliconForge?](https://siliconforge.tech/docs/installation/)
+
+---
+
+# What should I check after a BIOS update?
+
+[SiliconForge · v1.0.3](https://siliconforge.tech/guides/bios-settings/)
+
+First confirm the exact motherboard and firmware version. Then check the features your everyday tasks depend on. SiliconForge can read the current Windows inventory and inspect compatible exported profiles offline, even if you want to keep every setting as it is.
+
+## Establish a reliable baseline
+
+In the `board_bios` section of `audit_hardware.py`, find `board_product` and `smbios_bios_ver`. Compare these with the board label and firmware screen. If you have a screenshot or export from before the update, record the build it came from.
+
+Without a previous record, the agent can document current settings and identify missing prerequisites. It cannot reconstruct exactly what the update changed.
+
+## If WSL2 stops working after a BIOS update
+
+Save the exact WSL2 error and the time it occurred. For example, error `0x80370102` can point to a missing virtualization prerequisite. Check whether Windows has Virtual Machine Platform enabled and whether hardware virtualization is available in the BIOS. A firmware update alone does not establish which requirement is missing.
+
+For a separate boot issue, the hardware audit records `pcie_refclk_locked` and `reason`. A split boot layout means the EFI partition and Windows may use different drives. If partition mapping is unavailable, treat the layout as unknown even if the flag is `false`.
+
+## Compare only compatible exports
+
+For supported ASUS `.CMO` or `.CMOS` files, `bios_cmo_tool.py` offers `inspect`, `verify-schema` and `diff`. Verify `board_name`, `build_token` and the correct slot for each file. A successful format check alone cannot establish compatibility across firmware versions.
+
+For unmatched exports, request a checklist of confirmed menu items. After any separately approved correction, verify that the original application can start and complete its usual task.
+
+## Ask your AI agent
+
+> After a BIOS update, my virtual machines stopped starting. Use SiliconForge to check board details, Windows boot layout and available exports. List verified differences and unknowns. Do not change settings or generate a profile.
+
+## Keep in mind
+
+Keep original exports untouched. Avoid importing profiles from another build or board. Never flash a modified firmware image or write raw settings into live UEFI storage.
+
+## Source code and documentation
+
+- [audit_hardware.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py)
+- [bios_cmo_tool.py](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/bios_cmo_tool.py)
+- [bios-uefi-rea-pipeline.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/bios-uefi-rea-pipeline.md)
+- [SKILL.md](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md)
+- [Microsoft · WSL](https://learn.microsoft.com/en-us/windows/wsl/troubleshooting)
+
+## Related reading
+
+- [How can I use an AI agent to optimize my Windows PC?](https://siliconforge.tech/guides/ai-pc-optimization/)
+- [Why does my Windows PC restart under load?](https://siliconforge.tech/guides/pc-stability/)
+- [How do I install SiliconForge?](https://siliconforge.tech/docs/installation/)

@@ -12,4 +12,136 @@
     <xhtml:link rel="alternate" hreflang="ru" href="https://siliconforge.tech/ru/"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://siliconforge.tech/"/>
   </url>
+  <url>
+    <loc>https://siliconforge.tech/guides/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://siliconforge.tech/guides/"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://siliconforge.tech/ru/guides/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://siliconforge.tech/guides/"/>
+  </url>
+  <url>
+    <loc>https://siliconforge.tech/ru/guides/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://siliconforge.tech/guides/"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://siliconforge.tech/ru/guides/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://siliconforge.tech/guides/"/>
+  </url>
+  <url>
+    <loc>https://siliconforge.tech/guides/ai-pc-optimization/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://siliconforge.tech/guides/ai-pc-optimization/"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://siliconforge.tech/ru/guides/ai-pc-optimization/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://siliconforge.tech/guides/ai-pc-optimization/"/>
+  </url>
+  <url>
+    <loc>https://siliconforge.tech/ru/guides/ai-pc-optimization/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://siliconforge.tech/guides/ai-pc-optimization/"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://siliconforge.tech/ru/guides/ai-pc-optimization/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://siliconforge.tech/guides/ai-pc-optimization/"/>
+  </url>
+  <url>
+    <loc>https://siliconforge.tech/guides/game-stuttering/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://siliconforge.tech/guides/game-stuttering/"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://siliconforge.tech/ru/guides/game-stuttering/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://siliconforge.tech/guides/game-stuttering/"/>
+  </url>
+  <url>
+    <loc>https://siliconforge.tech/ru/guides/game-stuttering/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://siliconforge.tech/guides/game-stuttering/"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://siliconforge.tech/ru/guides/game-stuttering/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://siliconforge.tech/guides/game-stuttering/"/>
+  </url>
+  <url>
+    <loc>https://siliconforge.tech/guides/input-lag/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://siliconforge.tech/guides/input-lag/"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://siliconforge.tech/ru/guides/input-lag/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://siliconforge.tech/guides/input-lag/"/>
+  </url>
+  <url>
+    <loc>https://siliconforge.tech/ru/guides/input-lag/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://siliconforge.tech/guides/input-lag/"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://siliconforge.tech/ru/guides/input-lag/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://siliconforge.tech/guides/input-lag/"/>
+  </url>
+  <url>
+    <loc>https://siliconforge.tech/guides/network-latency/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://siliconforge.tech/guides/network-latency/"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://siliconforge.tech/ru/guides/network-latency/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://siliconforge.tech/guides/network-latency/"/>
+  </url>
+  <url>
+    <loc>https://siliconforge.tech/ru/guides/network-latency/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://siliconforge.tech/guides/network-latency/"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://siliconforge.tech/ru/guides/network-latency/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://siliconforge.tech/guides/network-latency/"/>
+  </url>
+  <url>
+    <loc>https://siliconforge.tech/guides/pc-stability/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://siliconforge.tech/guides/pc-stability/"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://siliconforge.tech/ru/guides/pc-stability/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://siliconforge.tech/guides/pc-stability/"/>
+  </url>
+  <url>
+    <loc>https://siliconforge.tech/ru/guides/pc-stability/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://siliconforge.tech/guides/pc-stability/"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://siliconforge.tech/ru/guides/pc-stability/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://siliconforge.tech/guides/pc-stability/"/>
+  </url>
+  <url>
+    <loc>https://siliconforge.tech/guides/quiet-pc/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://siliconforge.tech/guides/quiet-pc/"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://siliconforge.tech/ru/guides/quiet-pc/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://siliconforge.tech/guides/quiet-pc/"/>
+  </url>
+  <url>
+    <loc>https://siliconforge.tech/ru/guides/quiet-pc/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://siliconforge.tech/guides/quiet-pc/"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://siliconforge.tech/ru/guides/quiet-pc/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://siliconforge.tech/guides/quiet-pc/"/>
+  </url>
+  <url>
+    <loc>https://siliconforge.tech/guides/bios-settings/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://siliconforge.tech/guides/bios-settings/"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://siliconforge.tech/ru/guides/bios-settings/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://siliconforge.tech/guides/bios-settings/"/>
+  </url>
+  <url>
+    <loc>https://siliconforge.tech/ru/guides/bios-settings/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://siliconforge.tech/guides/bios-settings/"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://siliconforge.tech/ru/guides/bios-settings/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://siliconforge.tech/guides/bios-settings/"/>
+  </url>
+  <url>
+    <loc>https://siliconforge.tech/docs/installation/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://siliconforge.tech/docs/installation/"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://siliconforge.tech/ru/docs/installation/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://siliconforge.tech/docs/installation/"/>
+  </url>
+  <url>
+    <loc>https://siliconforge.tech/ru/docs/installation/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://siliconforge.tech/docs/installation/"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://siliconforge.tech/ru/docs/installation/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://siliconforge.tech/docs/installation/"/>
+  </url>
+  <url>
+    <loc>https://siliconforge.tech/docs/compatibility/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://siliconforge.tech/docs/compatibility/"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://siliconforge.tech/ru/docs/compatibility/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://siliconforge.tech/docs/compatibility/"/>
+  </url>
+  <url>
+    <loc>https://siliconforge.tech/ru/docs/compatibility/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://siliconforge.tech/docs/compatibility/"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://siliconforge.tech/ru/docs/compatibility/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://siliconforge.tech/docs/compatibility/"/>
+  </url>
+  <url>
+    <loc>https://siliconforge.tech/docs/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://siliconforge.tech/docs/"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://siliconforge.tech/ru/docs/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://siliconforge.tech/docs/"/>
+  </url>
+  <url>
+    <loc>https://siliconforge.tech/ru/docs/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://siliconforge.tech/docs/"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://siliconforge.tech/ru/docs/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://siliconforge.tech/docs/"/>
+  </url>
 </urlset>

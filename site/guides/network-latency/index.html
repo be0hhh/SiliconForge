@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Why do live quotes freeze when my VPN is on? | SiliconForge</title>
+<meta name="description" content="Compare Windows TCP counters, VPN settings and terminal timestamps to narrow down a stalled WebSocket feed without interrupting the session.">
+<meta name="theme-color" content="#efeee9">
+<link rel="canonical" href="https://siliconforge.tech/guides/network-latency/">
+<link rel="alternate" hreflang="en" href="https://siliconforge.tech/guides/network-latency/">
+<link rel="alternate" hreflang="ru" href="https://siliconforge.tech/ru/guides/network-latency/">
+<link rel="alternate" hreflang="x-default" href="https://siliconforge.tech/guides/network-latency/">
+<link rel="alternate" type="text/markdown" href="https://siliconforge.tech/guides/network-latency/index.md">
+<link rel="describedby" type="text/plain" href="https://siliconforge.tech/llms.txt">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Why do live quotes freeze when my VPN is on? | SiliconForge">
+<meta property="og:description" content="Compare Windows TCP counters, VPN settings and terminal timestamps to narrow down a stalled WebSocket feed without interrupting the session.">
+<meta property="og:site_name" content="SiliconForge">
+<meta property="og:url" content="https://siliconforge.tech/guides/network-latency/">
+<meta property="og:locale" content="en_US">
+<meta property="og:image" content="https://siliconforge.tech/brand/social.png">
+<meta property="og:image:alt" content="One skill. Your entire PC.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Why do live quotes freeze when my VPN is on? | SiliconForge">
+<meta name="twitter:description" content="Compare Windows TCP counters, VPN settings and terminal timestamps to narrow down a stalled WebSocket feed without interrupting the session.">
+<meta name="twitter:image" content="https://siliconforge.tech/brand/social.png">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.png" sizes="64x64" type="image/png">
+<link rel="stylesheet" href="/page.css?v=5">
+<link rel="stylesheet" href="/guide.css">
+<script src="/guide.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": "https://siliconforge.tech/#website",
+      "url": "https://siliconforge.tech/",
+      "name": "SiliconForge",
+      "inLanguage": [
+        "en",
+        "ru"
+      ],
+      "mainEntity": {
+        "@id": "https://siliconforge.tech/#skill"
+      }
+    },
+    {
+      "@type": "SoftwareSourceCode",
+      "@id": "https://siliconforge.tech/#skill",
+      "name": "SiliconForge",
+      "alternateName": "silicon-forge",
+      "url": "https://siliconforge.tech/",
+      "codeRepository": "https://github.com/decoded-brain/SiliconForge",
+      "version": "1.0.3",
+      "license": "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/LICENSE",
+      "programmingLanguage": [
+        "Python",
+        "PowerShell"
+      ],
+      "description": "An open-source AI agent skill to diagnose and tune Windows 10 and 11 x64 PCs."
+    },
+    {
+      "@type": "WebPage",
+      "@id": "https://siliconforge.tech/guides/network-latency/#page",
+      "url": "https://siliconforge.tech/guides/network-latency/",
+      "name": "Why do live quotes freeze when my VPN is on?",
+      "description": "Compare Windows TCP counters, VPN settings and terminal timestamps to narrow down a stalled WebSocket feed without interrupting the session.",
+      "inLanguage": "en",
+      "isPartOf": {
+        "@id": "https://siliconforge.tech/#website"
+      },
+      "about": {
+        "@id": "https://siliconforge.tech/#skill"
+      },
+      "breadcrumb": {
+        "@id": "https://siliconforge.tech/guides/network-latency/#trail"
+      },
+      "mainEntity": {
+        "@id": "https://siliconforge.tech/guides/network-latency/#article"
+      }
+    },
+    {
+      "@type": "BreadcrumbList",
+      "@id": "https://siliconforge.tech/guides/network-latency/#trail",
+      "itemListElement": [
+        {
+          "@type": "ListItem",
+          "position": 1,
+          "name": "SiliconForge",
+          "item": "https://siliconforge.tech/"
+        },
+        {
+          "@type": "ListItem",
+          "position": 2,
+          "name": "Guides",
+          "item": "https://siliconforge.tech/guides/"
+        },
+        {
+          "@type": "ListItem",
+          "position": 3,
+          "name": "Why do live quotes freeze when my VPN is on?",
+          "item": "https://siliconforge.tech/guides/network-latency/"
+        }
+      ]
+    },
+    {
+      "@type": "TechArticle",
+      "@id": "https://siliconforge.tech/guides/network-latency/#article",
+      "headline": "Why do live quotes freeze when my VPN is on?",
+      "mainEntityOfPage": {
+        "@id": "https://siliconforge.tech/guides/network-latency/#page"
+      },
+      "inLanguage": "en",
+      "about": {
+        "@id": "https://siliconforge.tech/#skill"
+      },
+      "description": "Compare Windows TCP counters, VPN settings and terminal timestamps to narrow down a stalled WebSocket feed without interrupting the session.",
+      "citation": [
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/latency_diag.ps1",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/windows-workload-latency.md",
+        "https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/netstat"
+      ]
+    }
+  ]
+}
+</script>
+</head>
+<body class="manual" id="start">
+<a class="skip" href="#main">Skip to content</a>
+<header class="page">
+  <a class="word" href="/"><img src="/lockup.svg" width="254" height="32" alt="SiliconForge"></a>
+  <div class="go"><a href="https://github.com/decoded-brain/SiliconForge">GitHub</a><a class="language" href="/ru/guides/network-latency/" lang="ru" hreflang="ru">RU</a></div>
+</header>
+<main id="main" class="page">
+  <nav aria-label="Breadcrumb"><a href="/">SiliconForge</a> / <a href="/guides/">Guides</a> / VPN and quote delays</nav>
+  <article>
+    <div class="lead">
+      <div><h1>Why do live quotes freeze when my VPN is on?</h1><p>Start by checking whether the terminal still receives messages during the pause. SiliconForge can compare Windows network counters with the timing of the freeze. Confirming what happened to a specific WebSocket feed also requires evidence from the application.</p></div>
+      <img class="plate" src="/brand/tools.webp" alt="Diagnostics panel SiliconForge" width="960" height="680">
+    </div>
+    <div class="chapter">
+      <aside>
+        <h2>Ask your AI agent</h2>
+        <blockquote>Use SiliconForge to investigate pauses in my quotes. Keep the VPN and terminal running. Read existing counters and logs only. Tell me what changed during each pause and what we still need to verify.</blockquote>
+        <button class="action" type="button" hidden>Copy request</button>
+        <span role="status"></span>
+        <a href="/?case=network#cases">More examples ↗</a>
+      </aside>
+      <div class="prose">
+        <section id="step-1"><h2>Find the first missing update</h2><p>Note the time and time zone, the affected feed and whether other windows still refresh. If the terminal already records message arrival times, compare those with the last visible update.</p><p>Suppose the chart stops moving while messages for that chart keep arriving. Check the terminal’s processing and display first. If arrivals also pause, investigate the connection and the source of the feed.</p></section> <section id="step-2"><h2>Compare two snapshots</h2><p>Ask your agent for a snapshot during normal activity and another just after a pause. In the <code>network</code> section of <code>audit_hardware.py</code>, compare the increases in <code>segments_sent</code> and <code>segments_retransmitted</code> separately for <code>tcp_ipv4</code> and <code>tcp_ipv6</code>.</p><p>These counters cover the computer’s TCP traffic. A download can move them too. If the report says <code>low_sample</code>, the script has seen fewer than 500 sent segments for that protocol. Avoid drawing conclusions from that percentage alone.</p></section> <section id="step-3"><h2>Check what the VPN warning means</h2><p>In <code>latency_diag.ps1</code>, the <code>vpn_tunnels</code> list shows interface metrics, MTU and packet counters when available. The metric alone cannot tell you which route the terminal used.</p><p>Compare the next pause with an equally long interval of normal use on the same connection. Note whether retransmissions repeatedly coincide with missing arrivals. If they do not, ask which application or provider timestamps would help isolate the delay.</p></section>
+        <section id="limits"><h2>Keep in mind</h2><p>Keep live sessions intact. Do not restart an adapter, disconnect the VPN or apply a network profile during the investigation.</p></section>
+        <section class="sources" id="sources"><h2>Source code and documentation</h2>
+        <p><a href="https://github.com/decoded-brain/SiliconForge/releases/tag/v1.0.3">SiliconForge v1.0.3</a> · <a href="https://github.com/decoded-brain/SiliconForge">decoded-brain/SiliconForge</a></p>
+        <ul><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py">audit_hardware.py</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/latency_diag.ps1">latency_diag.ps1</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/windows-workload-latency.md">windows-workload-latency.md</a></li><li><a href="https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/netstat">Microsoft · netstat</a></li></ul></section>
+      </div>
+    </div>
+    <section class="more"><h2>Related reading</h2><a href="/guides/ai-pc-optimization/">Whole-PC optimization</a><a href="/guides/game-stuttering/">Game stutter</a><a href="/docs/installation/">Installation</a></section>
+  </article>
+</main>
+<footer class="page">
+  <a href="/guides/">Guides</a>
+  <a href="/docs/installation/">Install</a>
+  <a href="/docs/compatibility/">Compatibility</a>
+  <a href="/docs/">Updates and recovery</a>
+  <a href="/guides/network-latency/index.md">Markdown</a>
+  <a href="#start">Top ↑</a>
+</footer>
+</body>
+</html>

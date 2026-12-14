@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Почему при включённом VPN замирают котировки? | SiliconForge</title>
+<meta name="description" content="Как сопоставить счётчики TCP в Windows, данные VPN и журнал терминала, чтобы разобраться в задержках WebSocket без разрыва соединения.">
+<meta name="theme-color" content="#efeee9">
+<link rel="canonical" href="https://siliconforge.tech/ru/guides/network-latency/">
+<link rel="alternate" hreflang="en" href="https://siliconforge.tech/guides/network-latency/">
+<link rel="alternate" hreflang="ru" href="https://siliconforge.tech/ru/guides/network-latency/">
+<link rel="alternate" hreflang="x-default" href="https://siliconforge.tech/guides/network-latency/">
+<link rel="alternate" type="text/markdown" href="https://siliconforge.tech/ru/guides/network-latency/index.md">
+<link rel="describedby" type="text/plain" href="https://siliconforge.tech/ru/llms.txt">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Почему при включённом VPN замирают котировки? | SiliconForge">
+<meta property="og:description" content="Как сопоставить счётчики TCP в Windows, данные VPN и журнал терминала, чтобы разобраться в задержках WebSocket без разрыва соединения.">
+<meta property="og:site_name" content="SiliconForge">
+<meta property="og:url" content="https://siliconforge.tech/ru/guides/network-latency/">
+<meta property="og:locale" content="ru_RU">
+<meta property="og:image" content="https://siliconforge.tech/brand/social-ru.png">
+<meta property="og:image:alt" content="Один навык. Весь ПК.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Почему при включённом VPN замирают котировки? | SiliconForge">
+<meta name="twitter:description" content="Как сопоставить счётчики TCP в Windows, данные VPN и журнал терминала, чтобы разобраться в задержках WebSocket без разрыва соединения.">
+<meta name="twitter:image" content="https://siliconforge.tech/brand/social-ru.png">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.png" sizes="64x64" type="image/png">
+<link rel="stylesheet" href="/page.css?v=5">
+<link rel="stylesheet" href="/guide.css">
+<script src="/guide.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": "https://siliconforge.tech/#website",
+      "url": "https://siliconforge.tech/",
+      "name": "SiliconForge",
+      "inLanguage": [
+        "en",
+        "ru"
+      ],
+      "mainEntity": {
+        "@id": "https://siliconforge.tech/#skill"
+      }
+    },
+    {
+      "@type": "SoftwareSourceCode",
+      "@id": "https://siliconforge.tech/#skill",
+      "name": "SiliconForge",
+      "alternateName": "silicon-forge",
+      "url": "https://siliconforge.tech/",
+      "codeRepository": "https://github.com/decoded-brain/SiliconForge",
+      "version": "1.0.3",
+      "license": "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/LICENSE",
+      "programmingLanguage": [
+        "Python",
+        "PowerShell"
+      ],
+      "description": "Открытый навык для ИИ-агентов, который помогает проверять и настраивать ПК с Windows 10 и 11 x64."
+    },
+    {
+      "@type": "WebPage",
+      "@id": "https://siliconforge.tech/ru/guides/network-latency/#page",
+      "url": "https://siliconforge.tech/ru/guides/network-latency/",
+      "name": "Почему при включённом VPN замирают котировки?",
+      "description": "Как сопоставить счётчики TCP в Windows, данные VPN и журнал терминала, чтобы разобраться в задержках WebSocket без разрыва соединения.",
+      "inLanguage": "ru",
+      "isPartOf": {
+        "@id": "https://siliconforge.tech/#website"
+      },
+      "about": {
+        "@id": "https://siliconforge.tech/#skill"
+      },
+      "breadcrumb": {
+        "@id": "https://siliconforge.tech/ru/guides/network-latency/#trail"
+      },
+      "mainEntity": {
+        "@id": "https://siliconforge.tech/ru/guides/network-latency/#article"
+      }
+    },
+    {
+      "@type": "BreadcrumbList",
+      "@id": "https://siliconforge.tech/ru/guides/network-latency/#trail",
+      "itemListElement": [
+        {
+          "@type": "ListItem",
+          "position": 1,
+          "name": "SiliconForge",
+          "item": "https://siliconforge.tech/ru/"
+        },
+        {
+          "@type": "ListItem",
+          "position": 2,
+          "name": "Руководства",
+          "item": "https://siliconforge.tech/ru/guides/"
+        },
+        {
+          "@type": "ListItem",
+          "position": 3,
+          "name": "Почему при включённом VPN замирают котировки?",
+          "item": "https://siliconforge.tech/ru/guides/network-latency/"
+        }
+      ]
+    },
+    {
+      "@type": "TechArticle",
+      "@id": "https://siliconforge.tech/ru/guides/network-latency/#article",
+      "headline": "Почему при включённом VPN замирают котировки?",
+      "mainEntityOfPage": {
+        "@id": "https://siliconforge.tech/ru/guides/network-latency/#page"
+      },
+      "inLanguage": "ru",
+      "about": {
+        "@id": "https://siliconforge.tech/#skill"
+      },
+      "description": "Как сопоставить счётчики TCP в Windows, данные VPN и журнал терминала, чтобы разобраться в задержках WebSocket без разрыва соединения.",
+      "citation": [
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/latency_diag.ps1",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/windows-workload-latency.md",
+        "https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/netstat"
+      ]
+    }
+  ]
+}
+</script>
+</head>
+<body class="manual" id="start">
+<a class="skip" href="#main">К содержанию</a>
+<header class="page">
+  <a class="word" href="/ru/"><img src="/lockup.svg" width="254" height="32" alt="SiliconForge"></a>
+  <div class="go"><a href="https://github.com/decoded-brain/SiliconForge">GitHub</a><a class="language" href="/guides/network-latency/" lang="en" hreflang="en">EN</a></div>
+</header>
+<main id="main" class="page">
+  <nav aria-label="Путь к странице"><a href="/ru/">SiliconForge</a> / <a href="/ru/guides/">Руководства</a> / VPN и задержки котировок</nav>
+  <article>
+    <div class="lead">
+      <div><h1>Почему при включённом VPN замирают котировки?</h1><p>Сначала выясните, получает ли терминал новые сообщения в момент, когда котировки на экране замирают. SiliconForge поможет сопоставить время паузы с сетевыми счётчиками Windows. Чтобы проверить конкретное соединение WebSocket, понадобятся и данные приложения.</p></div>
+      <img class="plate" src="/brand/tools.webp" alt="Панель диагностики SiliconForge" width="960" height="680">
+    </div>
+    <div class="chapter">
+      <aside>
+        <h2>Запрос для ИИ-агента</h2>
+        <blockquote>Проверь через SiliconForge, почему иногда замирают котировки. Оставь VPN и терминал включёнными. Используй только имеющиеся счётчики и журналы. Покажи, что изменилось во время паузы и каких данных ещё не хватает.</blockquote>
+        <button class="action" type="button" hidden>Скопировать запрос</button>
+        <span role="status"></span>
+        <a href="/ru/?case=network#cases">Другие примеры ↗</a>
+      </aside>
+      <div class="prose">
+        <section id="step-1"><h2>Найдите момент задержки</h2><p>Запишите время с часовым поясом, какой поток данных задержался и продолжали ли обновляться другие окна. Если терминал уже ведёт журнал входящих сообщений, сравните время их получения с последним обновлением на экране.</p><p>Допустим, график замер, а сообщения для этого графика продолжают поступать. Сначала проверьте обработку и отрисовку данных в терминале. Если прервался и приём сообщений, стоит проверить соединение и источник котировок.</p></section> <section id="step-2"><h2>Сравните два снимка счётчиков</h2><p>Попросите агента снять показания при обычной работе и сразу после паузы. В разделе <code>network</code> отчёта <code>audit_hardware.py</code> сравните прирост <code>segments_sent</code> и <code>segments_retransmitted</code> отдельно для <code>tcp_ipv4</code> и <code>tcp_ipv6</code>.</p><p>Это общие счётчики TCP на компьютере. На них влияет даже фоновая загрузка файла. Статус <code>low_sample</code> означает, что скрипт увидел меньше 500 отправленных сегментов по этому протоколу. Одного процента повторных передач для вывода мало.</p></section> <section id="step-3"><h2>Разберите предупреждение о VPN</h2><p>Список <code>vpn_tunnels</code> в отчёте <code>latency_diag.ps1</code> показывает доступные метрики интерфейсов, MTU и счётчики пакетов. По одной метрике нельзя установить, каким маршрутом шёл трафик терминала.</p><p>Сопоставьте следующую паузу с таким же по длительности отрезком обычной работы при том же подключении. Проверьте, совпадает ли рост повторных передач с перерывами в получении сообщений. Если связи нет, выясните, какие отметки времени можно получить от терминала или поставщика данных.</p></section>
+        <section id="limits"><h2>Что учесть</h2><p>Во время работы терминала не перезапускайте сетевой адаптер, не отключайте VPN и не применяйте профиль настройки сети.</p></section>
+        <section class="sources" id="sources"><h2>Исходный код и документация</h2>
+        <p><a href="https://github.com/decoded-brain/SiliconForge/releases/tag/v1.0.3">SiliconForge v1.0.3</a> · <a href="https://github.com/decoded-brain/SiliconForge">decoded-brain/SiliconForge</a></p>
+        <ul><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py">audit_hardware.py</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/latency_diag.ps1">latency_diag.ps1</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/windows-workload-latency.md">windows-workload-latency.md</a></li><li><a href="https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/netstat">Microsoft · netstat</a></li></ul></section>
+      </div>
+    </div>
+    <section class="more"><h2>По теме</h2><a href="/ru/guides/ai-pc-optimization/">Настройка всего ПК</a><a href="/ru/guides/game-stuttering/">Рывки в играх</a><a href="/ru/docs/installation/">Установка</a></section>
+  </article>
+</main>
+<footer class="page">
+  <a href="/ru/guides/">Руководства</a>
+  <a href="/ru/docs/installation/">Установка</a>
+  <a href="/ru/docs/compatibility/">Совместимость</a>
+  <a href="/ru/docs/">Обновления и откат</a>
+  <a href="/ru/guides/network-latency/index.md">Markdown</a>
+  <a href="#start">Наверх ↑</a>
+</footer>
+</body>
+</html>

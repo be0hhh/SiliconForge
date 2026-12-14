@@ -1,0 +1,33 @@
+# SiliconForge
+
+> SiliconForge is an open-source AI agent skill for diagnosing and tuning a Windows PC. The website itself does not scan the computer.
+
+Windows 10 / 11 x64 · Python 3 · PowerShell 5.1 / 7+ · v1.0.3
+
+## Documentation
+
+- [Overview and examples](https://siliconforge.tech/index.md)
+- [How do I install SiliconForge?](https://siliconforge.tech/docs/installation/index.md)
+- [Will SiliconForge work on my PC?](https://siliconforge.tech/docs/compatibility/index.md)
+- [What can SiliconForge change on my PC?](https://siliconforge.tech/docs/index.md)
+
+## Troubleshooting
+
+- [How can I use an AI agent to optimize my Windows PC?](https://siliconforge.tech/guides/ai-pc-optimization/index.md)
+- [Why does my game stutter even at high FPS?](https://siliconforge.tech/guides/game-stuttering/index.md)
+- [Why does my mouse freeze when I copy files to a USB drive?](https://siliconforge.tech/guides/input-lag/index.md)
+- [Why do live quotes freeze when my VPN is on?](https://siliconforge.tech/guides/network-latency/index.md)
+- [Why does my Windows PC restart under load?](https://siliconforge.tech/guides/pc-stability/index.md)
+- [How can I make my PC quieter without slowing down my work?](https://siliconforge.tech/guides/quiet-pc/index.md)
+- [What should I check after a BIOS update?](https://siliconforge.tech/guides/bios-settings/index.md)
+
+## Sources
+
+- [GitHub · decoded-brain/SiliconForge](https://github.com/decoded-brain/SiliconForge)
+- [SKILL.md · v1.0.3](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/SKILL.md)
+- [MIT](https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/LICENSE)
+
+## Optional
+
+- [All articles in one file](https://siliconforge.tech/llms-full.txt)
+- [Русский](https://siliconforge.tech/ru/llms.txt)

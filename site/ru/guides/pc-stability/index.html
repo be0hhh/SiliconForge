@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Почему компьютер с Windows перезагружается под нагрузкой? | SiliconForge</title>
+<meta name="description" content="Как сопоставить записи Windows и сохранённые результаты OCCT, разобраться в событии Kernel-Power 41 и правильно прочитать счётчик WHEA.">
+<meta name="theme-color" content="#efeee9">
+<link rel="canonical" href="https://siliconforge.tech/ru/guides/pc-stability/">
+<link rel="alternate" hreflang="en" href="https://siliconforge.tech/guides/pc-stability/">
+<link rel="alternate" hreflang="ru" href="https://siliconforge.tech/ru/guides/pc-stability/">
+<link rel="alternate" hreflang="x-default" href="https://siliconforge.tech/guides/pc-stability/">
+<link rel="alternate" type="text/markdown" href="https://siliconforge.tech/ru/guides/pc-stability/index.md">
+<link rel="describedby" type="text/plain" href="https://siliconforge.tech/ru/llms.txt">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Почему компьютер с Windows перезагружается под нагрузкой? | SiliconForge">
+<meta property="og:description" content="Как сопоставить записи Windows и сохранённые результаты OCCT, разобраться в событии Kernel-Power 41 и правильно прочитать счётчик WHEA.">
+<meta property="og:site_name" content="SiliconForge">
+<meta property="og:url" content="https://siliconforge.tech/ru/guides/pc-stability/">
+<meta property="og:locale" content="ru_RU">
+<meta property="og:image" content="https://siliconforge.tech/brand/social-ru.png">
+<meta property="og:image:alt" content="Один навык. Весь ПК.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Почему компьютер с Windows перезагружается под нагрузкой? | SiliconForge">
+<meta name="twitter:description" content="Как сопоставить записи Windows и сохранённые результаты OCCT, разобраться в событии Kernel-Power 41 и правильно прочитать счётчик WHEA.">
+<meta name="twitter:image" content="https://siliconforge.tech/brand/social-ru.png">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.png" sizes="64x64" type="image/png">
+<link rel="stylesheet" href="/page.css?v=5">
+<link rel="stylesheet" href="/guide.css">
+<script src="/guide.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": "https://siliconforge.tech/#website",
+      "url": "https://siliconforge.tech/",
+      "name": "SiliconForge",
+      "inLanguage": [
+        "en",
+        "ru"
+      ],
+      "mainEntity": {
+        "@id": "https://siliconforge.tech/#skill"
+      }
+    },
+    {
+      "@type": "SoftwareSourceCode",
+      "@id": "https://siliconforge.tech/#skill",
+      "name": "SiliconForge",
+      "alternateName": "silicon-forge",
+      "url": "https://siliconforge.tech/",
+      "codeRepository": "https://github.com/decoded-brain/SiliconForge",
+      "version": "1.0.3",
+      "license": "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/LICENSE",
+      "programmingLanguage": [
+        "Python",
+        "PowerShell"
+      ],
+      "description": "Открытый навык для ИИ-агентов, который помогает проверять и настраивать ПК с Windows 10 и 11 x64."
+    },
+    {
+      "@type": "WebPage",
+      "@id": "https://siliconforge.tech/ru/guides/pc-stability/#page",
+      "url": "https://siliconforge.tech/ru/guides/pc-stability/",
+      "name": "Почему компьютер с Windows перезагружается под нагрузкой?",
+      "description": "Как сопоставить записи Windows и сохранённые результаты OCCT, разобраться в событии Kernel-Power 41 и правильно прочитать счётчик WHEA.",
+      "inLanguage": "ru",
+      "isPartOf": {
+        "@id": "https://siliconforge.tech/#website"
+      },
+      "about": {
+        "@id": "https://siliconforge.tech/#skill"
+      },
+      "breadcrumb": {
+        "@id": "https://siliconforge.tech/ru/guides/pc-stability/#trail"
+      },
+      "mainEntity": {
+        "@id": "https://siliconforge.tech/ru/guides/pc-stability/#article"
+      }
+    },
+    {
+      "@type": "BreadcrumbList",
+      "@id": "https://siliconforge.tech/ru/guides/pc-stability/#trail",
+      "itemListElement": [
+        {
+          "@type": "ListItem",
+          "position": 1,
+          "name": "SiliconForge",
+          "item": "https://siliconforge.tech/ru/"
+        },
+        {
+          "@type": "ListItem",
+          "position": 2,
+          "name": "Руководства",
+          "item": "https://siliconforge.tech/ru/guides/"
+        },
+        {
+          "@type": "ListItem",
+          "position": 3,
+          "name": "Почему компьютер с Windows перезагружается под нагрузкой?",
+          "item": "https://siliconforge.tech/ru/guides/pc-stability/"
+        }
+      ]
+    },
+    {
+      "@type": "TechArticle",
+      "@id": "https://siliconforge.tech/ru/guides/pc-stability/#article",
+      "headline": "Почему компьютер с Windows перезагружается под нагрузкой?",
+      "mainEntityOfPage": {
+        "@id": "https://siliconforge.tech/ru/guides/pc-stability/#page"
+      },
+      "inLanguage": "ru",
+      "about": {
+        "@id": "https://siliconforge.tech/#skill"
+      },
+      "description": "Как сопоставить записи Windows и сохранённые результаты OCCT, разобраться в событии Kernel-Power 41 и правильно прочитать счётчик WHEA.",
+      "citation": [
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/stress_orchestrator.py",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py",
+        "https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/overclocking-cpu-ram.md",
+        "https://learn.microsoft.com/en-us/troubleshoot/windows-client/performance/event-id-41-restart"
+      ]
+    }
+  ]
+}
+</script>
+</head>
+<body class="manual" id="start">
+<a class="skip" href="#main">К содержанию</a>
+<header class="page">
+  <a class="word" href="/ru/"><img src="/lockup.svg" width="254" height="32" alt="SiliconForge"></a>
+  <div class="go"><a href="https://github.com/decoded-brain/SiliconForge">GitHub</a><a class="language" href="/guides/pc-stability/" lang="en" hreflang="en">EN</a></div>
+</header>
+<main id="main" class="page">
+  <nav aria-label="Путь к странице"><a href="/ru/">SiliconForge</a> / <a href="/ru/guides/">Руководства</a> / Сбои и перезагрузки</nav>
+  <article>
+    <div class="lead">
+      <div><h1>Почему компьютер с Windows перезагружается под нагрузкой?</h1><p>Начните с того, что происходило в последние минуты перед перезагрузкой, и сопоставьте это с моментом следующего запуска Windows. SiliconForge поможет отделить записи, которые появились до сбоя, от событий, которые система зарегистрировала уже после него.</p></div>
+      <img class="plate" src="/brand/plan.webp" alt="План действий SiliconForge" width="960" height="680">
+    </div>
+    <div class="chapter">
+      <aside>
+        <h2>Запрос для ИИ-агента</h2>
+        <blockquote>Во время игры компьютер перезагрузился. Проверь через SiliconForge имеющиеся события Windows и сохранённые отчёты тестов. Покажи хронологию и обоснуй возможные причины. Ничего не меняй и не запускай тесты.</blockquote>
+        <button class="action" type="button" hidden>Скопировать запрос</button>
+        <span role="status"></span>
+        <a href="/ru/?case=stability#cases">Другие примеры ↗</a>
+      </aside>
+      <div class="prose">
+        <section id="step-1"><h2>Уточните, что именно перестало работать</h2><p>Игра закрылась, а рабочий стол остался доступен? Экран погас, но звук продолжал идти? Снова появился логотип материнской платы? Запишите время, задачу и текст ошибки, если успели его прочитать. Эти детали помогут отличить сбой приложения от перезагрузки всего ПК.</p><p>Укажите, что менялось в последнее время. Вспомните, когда обновляли драйвер или выбирали другой профиль памяти. Если точная версия неизвестна, подойдёт примерная дата.</p></section> <section id="step-2"><h2>Проверьте, какой период охватывает отчёт</h2><p>Команда <code>check-whea</code> в <code>stress_orchestrator.py</code> читает записи об аппаратных ошибках Windows. В отчёте есть время загрузки <code>last_boot_utc</code>, счётчик <code>whea_count_since_boot</code> и до пяти последних отметок Kernel-Power 41 в <code>recent_kernel_power_41</code>.</p><p>Нулевое значение WHEA после перезагрузки ничего не говорит о предыдущем сеансе. Попросите агента проверить системный журнал за время исходного сбоя и привести отметки к одному часовому поясу. По событию 41 нельзя определить, какой компонент вышел из строя.</p></section> <section id="step-3"><h2>Оцените, что доказывают собранные данные</h2><p>Если в момент сбоя уже работал OCCT, команда <code>parse-occt-crash</code> может разобрать сохранённый отчёт. Посмотрите поля <code>ended</code>, <code>whea_errors</code> и <code>non_core_errors</code>. Прерванный тест не подтверждает стабильность.</p><p>Попросите агента назвать две наиболее вероятные причины и одно наблюдение, которое позволит их различить. Если сбой встречался только в игре, начните с событий именно этого игрового сеанса.</p></section>
+        <section id="limits"><h2>Что учесть</h2><p>Перед дальнейшей проверкой сохраните работу. Если перезагрузки повторяются, не пытайтесь специально вызвать ещё один сбой ради записи в журнале.</p></section>
+        <section class="sources" id="sources"><h2>Исходный код и документация</h2>
+        <p><a href="https://github.com/decoded-brain/SiliconForge/releases/tag/v1.0.3">SiliconForge v1.0.3</a> · <a href="https://github.com/decoded-brain/SiliconForge">decoded-brain/SiliconForge</a></p>
+        <ul><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/stress_orchestrator.py">stress_orchestrator.py</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/scripts/audit_hardware.py">audit_hardware.py</a></li><li><a href="https://github.com/decoded-brain/SiliconForge/blob/v1.0.3/skills/silicon-forge/references/overclocking-cpu-ram.md">overclocking-cpu-ram.md</a></li><li><a href="https://learn.microsoft.com/en-us/troubleshoot/windows-client/performance/event-id-41-restart">Microsoft · Kernel-Power 41</a></li></ul></section>
+      </div>
+    </div>
+    <section class="more"><h2>По теме</h2><a href="/ru/guides/quiet-pc/">Нагрев и шум</a><a href="/ru/guides/bios-settings/">Настройки BIOS</a><a href="/ru/docs/installation/">Установка</a></section>
+  </article>
+</main>
+<footer class="page">
+  <a href="/ru/guides/">Руководства</a>
+  <a href="/ru/docs/installation/">Установка</a>
+  <a href="/ru/docs/compatibility/">Совместимость</a>
+  <a href="/ru/docs/">Обновления и откат</a>
+  <a href="/ru/guides/pc-stability/index.md">Markdown</a>
+  <a href="#start">Наверх ↑</a>
+</footer>
+</body>
+</html>
