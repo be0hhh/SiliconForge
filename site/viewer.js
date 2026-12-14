@@ -316,37 +316,41 @@
     }
     slider.value = Math.round(state[2] * 100)
   }
-  let wheelTarget = null
+  let wheelSpace = null
   function stopMotion() {
     cancelAnimationFrame(frame)
     cancelAnimationFrame(scrollFrame)
     scrollFrame = 0
-    wheelTarget = null
+    wheelSpace = null
   }
-  function animate(next, duration = 620, wheel = null) {
+  function animate(next, duration = 620) {
     stopMotion()
-    if (!model && !wheel) {
+    if (!model) {
       state = next
       draw()
       sync()
       return
     }
-    wheelTarget = wheel
     const start = performance.now(),
       from = state.slice()
     function tick(now) {
       const t = !motionEnabled ? 1 : clamp((now - start) / duration, 0, 1)
-      const alpha = wheel ? smoothstep(t) : 1 - (1 - t) ** 4 * (1 + 4 * t)
+      const alpha = 1 - (1 - t) ** 4 * (1 + 4 * t)
       state = next.map((v, i) => from[i] + (v - from[i]) * alpha)
       draw()
       if (t < 1) frame = requestAnimationFrame(tick)
       else {
-        wheelTarget = null
         state = next
         sync()
       }
     }
     tick(start)
+  }
+  // A manual orbit can leave the azimuth several turns from the scroll path.
+  function nearestTurn(target) {
+    const delta = state[0] - target
+    if (Math.abs(delta) > Math.PI)
+      state[0] = target + Math.atan2(Math.sin(delta), Math.cos(delta))
   }
   function select(index, move = true) {
     if (requestLink.isConnected) toolNote.textContent = toolDescription
@@ -373,16 +377,14 @@
     notes.forEach((n, i) => (n.hidden = i !== index + 1))
     marks.forEach((m, i) => m.setAttribute('aria-pressed', String(index === i)))
     if (move) {
-      // Take the shortest orbit back to the cartridge's front face.
-      let a = initial.slice()
-      if (Math.abs(state[0] - 0.61) > Math.PI)
-        state[0] = 0.61 + Math.atan2(Math.sin(state[0] - 0.61), Math.cos(state[0] - 0.61))
+      const a = initial.slice()
       if (index >= 0) {
         a[0] = [0.47, 0.75, 0.33, 0.88][index]
         a[1] = isolated ? 0.91 : [0.39, 0.36, 0.42, 0.53][index]
         a[3] = 1.012
         a[4] = [0.1, 0.04, -0.04, -0.09][index]
       }
+      nearestTurn(a[0])
       if (index < 0 && !dialog.open && motionEnabled) followScroll()
       else animate(a)
     }
@@ -700,45 +702,30 @@
     ]
   }
   function pose() {
-    const travel = releaseAt - pinAt
     const start = pinAt * 0.55
-    const finish = pinAt + travel * 0.84
-    return assemblyPose(1 - clamp((window.scrollY - start) / (finish - start), 0, 1))
+    return assemblyPose(1 - clamp((window.scrollY - start) / (releaseAt - start), 0, 1))
   }
-  // One vertical wheel gesture moves between the two end stops. Leave native
-  // scrolling alone outside the pinned frame, including forms in #cases.
-  function onWheel(event) {
+  // The page uses native scroll. Only the full-screen viewer needs to convert
+  // wheel movement to slider travel. Accumulate input even between frames.
+  dialog.addEventListener('wheel', (event) => {
     if (event.defaultPrevented || !event.cancelable || drag || isolated ||
         event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
         Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return
 
-    const open = event.deltaY < 0
-    const modal = dialog.open
-    if (!modal && (!motionEnabled || window.scrollY < pinAt - 1 || window.scrollY > releaseAt + 1))
-      return
-    if (wheelTarget?.open === open) {
-      event.preventDefault()
-      return
-    }
-    const end = open ? Math.ceil(pinAt) : Math.floor(releaseAt)
-    const atEnd = open ? state[2] >= 0.999 : state[2] <= 0.001
-    if (!wheelTarget && atEnd && (modal || Math.abs(window.scrollY - end) <= 1)) return
-
+    const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 32 :
+      event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? 120 : 1
+    const delta = clamp(event.deltaY * unit, -180, 180)
+    const travel = Math.max(800, releaseAt - pinAt)
+    const from = wheelSpace ?? state[2]
+    const next = clamp(from - delta / travel, 0, 1)
+    if (next === from) return
     event.preventDefault()
-    clearHighlight()
-    select(-1, false)
-    customSpace = modal && !open
-    // Moving the scroll position inside the pinned span keeps the next
-    // gesture native. Only the 3D pose moves during the transition.
-    if (!modal) window.scrollTo({ top: end, behavior: 'instant' })
-    const target = modal ? (open ? initial : closed).slice() : assemblyPose(Number(open))
-    const angle = state[0] - target[0]
-    state[0] = target[0] + Math.atan2(Math.sin(angle), Math.cos(angle))
-    const ms = 260 + 420 * Math.abs(target[2] - state[2])
-    animate(target, ms, { open, y: window.scrollY })
-  }
-  panel.addEventListener('wheel', onWheel, { passive: false })
-  dialog.addEventListener('wheel', onWheel, { passive: false })
+    if (wheelSpace === null) clearHighlight()
+    if (active >= 0) select(-1, false)
+    wheelSpace = next
+    customSpace = next < 1
+    followScroll()
+  }, { passive: false })
   function openCartridge() {
     if (!model || !motionEnabled) {
       state = initial.slice()
@@ -758,21 +745,25 @@
     frame = requestAnimationFrame(tick)
   }
   function followScroll() {
-    if (!motionEnabled || dialog.open || drag || scrollFrame || wheelTarget) return
+    if (drag || scrollFrame || (dialog.open ? wheelSpace === null : !motionEnabled)) return
     cancelAnimationFrame(frame)
-    customSpace = false
+    if (!dialog.open) customSpace = false
     let last = performance.now()
     function step(now) {
       scrollFrame = 0
-      const target = pose()
-      const amount = 1 - Math.exp(-clamp(now - last, 4, 80) / 42)
+      // In the viewer, preserve the user's camera angle just like the slider.
+      const target = dialog.open ? [state[0], state[1], wheelSpace, 1, 0] : pose()
+      nearestTurn(target[0])
+      const amount = 1 - Math.exp(-clamp(now - last, 0, 64) / 64)
       last = now
-      const settled = window.scrollY >= releaseAt ||
-        state.every((v, i) => Math.abs(v - target[i]) < 0.001)
+      const settled = !motionEnabled || state.every((v, i) => Math.abs(v - target[i]) < 0.001)
       state = settled ? target : state.map((v, i) => v + (target[i] - v) * amount)
       draw()
       if (!settled) scrollFrame = requestAnimationFrame(step)
-      else sync()
+      else {
+        wheelSpace = null
+        sync()
+      }
     }
     scrollFrame = requestAnimationFrame(step)
   }
@@ -781,12 +772,8 @@
     const away = previousY >= releaseAt && y >= releaseAt
     previousY = y
     if (instrument.hover || !hint.hidden) clearHighlight()
-    if (dialog.open || !motionEnabled) return
-    if (wheelTarget) {
-      if (Math.abs(y - wheelTarget.y) <= 1) return
-      // An anchor, keyboard action or touch gesture took over mid-transition.
-      stopMotion()
-    } else if (away) return
+    if (away || dialog.open || !motionEnabled) return
+    if (active >= 0 && !stacked.matches) select(-1, false)
     followScroll()
   }
   function onLayout() {
@@ -860,7 +847,7 @@
   document.fonts.ready.then(onLayout)
   if (motionEnabled) {
     loadModel().then(() => {
-      if (intro && !window.scrollY && !dialog.open && active < 0 && !drag && !scrollFrame && !wheelTarget)
+      if (intro && !window.scrollY && !dialog.open && active < 0 && !drag && !scrollFrame)
         openCartridge()
     })
   }

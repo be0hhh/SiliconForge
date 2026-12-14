@@ -2219,7 +2219,7 @@ html[lang='en'] .offer h1 {
 .assembly-story.scrolling::after {
   content: '';
   display: block;
-  height: clamp(320px, 78svh, 980px);
+  height: clamp(800px, 100svh, 1120px);
 }
 .motion-setting {
   display: flex;
