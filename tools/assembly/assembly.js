@@ -241,6 +241,9 @@ export function createAssembly(canvas) {
   }
   box(tools, ground, -0.89, 0.155, -0.095, 2.477, 0.095, 1.91, 0.045)
   box(tools, al, -0.89, 0.192, -0.095, 2.369, 0.055, 1.816, 0.025)
+  const channels = document.documentElement.lang === 'ru'
+    ? ['СИСТЕМА', 'ИГРЫ', 'ВВОД', 'СЕТЬ', 'СБОИ', 'ОХЛАЖДЕНИЕ', 'BIOS']
+    : ['SYSTEM', 'GAMES', 'INPUT', 'NETWORK', 'CRASHES', 'COOLING', 'BIOS']
   function drawTrace(c, channel) {
     const peak = [670, 325, 720, 510, 880, 450, 630][channel]
     const frequency = [0.026, 0.051, 0.016, 0.08, 0.031, 0.009, 0.038][channel]
@@ -273,10 +276,13 @@ export function createAssembly(canvas) {
     c.strokeStyle = '#ff692b'
     c.lineWidth = 17
     c.stroke()
-    text(c, 'TRACE', 42, 73, 47, 700, ivory)
+    // Keep the readout on the near edge, clear of the guide tray above.
+    c.fillStyle = '#101811'
+    c.fillRect(0, 640, 1200, 160)
+    text(c, channels[channel], 42, 762, 92, 700, ivory)
     for (let i = 0; i < 7; i++) {
       c.fillStyle = i === channel ? ochre : '#85857d'
-      c.fillRect(777 + 55 * i, 28, 43, 41)
+      c.fillRect(777 + 55 * i, 691, 43, 57)
     }
   }
   const trace = flat(tools, -0.89, 0.222, -0.095, 2.3, 1.723, c => drawTrace(c, 0))
