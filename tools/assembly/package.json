@@ -1,0 +1,12 @@
+{
+  "name": "siliconforge-assembly",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild assembly.js --bundle --global-name=ForgeViewer --target=es2021 --supported:template-literal=false --legal-comments=eof --minify --outfile=../../site/assembly.min.js"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "three": "0.187.0"
+  }
+}
