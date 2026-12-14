@@ -1,12 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 194" width="520" height="194">
  <g fill="none" stroke="#efeee9" stroke-width="2.6" stroke-linejoin="round">
-  <path d="M12 22h81l27 27v96H12zM92 22v28h28M29 53h46M28 69h71M28 84h71M27 128h27M28 118v-9h13l6-13 11 25 9-16 7 7h24"/>
+  <path id="report" d="M12 22h81l27 27v96H12zM92 22v28h28M29 53h46M28 69h71M28 84h71M27 128h27M28 118v-9h13l6-13 11 25 9-16 7 7h24"/>
   <path d="M141 84h34m-13-13 13 13-13 13M316 84h34m-13-13 13 13-13 13"/>
-  <circle cx="246" cy="77" r="50"/><circle cx="246" cy="77" r="42"/><path d="m288 104 35 37-12 11-35-38"/>
+  <g id="lens"><circle cx="246" cy="77" r="50"/><circle cx="246" cy="77" r="42"/><path d="m288 104 35 37-12 11-35-38"/></g>
   <path stroke="#ff612d" stroke-width="7" d="m221 74 20 20 32-35"/>
-  <path d="m376 55 58-31 73 34-58 33zm0 0v44l73 39 58-35V58M376 77l73 37 58-33M449 91v47"/>
-  <path stroke="#ff612d" d="M400 107v21l49 27 58-34M404 62l22-11 13 6-8 5 11 5 14-9 12 7-24 13z"/>
-  <path stroke-dasharray="5 6" stroke="#9e9f96" d="M449 164v15H64v-24"/>
-  <path d="m56 164 8-9 8 9"/>
+  <g id="module"><path d="m376 55 58-31 73 34-58 33zm0 0v44l73 39 58-35V58M376 77l73 37 58-33M449 91v47"/>
+  <path stroke="#ff612d" d="M400 107v21l49 27 58-34M404 62l22-11 13 6-8 5 11 5 14-9 12 7-24 13z"/></g>
+  <g id="return"><path stroke-dasharray="5 6" stroke="#9e9f96" d="M449 164v15H64v-24"/>
+  <path d="m56 164 8-9 8 9"/></g>
  </g>
 </svg>

@@ -30,7 +30,7 @@
 <meta name="twitter:image:alt" content="SiliconForge для Windows 10 и 11. Один навык. Весь ПК.">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any">
 <link rel="icon" href="/favicon.png" type="image/png" sizes="64x64">
-<link rel="stylesheet" href="/page.css?v=3">
+<link rel="stylesheet" href="/page.css?v=4">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -50,9 +50,9 @@
   ]
 }
 </script>
-<script defer src="/actions.js"></script>
-<script defer src="/viewer.js?v=3"></script>
-<noscript><link rel="stylesheet" href="/noscript.css"></noscript>
+<script defer src="/actions.js?v=4"></script>
+<script defer src="/viewer.js?v=4"></script>
+<noscript><link rel="stylesheet" href="/noscript.css?v=4"></noscript>
 </head>
 <body id="start">
 <a class="skip" href="#main">К содержанию</a>
@@ -78,10 +78,10 @@
  <div class="scene">
   <div class="stage">
     <picture>
-     <source media="(scripting: enabled) and (prefers-reduced-motion: no-preference)" srcset="/phase-0.webp?v=3">
-     <img class="still" src="/kit.webp?v=3" srcset="/small.webp?v=3 780w, /kit.webp?v=3 1600w" sizes="(max-width:820px) 100vw, 53vw" fetchpriority="high" alt="Разобранный картридж навыка с руководством, видео, диагностическим прибором и планом действий." width="1600" height="1600">
+     <source media="(scripting: enabled) and (prefers-reduced-motion: no-preference)" srcset="/phase-0.webp?v=4">
+     <img class="still" src="/kit.webp?v=4" srcset="/small.webp?v=4 780w, /kit.webp?v=4 1600w" sizes="(max-width:820px) 100vw, 53vw" fetchpriority="high" alt="Разобранный картридж навыка с руководством, видео, диагностическим прибором и планом действий." width="1600" height="1600">
     </picture>
-    <canvas aria-hidden="true" role="img" aria-label="Интерактивная модель. Вращайте мышью или стрелками. Клавиша Home вернёт исходный ракурс." tabindex="-1"></canvas>
+    <canvas aria-hidden="true" role="img" aria-label="Картридж SiliconForge. Вращайте мышью или стрелками. Enter — крышка, клавиши 1–7 — выбор задачи, Home — исходный вид." tabindex="-1"></canvas>
   </div>
   <svg class="leaders" aria-hidden="true"></svg>
   <button class="enlarge" aria-label="Рассмотреть на весь экран" hidden><svg aria-hidden="true" viewBox="0 0 20 20" class="icon"><path d="M3 8V3H8M12 3H17V8M3 12V17H8M12 17H17V12"/></svg></button>
@@ -97,7 +97,7 @@
  <article><h2>Что объединяет навык?</h2><p>Агент использует руководства и скрипты, чтобы составить план для вашего ПК. Сам сайт компьютер не сканирует.</p></article>
  <article id="layer-skill" hidden><h2><span>1</span>Навык</h2><p>Подключите SiliconForge к своему ИИ‑агенту. Опишите симптом или цель, даже если не знаете, с чего начать проверку.</p></article>
  <article id="layer-guides" hidden><h2><span>2</span>Знания</h2><p>Вместо советов для чужих ПК агент подбирает методы проверки под вашу конфигурацию и нагрузку.</p></article>
- <article id="layer-tools" hidden><h2><span>3</span>Проверки</h2><p>Агент использует готовые скрипты для проверки оборудования, Windows, накопителей и сети.</p></article>
+ <article id="layer-tools" hidden><h2><span>3</span>Проверки</h2><p>Агент проверяет оборудование, Windows и сеть. Семь клавиш под графиком переключают примеры запросов.</p></article>
  <article id="layer-plan" hidden><h2><span>4</span>План с ИИ</h2><p>Агент сопоставляет данные с вашими задачами, объясняет последствия и согласует с вами изменения настроек ПК.</p></article>
   <button class="solo" hidden>Увеличить <svg aria-hidden="true" viewBox="0 0 20 20" class="icon"><path d="M3 8V3H8M12 3H17V8M3 12V17H8M12 17H17V12"/></svg></button>
   <button class="clear" hidden aria-label="Закрыть пояснение"><svg aria-hidden="true" viewBox="0 0 20 20" class="icon"><path d="M4 4l12 12M4 16 16 4"/></svg></button>
@@ -211,7 +211,7 @@
  <div class="page">
  <div><h2>Что берёт<br>на себя ИИ.</h2>
   <p class="deck">Раньше приходилось искать утилиты, сверять чужие советы или платить за настройку ПК. Теперь можно начать с одного запроса своему ИИ‑агенту.</p>
-  <img src="/phase-0.webp?v=3" alt="Четыре слоя собраны в один картридж SiliconForge для Windows." width="1024" height="1024" loading="lazy">
+  <button class="cartridge" aria-label="Рассмотреть картридж в полноэкранном режиме" type="button" disabled><img src="/phase-0.webp?v=4" alt="Четыре слоя собраны в один картридж SiliconForge для Windows." width="1024" height="1024" loading="lazy"></button>
  </div>
  <div class="steps"><ol>
  <li><h3>Изучает весь компьютер</h3><p>Агент выясняет, как вы используете ПК, и проверяет систему, сохраняя текущие настройки. Он изучает оборудование, Windows, устройства USB, загрузочные диски, сеть и следы прошлых настроек.</p></li>
@@ -222,7 +222,16 @@
  </div>
 </section>
 <section id="updates" class="updates"><div class="page">
- <div><h2>Ваш опыт<br>может помочь<br>другим.</h2><img src="/revision.svg" width="520" height="194" loading="lazy" alt="Разработчики изучают отчёт пользователя, прежде чем добавить новую проверку в SiliconForge."></div>
+ <div><h2>Ваш опыт<br>может помочь<br>другим.</h2><svg class="revision" role="img" aria-label="Разработчики изучают отчёт пользователя, прежде чем добавить новую проверку в SiliconForge." viewBox="0 0 520 194" width="520" height="194" fill="none" stroke="#efeee9" stroke-width="2.6" stroke-linejoin="round">
+  <use href="/revision.svg?v=4#report"/>
+  <path class="handoff" pathLength="1" d="M141 84h34m-13-13 13 13-13 13"/>
+  <use class="review" href="/revision.svg?v=4#lens"/>
+  <path class="approval" pathLength="1" stroke="#ff612d" stroke-width="7" d="m221 74 20 20 32-35"/>
+  <path class="handoff" pathLength="1" d="M316 84h34m-13-13 13 13-13 13"/>
+  <use class="release" href="/revision.svg?v=4#module"/>
+  <use href="/revision.svg?v=4#return"/>
+  <path class="returning" opacity="0" pathLength="1" stroke="#ff612d" d="M449 164v15H64v-24"/>
+ </svg></div>
  <div><p class="deck">Если проблему можно воспроизвести, в следующей версии SiliconForge может появиться новая проверка.</p>
  <p>Например, драйвер сбрасывает параметр после обновления. Когда ваша задача решена, агент может подготовить описание со способом воспроизведения и удалить известные идентификаторы.</p>
  <p>Вы увидите полный текст и адресата. Проверьте, не осталось ли личных данных. Для отправки нужно отдельное согласие. Предложения проходят проверку. Удачная настройка одного компьютера не становится общим правилом.</p>

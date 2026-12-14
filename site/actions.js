@@ -3,11 +3,19 @@
   const questions = [...document.querySelectorAll('[data-case]')]
   const examples = [...document.querySelectorAll('.examples article')]
   const choice = new URLSearchParams(location.search).get('case') || 'all'
+  let motion = false
   function show(i) {
+    const from = questions.findIndex((q) => q.getAttribute('aria-pressed') === 'true')
     questions.forEach((q, n) => {
       q.setAttribute('aria-pressed', String(i === n))
       examples[n].hidden = n !== i
     })
+    if (motion && i !== from && examples[i].getBoundingClientRect().top < innerHeight) {
+      const title = examples[i].querySelector('h3')
+      title.getAnimations().forEach((anim) => anim.cancel())
+      title.animate([{ transform: 'translateY(' + (i > from ? 5 : -5) + 'px)', opacity: 0.65 },
+        { transform: 'translateY(0)', opacity: 1 }], { duration: 210, easing: 'ease-out' })
+    }
     document.dispatchEvent(new Event('casechange'))
   }
   questions.forEach((q, i) => {
@@ -48,6 +56,27 @@
     'casechange',
     () => (select.selectedIndex = questions.findIndex((q) => q.getAttribute('aria-pressed') === 'true')),
   )
+
+  // Only the marks and illustrations move. Each accent runs once as it enters
+  // the reading area, without intercepting scroll or delaying the actual text.
+  const accents = document.querySelectorAll('.examples, .steps li, .revision, .command')
+  const observer = 'IntersectionObserver' in window && new IntersectionObserver((entries) => {
+    for (const { target, isIntersecting } of entries) {
+      if (!motion || !isIntersecting) continue
+      target.classList.add('arrived')
+      observer.unobserve(target)
+    }
+  }, { rootMargin: '0px 0px -64px' })
+  document.addEventListener('motionchange', (event) => {
+    motion = event.detail
+    if (!observer) return
+    if (motion) accents.forEach((accent) => observer.observe(accent))
+    else {
+      observer.disconnect()
+      accents.forEach((accent) => accent.classList.remove('arrived'))
+    }
+  })
+
   for (const control of document.querySelectorAll('[data-copy],[data-prompt]')) {
     const install = control.hasAttribute('data-copy')
     const root = control.closest(install ? 'section' : 'article')

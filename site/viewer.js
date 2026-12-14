@@ -54,14 +54,15 @@
   solo.addEventListener('click', () => inspectPart(!isolated))
   const enlarge = document.querySelector('.enlarge')
   const front = document.querySelector('.spread')
-  function toggle(enter) {
+  let openRequest = false
+  function toggle(enter, trigger = enlarge) {
     stopMotion()
     if (enter) {
       previousTop = window.scrollY
       sheet.style.height = sheet.offsetHeight + 'px'
       front.append(scene, reading, controls)
       loadModel()
-      storedFocus = isolated ? solo : enlarge
+      storedFocus = isolated ? solo : trigger
       dialog.showModal()
     } else {
       sheet.append(scene, reading)
@@ -69,6 +70,7 @@
       if (isolated) inspectPart(false)
       const returnTo = storedFocus?.hidden ? enlarge : storedFocus
       const restore = () => {
+        if (openRequest) return
         window.scrollTo({ top: previousTop, behavior: 'instant' })
         returnTo.focus({ preventScroll: true })
         const r = returnTo.getBoundingClientRect()
@@ -76,12 +78,25 @@
           returnTo.scrollIntoView({ block: 'nearest', behavior: 'instant' })
       }
       restore()
-      requestAnimationFrame(restore)
+      requestAnimationFrame(() => {
+        if (openRequest) {
+          openRequest = false
+          goToRequest()
+        } else restore()
+      })
       if (active < 0 && motionEnabled) followScroll()
     }
     requestAnimationFrame(draw)
   }
   enlarge.addEventListener('click', () => toggle(true))
+  const closeup = document.querySelector('.method .cartridge')
+  closeup.disabled = false
+  closeup.addEventListener('click', async () => {
+    select(-1, false)
+    toggle(true, closeup)
+    await loadModel()
+    if (dialog.open && storedFocus === closeup) animate(initial.slice(), 680)
+  })
   dialog.querySelector('.dismiss').addEventListener('click', () => dialog.close())
   dialog.addEventListener('close', () => toggle(false))
   const slider = document.querySelector('[type=range]')
@@ -129,6 +144,73 @@
   }
   document.addEventListener('casechange', sync)
   window.addEventListener('hashchange', sync)
+
+  // The seven instrument keys and the list of examples share one selection.
+  const questions = [...document.querySelectorAll('[data-case]')]
+  const currentCase = () => questions.findIndex((q) => q.getAttribute('aria-pressed') === 'true')
+  const instrument = { scenario: currentCase(), layer: -1, hover: null, pressed: null, pulse: 1 }
+  const toolNote = document.querySelector('#layer-tools p')
+  const toolDescription = toolNote.textContent
+  const requestLink = document.createElement('a')
+  requestLink.className = 'instrument-link'
+  requestLink.href = '#cases'
+  function goToRequest() {
+    const button = questions[instrument.scenario]
+    const field = button.offsetWidth ? button : document.querySelector('.mobile-case')
+    field.focus({ preventScroll: true })
+    if (location.hash !== '#cases') location.hash = 'cases'
+    else document.querySelector('#cases').scrollIntoView()
+  }
+  requestLink.addEventListener('click', (event) => {
+    event.preventDefault()
+    if (!dialog.open) return goToRequest()
+    openRequest = true
+    dialog.close()
+  })
+  function nameOfCase(i) {
+    return questions[i].textContent.trim()
+  }
+  function updateRequestLink() {
+    const i = instrument.scenario
+    requestLink.textContent = nameOfCase(i) + (ru ? ' · Открыть запрос ↘' : ' · View request ↘')
+  }
+  document.addEventListener('casechange', () => {
+    instrument.scenario = currentCase()
+    updateRequestLink()
+    if (model && !instrument.pressed) draw()
+  })
+  let pressFrame
+  function press(token) {
+    cancelAnimationFrame(pressFrame)
+    const start = performance.now()
+    function sample(now) {
+      const t = motionEnabled ? clamp((now - start) / 410, 0, 1) : 1
+      instrument.pressed = t < 1 ? token : null
+      instrument.pulse = t
+      draw()
+      if (t < 1 && model) pressFrame = requestAnimationFrame(sample)
+    }
+    sample(start)
+  }
+  function chooseCase(i, token) {
+    instrument.pressed = token
+    questions[i].click()
+    if (active !== 1) select(1, false)
+    toolNote.replaceChildren(requestLink)
+    press(token)
+  }
+  function activate(token, picked) {
+    if (token === 'dial') return chooseCase((instrument.scenario + 1) % questions.length, token)
+    if (token?.startsWith('case:')) return chooseCase(Number(token.slice(5)), token)
+    if (token?.startsWith('layer:')) {
+      const index = Number(token.slice(6))
+      select(index, isolated || state[2] < 0.8 || index < 0)
+      press(token)
+    } else if (picked >= 0) {
+      select(picked === active ? -1 : picked)
+      if (picked === 3) press('cover')
+    }
+  }
   function annotate(points) {
     const width = scene.clientWidth,
       height = scene.clientHeight
@@ -195,12 +277,15 @@
       mark.style.opacity = fade
       mark.style.visibility = fade === 0 ? 'hidden' : ''
     })
-    if (model) annotate(model.render(...state, isolated ? active : -1))
-    else {
+    if (model) {
+      instrument.layer = active
+      model.setControls(instrument)
+      annotate(model.render(...state, isolated ? active : -1))
+    } else {
       const k = Math.round(state[2] * 4)
       if (k !== 4 && still.srcset) still.removeAttribute('srcset')
       else if (k === 4 && !still.srcset) still.srcset = initialSources
-      const url = k === 4 ? '/kit.webp?v=3' : '/phase-' + k + '.webp?v=3'
+      const url = k === 4 ? '/kit.webp?v=4' : '/phase-' + k + '.webp?v=4'
       if (still.getAttribute('src') !== url) still.src = url
       if (k === 4) {
         const b = canvas.getBoundingClientRect(),
@@ -246,6 +331,7 @@
     tick(start)
   }
   function select(index, move = true) {
+    if (requestLink.isConnected) toolNote.textContent = toolDescription
     if (move) customSpace = false
     active = index
     if (index < 0 && isolated) {
@@ -284,7 +370,10 @@
     }
     sync()
   }
-  for (const [i, m] of marks.entries()) m.addEventListener('click', () => select(active === i ? -1 : i))
+  for (const [i, m] of marks.entries()) m.addEventListener('click', () => {
+    select(active === i ? -1 : i)
+    if (model) press('layer:' + active)
+  })
   document.querySelector('.clear').addEventListener('click', () => {
     const last = marks[active]
     select(-1)
@@ -311,7 +400,12 @@
     document.querySelector('[data-rotate="1"]').onclick = () => rotate(Math.PI / 4)
     document.querySelector('[data-home]').onclick = () => select(-1)
     canvas.addEventListener('keydown', (event) => {
-      if (event.key === 'Home') select(-1)
+      if (event.altKey || event.metaKey || event.ctrlKey) return
+      if (/^[1-7]$/.test(event.key)) {
+        const channel = Number(event.key) - 1
+        chooseCase(channel, 'case:' + channel)
+      } else if (event.key === 'Enter') activate(null, 3)
+      else if (event.key === 'Home') select(-1)
       else if (event.key === 'ArrowLeft') rotate(-0.32)
       else if (event.key === 'ArrowRight') rotate(0.32)
       else if (['ArrowUp', 'ArrowDown'].includes(event.key))
@@ -346,7 +440,7 @@
     if (!ready)
       ready = new Promise((resolve) => {
         const script = document.createElement('script')
-        script.src = '/assembly.min.js?v=3'
+        script.src = '/assembly.min.js?v=4'
         script.onload = () => {
           try {
             interactive()
@@ -367,16 +461,57 @@
   controls.hidden = false
   enlarge.hidden = false
   const stage = scene.querySelector('.stage')
-  function pickAt(x, y) {
+  const hint = document.createElement('span')
+  hint.className = 'instrument-hint'
+  hint.setAttribute('aria-hidden', 'true')
+  hint.hidden = true
+  stage.append(hint)
+  function hitAt(x, y) {
     const r = canvas.getBoundingClientRect()
-    return model.pick((x - r.left) / r.width, (y - r.top) / r.height)
+    const u = (x - r.left) / r.width, v = (y - r.top) / r.height
+    const token = model.controlAt(u, v)
+    const picked = token ? (token.startsWith('layer:') ? 3 : 1) : model.pick(u, v)
+    return { token, picked }
   }
-  let probe
+  function caption(token) {
+    if (token === 'dial') return ru ? 'Повернуть · сменить задачу' : 'Turn to change task'
+    if (token.startsWith('case:')) return nameOfCase(Number(token.slice(5)))
+    const i = Number(token.slice(6))
+    if (i === -1) return ru ? 'Общий вид' : 'Overview'
+    return notes[i + 1].querySelector('h2').lastChild.textContent
+  }
+  function showHint(text, x, y) {
+    const box = stage.getBoundingClientRect()
+    hint.classList.remove('selected-task')
+    hint.textContent = text
+    hint.hidden = false
+    const edge = hint.offsetWidth / 2 + 5
+    hint.style.setProperty('--x', clamp(x - box.left, edge, box.width - edge) + 'px')
+    hint.style.setProperty('--y', Math.max(5, y - box.top - hint.offsetHeight - 24) + 'px')
+  }
+  function previewControl(token) {
+    if (instrument.hover === token) return
+    instrument.hover = token
+    canvas.style.cursor = token ? 'pointer' : ''
+    if (model) draw()
+  }
+  let probe, hideHint
   function clearHighlight() {
     cancelAnimationFrame(probe)
+    clearTimeout(hideHint)
+    hint.hidden = true
+    previewControl(null)
     highlight(-1)
   }
-  stage.addEventListener('pointerleave', clearHighlight)
+  function touchHint(text, x, y) {
+    clearTimeout(hideHint)
+    showHint(text, x, y)
+    hint.classList.add('selected-task')
+    hideHint = setTimeout(() => (hint.hidden = true), 1450)
+  }
+  stage.addEventListener('pointerleave', (e) => {
+    if (e.pointerType !== 'touch') clearHighlight()
+  })
   for (const [index, mark] of marks.entries()) {
     mark.addEventListener('pointerenter', () => highlight(index))
     mark.addEventListener('pointerleave', clearHighlight)
@@ -391,15 +526,25 @@
     stopMotion()
     loadModel()
     stage.setPointerCapture(e.pointerId)
-    drag = { x: e.clientX, y: e.clientY, a: state[0], b: state[1], moved: false }
+    const dial = model && hitAt(e.clientX, e.clientY).token === 'dial'
+    drag = { x: e.clientX, y: e.clientY, a: state[0], b: state[1], moved: false,
+      dial, channel: instrument.scenario, detent: 0 }
   })
   stage.addEventListener('pointermove', (e) => {
     if (!e.isPrimary) return
     if (!drag) {
-      if (model && e.pointerType === 'mouse' && state[2] >= 0.96 && !isolated) {
+      if (model && e.pointerType === 'mouse') {
         cancelAnimationFrame(probe)
         probe = requestAnimationFrame(() => {
-          if (model && !drag && state[2] >= 0.96) highlight(pickAt(e.clientX, e.clientY))
+          if (!model || drag) return
+          const { token, picked } = hitAt(e.clientX, e.clientY)
+          const key = token || (picked === 3 ? 'cover' : null)
+          if (instrument.hover !== key) {
+            if (token) showHint(caption(token), e.clientX, e.clientY)
+            else hint.hidden = true
+            previewControl(key)
+          }
+          if (!isolated && state[2] >= 0.96) highlight(picked)
         })
       }
       return
@@ -409,6 +554,17 @@
     if (Math.abs(x) + Math.abs(y) < 5 && !drag.moved) return
     if (e.pointerType === 'touch' && !drag.moved && Math.abs(y) > Math.abs(x)) return
     drag.moved = true
+    if (drag.dial) {
+      const step = Math.round((Math.abs(x) >= Math.abs(y) ? x : -y) / 23)
+      if (step !== drag.detent) {
+        drag.detent = step
+        const n = questions.length
+        const i = ((drag.channel + step) % n + n) % n
+        chooseCase(i, 'dial')
+        if (e.pointerType === 'touch') touchHint(nameOfCase(i), e.clientX, e.clientY)
+      }
+      return
+    }
     state = [
       drag.a - (x * 5) / canvas.clientWidth,
       clamp(drag.b + (y * 1.9) / canvas.clientWidth, 0.24, 1.17),
@@ -426,8 +582,10 @@
     if (tap) {
       await loadModel()
       if (!model) return
-      const picked = pickAt(e.clientX, e.clientY)
-      if (picked >= 0) select(picked === active ? -1 : picked)
+      const { token, picked } = hitAt(e.clientX, e.clientY)
+      activate(token, picked)
+      if (e.pointerType === 'touch' && token && !token.startsWith('layer:'))
+        touchHint(nameOfCase(instrument.scenario), e.clientX, e.clientY)
     }
   })
   stage.addEventListener('lostpointercapture', () => (drag = null))
@@ -544,6 +702,7 @@
     const y = window.scrollY
     const away = previousY >= releaseAt && y >= releaseAt
     previousY = y
+    if (instrument.hover || !hint.hidden) clearHighlight()
     if (away || !motionEnabled || dialog.open) return
     followScroll()
   }
@@ -555,9 +714,11 @@
   }
   function updateMotion() {
     motionEnabled = !reduced.matches || optedIn
+    document.documentElement.classList.toggle('allow-motion', motionEnabled)
     motion.parentElement.hidden = !reduced.matches
     motion.checked = motionEnabled
     story.classList.toggle('scrolling', motionEnabled)
+    document.dispatchEvent(new CustomEvent('motionchange', { detail: motionEnabled }))
     measure()
   }
   function changeMotion() {
