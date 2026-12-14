@@ -30,7 +30,7 @@
 <meta name="twitter:image:alt" content="SiliconForge для Windows 10 и 11. Один навык. Весь ПК.">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any">
 <link rel="icon" href="/favicon.png" type="image/png" sizes="64x64">
-<link rel="stylesheet" href="/page.css?v=4">
+<link rel="stylesheet" href="/page.css?v=5">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -51,7 +51,8 @@
 }
 </script>
 <script defer src="/actions.js?v=4"></script>
-<script defer src="/viewer.js?v=4"></script>
+<script defer src="/sound.js"></script>
+<script defer src="/viewer.js?v=5"></script>
 <noscript><link rel="stylesheet" href="/noscript.css?v=4"></noscript>
 </head>
 <body id="start">
@@ -84,6 +85,13 @@
     <canvas aria-hidden="true" role="img" aria-label="Картридж SiliconForge. Вращайте мышью или стрелками. Enter — крышка, клавиши 1–7 — выбор задачи, Home — исходный вид." tabindex="-1"></canvas>
   </div>
   <svg class="leaders" aria-hidden="true"></svg>
+  <button class="sound-toggle" type="button" aria-label="Звуки модели" aria-pressed="true" hidden>
+   <svg aria-hidden="true" class="icon" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M3 9h4l5-4v14l-5-4H3Z"/>
+    <path class="waves" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/>
+    <path class="muted" d="m16 9 6 6m0-6-6 6"/>
+   </svg>
+  </button>
   <button class="enlarge" aria-label="Рассмотреть на весь экран" hidden><svg aria-hidden="true" viewBox="0 0 20 20" class="icon"><path d="M3 8V3H8M12 3H17V8M3 12V17H8M12 17H17V12"/></svg></button>
 
   <div class="parts" hidden role="group" aria-label="Рассмотреть слой">

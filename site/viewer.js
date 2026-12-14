@@ -16,6 +16,7 @@
     ...marks.map((button) => document.getElementById(button.getAttribute('aria-controls'))),
   ]
   const ru = document.documentElement.lang === 'ru'
+  const sound = window.ForgeSound
   const firstTitle = notes[0].querySelector('h2')
   const firstBody = notes[0].querySelector('p')
   const startTitle = firstTitle.textContent
@@ -51,7 +52,10 @@
     if (isolated) animate([0.57, 0.91, 1, 1, 0], 410)
     else select(active)
   }
-  solo.addEventListener('click', () => inspectPart(!isolated))
+  solo.addEventListener('click', () => {
+    sound?.play('layer', isolated ? -3 : 3)
+    inspectPart(!isolated)
+  })
   const enlarge = document.querySelector('.enlarge')
   const front = document.querySelector('.spread')
   let openRequest = false
@@ -88,16 +92,23 @@
     }
     requestAnimationFrame(draw)
   }
-  enlarge.addEventListener('click', () => toggle(true))
+  enlarge.addEventListener('click', () => {
+    sound?.play('layer', 3)
+    toggle(true)
+  })
   const closeup = document.querySelector('.method .cartridge')
   closeup.disabled = false
   closeup.addEventListener('click', async () => {
+    sound?.play('open')
     select(-1, false)
     toggle(true, closeup)
     await loadModel()
     if (dialog.open && storedFocus === closeup) animate(initial.slice(), 680)
   })
-  dialog.querySelector('.dismiss').addEventListener('click', () => dialog.close())
+  dialog.querySelector('.dismiss').addEventListener('click', () => {
+    sound?.play('layer', -3)
+    dialog.close()
+  })
   dialog.addEventListener('close', () => toggle(false))
   const slider = document.querySelector('[type=range]')
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
@@ -193,6 +204,7 @@
     sample(start)
   }
   function chooseCase(i, token) {
+    sound?.play(token === 'dial' ? 'dial' : 'key', (i - 3) * 0.8)
     instrument.pressed = token
     questions[i].click()
     if (active !== 1) select(1, false)
@@ -204,9 +216,11 @@
     if (token?.startsWith('case:')) return chooseCase(Number(token.slice(5)), token)
     if (token?.startsWith('layer:')) {
       const index = Number(token.slice(6))
+      sound?.play('layer', index - 1)
       select(index, isolated || state[2] < 0.8 || index < 0)
       press(token)
     } else if (picked >= 0) {
+      sound?.play(picked === 3 ? 'cover' : 'layer', picked === 3 ? 0 : picked - 1)
       select(picked === active ? -1 : picked)
       if (picked === 3) press('cover')
     }
@@ -371,10 +385,12 @@
     sync()
   }
   for (const [i, m] of marks.entries()) m.addEventListener('click', () => {
+    sound?.play('layer', active === i ? -3 : i - 1)
     select(active === i ? -1 : i)
     if (model) press('layer:' + active)
   })
   document.querySelector('.clear').addEventListener('click', () => {
+    sound?.play('layer', -3)
     const last = marks[active]
     select(-1)
     if (last) last.focus({ preventScroll: true })
@@ -395,20 +411,28 @@
       simple()
     })
 
-    const rotate = (amount) => animate([state[0] + amount, state[1], state[2], 1, 0], 380)
+    const rotate = (amount) => {
+      sound?.play('turn', Math.sign(amount))
+      animate([state[0] + amount, state[1], state[2], 1, 0], 380)
+    }
+    const reset = () => {
+      sound?.play('layer', -2)
+      select(-1)
+    }
     document.querySelector('[data-rotate="-1"]').onclick = () => rotate(-Math.PI / 4)
     document.querySelector('[data-rotate="1"]').onclick = () => rotate(Math.PI / 4)
-    document.querySelector('[data-home]').onclick = () => select(-1)
+    document.querySelector('[data-home]').onclick = reset
     canvas.addEventListener('keydown', (event) => {
       if (event.altKey || event.metaKey || event.ctrlKey) return
       if (/^[1-7]$/.test(event.key)) {
         const channel = Number(event.key) - 1
         chooseCase(channel, 'case:' + channel)
       } else if (event.key === 'Enter') activate(null, 3)
-      else if (event.key === 'Home') select(-1)
+      else if (event.key === 'Home') reset()
       else if (event.key === 'ArrowLeft') rotate(-0.32)
       else if (event.key === 'ArrowRight') rotate(0.32)
-      else if (['ArrowUp', 'ArrowDown'].includes(event.key))
+      else if (['ArrowUp', 'ArrowDown'].includes(event.key)) {
+        sound?.play('turn', event.key === 'ArrowUp' ? 1 : -1)
         animate([
           state[0],
           clamp(state[1] + (event.key === 'ArrowUp' ? 0.13 : -0.13), 0.24, 1.17),
@@ -416,7 +440,7 @@
           1,
           0,
         ])
-      else return
+      } else return
       event.preventDefault()
     })
 
@@ -440,7 +464,7 @@
     if (!ready)
       ready = new Promise((resolve) => {
         const script = document.createElement('script')
-        script.src = '/assembly.min.js?v=4'
+        script.src = '/assembly.min.js?v=5'
         script.onload = () => {
           try {
             interactive()
@@ -565,6 +589,13 @@
       }
       return
     }
+    // Discrete notches only on intentional rotation. The camera's own
+    // animations, scrolling, hover and vertical touch gestures stay silent.
+    const notch = Math.floor(Math.hypot(x, y) / Math.max(32, canvas.clientWidth * 0.1))
+    if (notch !== drag.notch) {
+      drag.notch = notch
+      sound?.play('turn', Math.sign(x))
+    }
     state = [
       drag.a - (x * 5) / canvas.clientWidth,
       clamp(drag.b + (y * 1.9) / canvas.clientWidth, 0.24, 1.17),
@@ -580,12 +611,16 @@
     const tap = !drag.moved
     drag = null
     if (tap) {
+      sound?.prepare()
       await loadModel()
       if (!model) return
       const { token, picked } = hitAt(e.clientX, e.clientY)
       activate(token, picked)
-      if (e.pointerType === 'touch' && token && !token.startsWith('layer:'))
-        touchHint(nameOfCase(instrument.scenario), e.clientX, e.clientY)
+      if (e.pointerType === 'touch' && (token || picked >= 0)) {
+        const isTask = token === 'dial' || token?.startsWith('case:')
+        const text = isTask ? nameOfCase(instrument.scenario) : caption('layer:' + active)
+        touchHint(text, e.clientX, e.clientY)
+      }
     }
   })
   stage.addEventListener('lostpointercapture', () => (drag = null))
@@ -600,18 +635,23 @@
     stopMotion()
     select(-1, false)
     customSpace = true
-    state[2] = Number(slider.value) / 100
+    const next = Number(slider.value) / 100
+    if (next !== state[2] && (next === 0 || next === 1)) sound?.play('layer', next ? 2 : -3)
+    else if (Math.round(next * 8) !== Math.round(state[2] * 8)) sound?.play('turn', next * 4 - 2)
+    state[2] = next
     state[3] = 1
     state[4] = 0
     draw()
     sync()
   })
   document.querySelector('[data-fold]').onclick = () => {
+    if (state[2] > 0) sound?.play(motionEnabled && model ? 'close' : 'cover')
     customSpace = true
     select(-1, false)
     animate(closed.slice(), 1140)
   }
   document.querySelector('[data-open]').onclick = () => {
+    if (state[2] < 1) sound?.play(motionEnabled && model ? 'open' : 'layer')
     customSpace = false
     select(-1, false)
     animate(initial.slice(), 980)
