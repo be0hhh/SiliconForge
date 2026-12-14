@@ -838,6 +838,25 @@
     if (window.scrollY > 0) onLayout()
     sync()
   })
+  // The mobile header can cross a line-break threshold when the fonts load.
+  // Settle a direct link once, without interrupting input or history restoration.
+  const fragment = location.hash
+  if (['#cases', '#how', '#updates', '#install'].includes(fragment) &&
+      performance.getEntriesByType('navigation')[0]?.type === 'navigate') {
+    const cancel = new AbortController()
+    for (const event of ['wheel', 'touchstart', 'keydown', 'pointerdown'])
+      window.addEventListener(event, () => cancel.abort(), { passive: true, signal: cancel.signal })
+    window.addEventListener('load', async () => {
+      await document.fonts.ready
+      requestAnimationFrame(() => {
+        if (!cancel.signal.aborted && location.hash === fragment) {
+          measure()
+          document.getElementById(fragment.slice(1))?.scrollIntoView({ behavior: 'instant' })
+        }
+        cancel.abort()
+      })
+    }, { once: true })
+  }
   document.fonts.ready.then(onLayout)
   if (motionEnabled) {
     loadModel().then(() => {
