@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-SiliconForge Fail-Closed Auto-Update & Rollback Engine (v1.0.4).
+SiliconForge Fail-Closed Auto-Update & Rollback Engine (v1.0.5).
 
 Zero-dependency Python 3 stdlib CLI providing supply-chain-safe skill version
 checks, staged pre-swap validation, multi-agent atomic synchronization
@@ -60,8 +60,8 @@ from pathlib import Path
 from typing import Any
 
 
-SCHEMA_VERSION = "1.0.4"
-FALLBACK_VERSION = "1.0.4"
+SCHEMA_VERSION = "1.0.5"
+FALLBACK_VERSION = "1.0.5"
 SKILL_NAME = "silicon-forge"
 DEFAULT_REPO = "decoded-brain/SiliconForge"
 DEFAULT_API_URL = f"https://api.github.com/repos/{DEFAULT_REPO}/releases/latest"
@@ -2228,8 +2228,9 @@ def run_self_test() -> int:
         cache_file = tmp_root / "cache" / "update_cache.json"
         backup_root = tmp_root / "backups"
 
-        # 0. Verify strict semver, v1.0.4 schema constants, legacy pre-1.0.3 SKILL.md detection & supply-chain URL gate
-        assert SCHEMA_VERSION == "1.0.4" and FALLBACK_VERSION == "1.0.4"
+        # 0. Verify strict semver, v1.0.5 schema constants, legacy pre-1.0.3 SKILL.md detection & supply-chain URL gate
+        assert SCHEMA_VERSION == "1.0.5" and FALLBACK_VERSION == "1.0.5"
+        assert parse_semver("1.0.5") == (1, 0, 5)
         assert parse_semver("1.0.4") == (1, 0, 4)
         assert parse_semver("1.0.3") == (1, 0, 3)
         assert parse_semver("v1.0.3", allow_v_prefix=True) == (1, 0, 3)
@@ -2706,7 +2707,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="auto_updater.py",
         description=(
-            "SiliconForge Fail-Closed Auto-Update & Rollback Engine (v1.0.4). "
+            "SiliconForge Fail-Closed Auto-Update & Rollback Engine (v1.0.5). "
             "Respects SILICONFORGE_AUTO_UPDATE=auto|check|off."
         ),
     )

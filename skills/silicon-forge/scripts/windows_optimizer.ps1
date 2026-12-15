@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    SiliconForge Architecture-, Network- & Workload-Aware Windows Optimization Engine (v1.0.1).
+    SiliconForge Architecture-, Network- & Workload-Aware Windows Optimization Engine (v1.0.5).
 
 .DESCRIPTION
     Idempotent, fail-closed, transactional Windows 10/11 optimizer compatible with Windows PowerShell 5.1 and PowerShell 7+.
@@ -84,6 +84,7 @@ $script:ProtectedServices = @(
     'MDCoreSvc',
     'SecurityHealthService',
     'XboxGipSvc',
+    'BcastDVRUserService',
     'GamingServices',
     'GamingServicesNet',
     'NVDisplay.ContainerLocalSystem',
@@ -120,8 +121,7 @@ $script:ForbiddenRegPathPatterns = @(
     'Session Manager\\Memory Management\\PagingFiles',
     'Session Manager\\Memory Management\\FeatureSettingsOverride',
     'CapabilityAccessManager\\ConsentStore\\(radios|bluetooth|usb|humanInterfaceDevice|microphone)',
-    'LocationAndSensors',
-    'Policies\\Microsoft\\Windows\\AppPrivacy'
+    'LocationAndSensors'
 )
 
 $script:PowerSaverGuid    = 'a1841308-3541-4fab-bc81-f71556f20b4a'
@@ -175,6 +175,10 @@ function Test-ForbiddenRegistryTarget {
     foreach ($pat in $script:ForbiddenRegPathPatterns) {
         if ($Path -match $pat) { return $true }
     }
+    # Block writing AppPrivacy policies (e.g. LetAppsRunInBackground=2), while permitting $RemoveRegTracked ($null ProposedValue) to clear hard-deny on X3D
+    if ($Path -match 'Policies\\Microsoft\\Windows\\AppPrivacy' -and $null -ne $ProposedValue) {
+        return $true
+    }
     if ($Name -in @(
         'Win32PrioritySeparation',
         'FeatureSettingsOverride',
@@ -191,11 +195,22 @@ function Test-ForbiddenRegistryTarget {
         return $true
     }
     # Block GameBarPresenceWriter disablement (breaks foreground game detection & Dual-CCD X3D CCD1 parking)
-    if ($Path -match 'PresenceServer\.Internal\.PresenceWriter|GameBarPresenceWriter' -and $Name -eq 'ActivationType' -and "$ProposedValue" -eq '0') {
+    if ($Path -match 'PresenceServer\.Internal\.PresenceWriter|GameBarPresenceWriter' -and $Name -eq 'ActivationType' -and $null -ne $ProposedValue -and "$ProposedValue" -eq '0') {
         return $true
     }
-    if ($CpuClass -eq 'dual_ccd_x3d' -and $Name -in @('GameDVR_Enabled', 'AllowGameDVR') -and "$ProposedValue" -eq '0') {
-        return $true
+    if ($CpuClass -eq 'dual_ccd_x3d') {
+        if ($Name -in @('GameDVR_Enabled', 'AllowGameDVR', 'AppCaptureEnabled', 'AutoGameModeEnabled', 'AllowAutoGameMode') -and $null -ne $ProposedValue -and "$ProposedValue" -eq '0') {
+            return $true
+        }
+        if ($Path -match 'BackgroundAccessApplications\\Microsoft\.XboxGamingOverlay' -and $Name -in @('Disabled', 'DisabledByUser') -and $null -ne $ProposedValue -and "$ProposedValue" -eq '1') {
+            return $true
+        }
+        if ($Path -match 'Services\\(amd3dvcache|amd3dvcacheSvc|AmdAppCompat|AmdAppCompatSvc|AmdPpkg|AmdPpkgSvc|BcastDVRUserService)(\\|$)' -and $Name -eq 'Start' -and $null -ne $ProposedValue -and "$ProposedValue" -eq '4') {
+            return $true
+        }
+        if ($Path -match 'Policies\\Microsoft\\Windows\\AppPrivacy' -and $Name -eq 'LetAppsRunInBackground' -and $null -ne $ProposedValue -and "$ProposedValue" -eq '2') {
+            return $true
+        }
     }
     # Block inverted Intel RTD3 *IdleRestriction='0' trap ('0' lets NIC sleep every 5s; must be '1')
     if ($Name -eq '*IdleRestriction' -and "$ProposedValue" -eq '0') {
@@ -251,8 +266,9 @@ function Test-ForbiddenDriverOrBinaryAction {
 function Test-ProtectedService {
     param([string]$ServiceName, [string]$CpuClass, [bool]$RapidActive, [bool]$BluetoothPresent = $true)
     if ($script:ProtectedServices -contains $ServiceName) { return $true }
+    if ($ServiceName -like 'BcastDVRUserService*') { return $true }
     if ($BluetoothPresent -and $ServiceName -eq 'bthserv') { return $true }
-    if ($CpuClass -eq 'dual_ccd_x3d' -and $ServiceName -in @('amd3dvcacheSvc', 'AmdAppCompatSvc', 'AmdPpkgSvc')) {
+    if ($CpuClass -eq 'dual_ccd_x3d' -and $ServiceName -in @('amd3dvcacheSvc', 'AmdAppCompatSvc', 'AmdPpkgSvc', 'BcastDVRUserService')) {
         return $true
     }
     if ($RapidActive -and $ServiceName -in @('SamsungRapidSvc', 'SamsungMagicianSVC')) {
@@ -949,15 +965,51 @@ function Build-OptimizationPlan {
     }
 
     if ($Ctx.CpuClass -eq 'dual_ccd_x3d' -or $SelectedProfile -in @('CompetitiveGaming', 'HybridDevGaming', 'LowLatencyTrading')) {
-        $gDvr   = Get-RegValueSafe -Path 'HKCU:\System\GameConfigStore' -Name 'GameDVR_Enabled'
-        $gPol   = Get-RegValueSafe -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\GameDVR' -Name 'AllowGameDVR'
-        $gMode  = Get-RegValueSafe -Path 'HKCU:\Software\Microsoft\GameBar' -Name 'AutoGameModeEnabled'
-        $appCap = Get-RegValueSafe -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR' -Name 'AppCaptureEnabled'
-        $hisCap = Get-RegValueSafe -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR' -Name 'HistoricalCaptureEnabled'
+        $gDvr       = Get-RegValueSafe -Path 'HKCU:\System\GameConfigStore' -Name 'GameDVR_Enabled'
+        $gPolLm     = Get-RegValueSafe -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\GameDVR' -Name 'AllowGameDVR'
+        $gPolCu     = Get-RegValueSafe -Path 'HKCU:\SOFTWARE\Policies\Microsoft\Windows\GameDVR' -Name 'AllowGameDVR'
+        $gMode      = Get-RegValueSafe -Path 'HKCU:\Software\Microsoft\GameBar' -Name 'AutoGameModeEnabled'
+        $gAllow     = Get-RegValueSafe -Path 'HKCU:\Software\Microsoft\GameBar' -Name 'AllowAutoGameMode'
+        $appCap     = Get-RegValueSafe -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR' -Name 'AppCaptureEnabled'
+        $hisCap     = Get-RegValueSafe -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR' -Name 'HistoricalCaptureEnabled'
+        $gbBgPath   = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications\Microsoft.XboxGamingOverlay_8wekyb3d8bbwe'
+        $gbBgDis    = Get-RegValueSafe -Path $gbBgPath -Name 'Disabled'
+        $gbBgUsr    = Get-RegValueSafe -Path $gbBgPath -Name 'DisabledByUser'
+        $globBg     = Get-RegValueSafe -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications' -Name 'GlobalUserDisabled'
+        $appPrivLm  = Get-RegValueSafe -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy' -Name 'LetAppsRunInBackground'
+        $appPrivCu  = Get-RegValueSafe -Path 'HKCU:\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy' -Name 'LetAppsRunInBackground'
+        $bcastStart = Get-RegValueSafe -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\BcastDVRUserService' -Name 'Start'
 
-        $kglChange = (-not $gDvr.Exists -or [int]$gDvr.Value -ne 1) -or ($gPol.Exists -and [int]$gPol.Value -eq 0) -or (-not $gMode.Exists -or [int]$gMode.Value -ne 1) -or ($appCap.Exists -and [int]$appCap.Value -ne 0) -or (-not $appCap.Exists) -or ($hisCap.Exists -and [int]$hisCap.Value -ne 0)
-        $curKglStr = "GameDVR=$($gDvr.Value), AutoGameMode=$($gMode.Value), AppCapture=$($appCap.Value), HistCapture=$($hisCap.Value)"
-        & $AddPlan 'Game Bar KGL' 'gamebar_kgl_decouple' 'Game Bar KGL Detection ON + DVR Capture OFF (PresenceWriter Protected)' $curKglStr 'GameDVR=1, AutoGameMode=1, AppCapture=0, HistCapture=0' $kglChange 'Preserves Xbox Game Bar KGL & PresenceWriter game focus detection (required for X3D parking) with zero background video recording.'
+        $bgNeedsFix = ($gbBgDis.Exists -and [int]$gbBgDis.Value -ne 0) -or
+            ($gbBgUsr.Exists -and [int]$gbBgUsr.Value -ne 0) -or
+            (($globBg.Exists -and [int]$globBg.Value -eq 1) -and (-not $gbBgDis.Exists -or [int]$gbBgDis.Value -ne 0 -or -not $gbBgUsr.Exists -or [int]$gbBgUsr.Value -ne 0))
+        $appPrivBlocked = ($Ctx.CpuClass -eq 'dual_ccd_x3d') -and (
+            ($appPrivLm.Exists -and [int]$appPrivLm.Value -eq 2) -or ($appPrivCu.Exists -and [int]$appPrivCu.Value -eq 2)
+        )
+        $bcastNeedsFix = ($bcastStart.Exists -and [int]$bcastStart.Value -eq 4) -or
+            ($Ctx.CpuClass -eq 'dual_ccd_x3d' -and $bcastStart.Exists -and [int]$bcastStart.Value -notin @(2, 3))
+
+        $kglChange = (-not $gDvr.Exists -or [int]$gDvr.Value -ne 1) -or
+            ($gPolLm.Exists -and [int]$gPolLm.Value -eq 0) -or
+            ($gPolCu.Exists -and [int]$gPolCu.Value -eq 0) -or
+            (-not $gMode.Exists -or [int]$gMode.Value -ne 1) -or
+            (-not $gAllow.Exists -or [int]$gAllow.Value -ne 1) -or
+            (-not $appCap.Exists -or [int]$appCap.Value -ne 1) -or
+            (-not $hisCap.Exists -or [int]$hisCap.Value -ne 0) -or
+            $bgNeedsFix -or
+            $bcastNeedsFix -or
+            $appPrivBlocked
+
+        $bgStatusStr = if ($appPrivBlocked) {
+            'BlockedByAppPrivacy(2)'
+        } elseif ($bgNeedsFix) {
+            "Blocked(Global=$($globBg.Value),Dis=$($gbBgDis.Value),Usr=$($gbBgUsr.Value))"
+        } else {
+            'Allowed'
+        }
+        $bcastStr = if ($bcastStart.Exists) { "$($bcastStart.Value)" } else { 'Default(3)' }
+        $curKglStr = "GameDVR=$($gDvr.Value), AutoGameMode=$($gMode.Value), AppCapture=$($appCap.Value), HistCapture=$($hisCap.Value), XboxOverlayBg=$bgStatusStr, BcastDVR=$bcastStr"
+        & $AddPlan 'Game Bar KGL' 'gamebar_kgl_decouple' 'Game Bar KGL Detection ON + Background Recording OFF (7-Vector X3D Protected)' $curKglStr 'GameDVR=1, AutoGameMode=1, AppCapture=1, HistCapture=0, XboxOverlayBg=Allowed, BcastDVR=Manual(3)' $kglChange 'Keeps Xbox Game Bar KGL, BcastDVRUserService, PresenceWriter, and "Remember this is a game" active (AppCaptureEnabled=1 prevents Windows 11 from syncing GameDVR_Enabled->0 and blocking GameConfigStore\Children writes) while HistoricalCaptureEnabled=0 disables background video recording with zero NVENC/VCN/disk overhead.'
     }
 
     $vcacheSvc = Get-Service -Name 'amd3dvcacheSvc' -ErrorAction SilentlyContinue
@@ -1200,7 +1252,7 @@ function Build-OptimizationPlan {
     $protected.Add([pscustomobject]@{ Guard = 'Protected Services'; Detail = ($protSvcList -join ', ') })
     $protected.Add([pscustomobject]@{ Guard = 'Protected Tasks'; Detail = '\Microsoft\Windows\Defrag\ScheduledDefrag (preserves periodic SSD TRIM; MaintenanceDisabled=1 blocked), Time Synchronization, MSIAfterburner' })
     $protected.Add([pscustomobject]@{ Guard = 'Blocked Anti-Example: BYOVD & Binary Corruption'; Detail = 'Blocks VulnerableDriverBlocklistEnable=0, RwDrv.sys / XHCI-IMOD MMIO tools, msisadrv disablement, fsutil 8dot3name strip, and NSudo .exee/.dlll renaming.' })
-    $protected.Add([pscustomobject]@{ Guard = 'Blocked Anti-Example: X3D & Storage Hazards'; Detail = 'Blocks GameBarPresenceWriter ActivationType=0, MaintenanceDisabled=1, CacheIsPowerProtected=1, DisableDynamicPstate=1, and IDLEDISABLE=1.' })
+    $protected.Add([pscustomobject]@{ Guard = 'Blocked Anti-Example: X3D & Storage Hazards'; Detail = 'Blocks GameBarPresenceWriter ActivationType=0, AppCaptureEnabled=0 / GameDVR_Enabled=0 / AllowGameDVR=0 / BcastDVRUserService Start=4 / XboxGamingOverlay background block on Dual-CCD X3D, MaintenanceDisabled=1, CacheIsPowerProtected=1, DisableDynamicPstate=1, and IDLEDISABLE=1.' })
     $protected.Add([pscustomobject]@{ Guard = 'Blocked Anti-Example: Network Myths'; Detail = 'Blocks disabling RSS, AutoTuningLevel, TCP/UDP Checksum Offload, or ms_pacer; blocks *ReceiveBuffers < 512 and inverted Intel *IdleRestriction=0.' })
     $protected.Add([pscustomobject]@{ Guard = 'Blocked Anti-Example: Timers & Mitigations'; Detail = 'Never sets bcdedit useplatformclock/disabledynamictick, disables pagefile.sys, alters Win32PrioritySeparation/PowerThrottlingOff, or weakens CPU/HVCI mitigations.' })
 
@@ -1233,7 +1285,7 @@ function Write-ModeSwitcherScript {
     $switcherSource = @'
 <#
 .SYNOPSIS
-    SiliconForge Zero-Reboot PC Mode Switcher (Work / Trading <-> Gaming) v1.0.1.
+    SiliconForge Zero-Reboot PC Mode Switcher (Work / Trading <-> Gaming) v1.0.5.
     Dynamically discovers Ultimate Performance GUID, preserves VBS/HVCI (Riot Vanguard safe),
     Windows Defender RTP, IDLEDISABLE=0 PBO boost, and SSD TRIM.
 #>
@@ -1361,8 +1413,16 @@ if ($target -eq 'Work') {
         }
     }
     $vc = Get-Service -Name 'amd3dvcacheSvc' -ErrorAction SilentlyContinue
-    if ($vc -and $vc.Status -ne 'Running') {
-        Start-Service -Name 'amd3dvcacheSvc' -ErrorAction SilentlyContinue
+    if ($vc) {
+        if ($vc.Status -ne 'Running') {
+            Start-Service -Name 'amd3dvcacheSvc' -ErrorAction SilentlyContinue
+        }
+        $gDvrSw = (Get-ItemProperty -LiteralPath 'HKCU:\System\GameConfigStore' -Name 'GameDVR_Enabled' -ErrorAction SilentlyContinue).GameDVR_Enabled
+        $appCapSw = (Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR' -Name 'AppCaptureEnabled' -ErrorAction SilentlyContinue).AppCaptureEnabled
+        $bcastSw = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\BcastDVRUserService' -Name 'Start' -ErrorAction SilentlyContinue).Start
+        if (($null -ne $gDvrSw -and [int]$gDvrSw -eq 0) -or ($null -ne $appCapSw -and [int]$appCapSw -eq 0) -or ($null -ne $bcastSw -and [int]$bcastSw -eq 4)) {
+            Write-Warning "Dual-CCD X3D Game Bar KGL pipeline broken (GameDVR_Enabled=$gDvrSw, AppCaptureEnabled=$appCapSw, BcastDVR Start=$bcastSw). Run windows_optimizer.ps1 -Mode Apply so AppCaptureEnabled=1 + HistoricalCaptureEnabled=0 restores CCD1 core parking."
+        }
     }
 }
 
@@ -1397,7 +1457,7 @@ function Invoke-ApplyOptimization {
     $manifestFile = Join-Path $TargetDir "state_backup_$ts.json"
     $rollbackFile = Join-Path $TargetDir 'Rollback-SiliconForge.ps1'
 
-    Write-Host "=== SiliconForge Apply Mode v1.0.1 ($($Plan.Profile)) ===" -ForegroundColor Cyan
+    Write-Host "=== SiliconForge Apply Mode v1.0.5 ($($Plan.Profile)) ===" -ForegroundColor Cyan
     Write-Host "  Backup Manifest : $manifestFile"
 
     $restorePointCreated = $false
@@ -1411,7 +1471,7 @@ function Invoke-ApplyOptimization {
 
     $ctx = $Plan.Context
     $manifest = [ordered]@{
-        SchemaVersion        = '1.0.1'
+        SchemaVersion        = '1.0.5'
         Timestamp            = $ts
         Profile              = $Plan.Profile
         CpuClass             = $ctx.CpuClass
@@ -1647,15 +1707,82 @@ function Invoke-ApplyOptimization {
         }
 
         if ($ctx.CpuClass -eq 'dual_ccd_x3d' -or $Plan.Profile -in @('CompetitiveGaming', 'HybridDevGaming', 'LowLatencyTrading')) {
+            $gDvrCur     = Get-RegValueSafe -Path 'HKCU:\System\GameConfigStore' -Name 'GameDVR_Enabled'
+            $polLmCur    = Get-RegValueSafe -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\GameDVR' -Name 'AllowGameDVR'
+            $polCuCur    = Get-RegValueSafe -Path 'HKCU:\SOFTWARE\Policies\Microsoft\Windows\GameDVR' -Name 'AllowGameDVR'
+            $gModeCur    = Get-RegValueSafe -Path 'HKCU:\Software\Microsoft\GameBar' -Name 'AutoGameModeEnabled'
+            $gAllowCur   = Get-RegValueSafe -Path 'HKCU:\Software\Microsoft\GameBar' -Name 'AllowAutoGameMode'
+            $appCapCur   = Get-RegValueSafe -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR' -Name 'AppCaptureEnabled'
+            $gbBgPath    = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications\Microsoft.XboxGamingOverlay_8wekyb3d8bbwe'
+            $gbBgDisCur  = Get-RegValueSafe -Path $gbBgPath -Name 'Disabled'
+            $gbBgUsrCur  = Get-RegValueSafe -Path $gbBgPath -Name 'DisabledByUser'
+            $globBgCur   = Get-RegValueSafe -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications' -Name 'GlobalUserDisabled'
+            $appPrivLm   = Get-RegValueSafe -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy' -Name 'LetAppsRunInBackground'
+            $appPrivCu   = Get-RegValueSafe -Path 'HKCU:\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy' -Name 'LetAppsRunInBackground'
+            $bcastCur    = Get-RegValueSafe -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\BcastDVRUserService' -Name 'Start'
+
+            $bgBroken = ($gbBgDisCur.Exists -and [int]$gbBgDisCur.Value -ne 0) -or
+                ($gbBgUsrCur.Exists -and [int]$gbBgUsrCur.Value -ne 0) -or
+                (($globBgCur.Exists -and [int]$globBgCur.Value -eq 1) -and (-not $gbBgDisCur.Exists -or [int]$gbBgDisCur.Value -ne 0 -or -not $gbBgUsrCur.Exists -or [int]$gbBgUsrCur.Value -ne 0))
+            $appPrivDeny = ($ctx.CpuClass -eq 'dual_ccd_x3d') -and (
+                ($appPrivLm.Exists -and [int]$appPrivLm.Value -eq 2) -or ($appPrivCu.Exists -and [int]$appPrivCu.Value -eq 2)
+            )
+            $bcastBroken = ($bcastCur.Exists -and [int]$bcastCur.Value -eq 4) -or
+                ($ctx.CpuClass -eq 'dual_ccd_x3d' -and $bcastCur.Exists -and [int]$bcastCur.Value -notin @(2, 3))
+
+            $wasBrokenKgl = (-not $gDvrCur.Exists -or [int]$gDvrCur.Value -ne 1) -or
+                ($polLmCur.Exists -and [int]$polLmCur.Value -eq 0) -or
+                ($polCuCur.Exists -and [int]$polCuCur.Value -eq 0) -or
+                (-not $gModeCur.Exists -or [int]$gModeCur.Value -ne 1) -or
+                (-not $gAllowCur.Exists -or [int]$gAllowCur.Value -ne 1) -or
+                (-not $appCapCur.Exists -or [int]$appCapCur.Value -ne 1) -or
+                $bgBroken -or
+                $bcastBroken -or
+                $appPrivDeny
+
             [void](& $SetRegTracked 'HKCU:\Software\Microsoft\GameBar' 'AutoGameModeEnabled' 1 'DWord')
             [void](& $SetRegTracked 'HKCU:\Software\Microsoft\GameBar' 'AllowAutoGameMode' 1 'DWord')
             [void](& $SetRegTracked 'HKCU:\System\GameConfigStore' 'GameDVR_Enabled' 1 'DWord')
-            $pol = Get-RegValueSafe -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\GameDVR' -Name 'AllowGameDVR'
-            if ($pol.Exists -and [int]$pol.Value -eq 0) {
+            if ($polLmCur.Exists -and [int]$polLmCur.Value -eq 0) {
                 [void](& $RemoveRegTracked 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\GameDVR' 'AllowGameDVR')
             }
-            [void](& $SetRegTracked 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR' 'AppCaptureEnabled' 0 'DWord')
+            if ($polCuCur.Exists -and [int]$polCuCur.Value -eq 0) {
+                [void](& $RemoveRegTracked 'HKCU:\SOFTWARE\Policies\Microsoft\Windows\GameDVR' 'AllowGameDVR')
+            }
+            # AppCaptureEnabled MUST be 1 (prevents Windows 11 KGL sync from flipping GameDVR_Enabled->0 and blocking GameConfigStore writes);
+            # HistoricalCaptureEnabled=0 disables background ring-buffer recording ("Record what happened" = Off) with zero NVENC/VCN/disk overhead.
+            [void](& $SetRegTracked 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR' 'AppCaptureEnabled' 1 'DWord')
             [void](& $SetRegTracked 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR' 'HistoricalCaptureEnabled' 0 'DWord')
+
+            if ($bgBroken -or ($globBgCur.Exists -and [int]$globBgCur.Value -eq 1)) {
+                [void](& $SetRegTracked $gbBgPath 'Disabled' 0 'DWord')
+                [void](& $SetRegTracked $gbBgPath 'DisabledByUser' 0 'DWord')
+            }
+            if ($bcastBroken) {
+                # Use registry write rather than Set-Service because Set-Service rejects 0x50 per-user template services on Windows 11
+                [void](& $SetRegTracked 'HKLM:\SYSTEM\CurrentControlSet\Services\BcastDVRUserService' 'Start' 3 'DWord')
+            }
+            if ($ctx.CpuClass -eq 'dual_ccd_x3d') {
+                if ($appPrivLm.Exists -and [int]$appPrivLm.Value -eq 2) {
+                    [void](& $RemoveRegTracked 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy' 'LetAppsRunInBackground')
+                }
+                if ($appPrivCu.Exists -and [int]$appPrivCu.Value -eq 2) {
+                    [void](& $RemoveRegTracked 'HKCU:\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy' 'LetAppsRunInBackground')
+                }
+                foreach ($x3dSvc in @('amd3dvcacheSvc', 'AmdAppCompatSvc', 'AmdPpkgSvc')) {
+                    $xs = Get-Service -Name $x3dSvc -ErrorAction SilentlyContinue
+                    if ($xs -and ($xs.Status -ne 'Running' -or "$($xs.StartType)" -ne 'Automatic')) {
+                        [void](& $SetServiceTracked $x3dSvc 'Automatic' 'Running')
+                    }
+                }
+            }
+            if ($wasBrokenKgl) {
+                $staleGbProcs = @(Get-Process -Name 'GameBar', 'GameBarFTServer' -ErrorAction SilentlyContinue)
+                if ($staleGbProcs.Count -gt 0) {
+                    $staleGbProcs | Stop-Process -Force -ErrorAction SilentlyContinue
+                    Write-Host '  [KGL HEALED] Hot-reloaded stale GameBar / GameBarFTServer processes so BcastDVRUserService & PresenceWriter revive immediately.' -ForegroundColor Green
+                }
+            }
         }
 
         if ($ctx.CpuClass -in @('single_ccd_x3d', 'symmetric_ryzen')) {
@@ -1997,7 +2124,7 @@ function Invoke-ApplyOptimization {
         $selfPath = $PSCommandPath
         $rbContent = @(
             '#Requires -RunAsAdministrator'
-            '<# Auto-generated SiliconForge 1-Click Rollback Wrapper (v1.0.1) #>'
+            '<# Auto-generated SiliconForge 1-Click Rollback Wrapper (v1.0.5) #>'
             'param([string]$ManifestPath = "")'
             'if (-not $ManifestPath) {'
             "    `$ManifestPath = '$manifestFile'"
@@ -2042,7 +2169,7 @@ function Invoke-RollbackOptimization {
         exit 1
     }
 
-    Write-Host '=== SiliconForge Rollback Mode (v1.0.1) ===' -ForegroundColor Cyan
+    Write-Host '=== SiliconForge Rollback Mode (v1.0.5) ===' -ForegroundColor Cyan
     Write-Host "  Restoring from: $resolvedFile"
     $state = Get-Content -LiteralPath $resolvedFile -Raw -Encoding UTF8 | ConvertFrom-Json
     $restartNics = $false
@@ -2261,7 +2388,7 @@ if ($Mode -eq 'DryRun') {
     }
 
     Write-Host '================================================================================' -ForegroundColor Cyan
-    Write-Host '  SILICONFORGE WINDOWS & NETWORK OPTIMIZER v1.0.1 - READ-ONLY DRY RUN' -ForegroundColor Cyan
+    Write-Host '  SILICONFORGE WINDOWS & NETWORK OPTIMIZER v1.0.5 - READ-ONLY DRY RUN' -ForegroundColor Cyan
     Write-Host '================================================================================' -ForegroundColor Cyan
     Write-Host ("  CPU Architecture : {0} [{1}] ({2}C/{3}T, SMT Intact={4})" -f $liveCtx.CpuName, $liveCtx.CpuClass, $liveCtx.Cores, $liveCtx.Logical, $liveCtx.SmtIntact)
     Write-Host ("  Memory & Chassis : {0} GB RAM | Desktop AC={1} | Boot HDD={2} | Bluetooth={3}" -f $liveCtx.RamGB, $liveCtx.IsDesktop, $liveCtx.BootIsHdd, $liveCtx.BluetoothPresent)

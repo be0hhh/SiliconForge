@@ -101,14 +101,43 @@ KNOWN_TECHNICAL_GUIDS: frozenset[str] = frozenset(
         "19cbb8fa-5279-450e-9fac-8a3d5fedd0c1",  # Wireless Adapter Settings
         "238c9fa8-0aad-41ed-83f4-97be242c8f20",  # SUB_SLEEP
         "0cc5b647-c1df-4637-891a-dec35c318583",  # CPMINCORES
-        "ea062031-0e34-4ff1-9b6d-eb1059334028",  # CPMINCORES1
+        "0cc5b647-c1df-4637-891a-dec35c318584",  # CPMINCORES1 (Hetero Class 1 / X3D CCD1)
+        "ea062031-0e34-4ff1-9b6d-eb1059334028",  # CPMAXCORES
+        "ea062031-0e34-4ff1-9b6d-eb1059334029",  # CPMAXCORES1
+        "4d2b0152-7d5c-498b-88e2-34345392a2c5",  # CPTIMECHECK
+        "2ddd5a84-5a71-437e-912a-db0b8c788732",  # CPINCREASETIME
+        "dfd10d17-d5eb-45dd-877a-9a34ddd15c82",  # CPDECREASETIME
+        "893dee8e-2bef-41e0-89c6-b55d0929964c",  # PROCTHROTTLEMIN
+        "bc5038f7-23e0-4960-96da-33abaf5935ec",  # PROCTHROTTLEMAX
+        "75b0ae3f-bce0-45a7-8c89-c9611c25e100",  # PROCFREQMAX
+        "75b0ae3f-bce0-45a7-8c89-c9611c25e101",  # PROCFREQMAX1
+        "94d3a615-a899-4ac5-ae2b-e4d8f634367f",  # SYSCOOLPOL
         "5d76a2ca-e8c0-402f-a133-2158492d58ad",  # IDLEDISABLE
         "be337238-0d82-4146-a960-4f3749d470c7",  # PERFBOOSTMODE
         "45bcc044-d885-43e2-8605-ee0ec6e96b59",  # PERFAUTONOMOUS
+        "cfeda3d0-7697-4566-a922-a9086cd49dfa",  # PERFAUTONOMOUSWINDOW
+        "8baa4a8a-14c6-4451-8e8b-14bdbd197537",  # PERFDUTYCYCLING
         "36687f9e-e3a5-4dbf-b1dc-15eb381c6863",  # PERFEPP
+        "36687f9e-e3a5-4dbf-b1dc-15eb381c6864",  # PERFEPP1
         "7f2f5cfa-f10c-4823-b5e1-e93ae85f46b5",  # HETEROPOLICY
-        "93b8b6dc-0698-4d1c-9ee4-0644e900c85d",  # HETERO1
+        "93b8b6dc-0698-4d1c-9ee4-0644e900c85d",  # HETERO1 / HETEROINCREASETHRESHOLD
+        "f3c5027d-cd16-4930-aa6b-90db844a8f00",  # HETEROINCREASETHRESHOLD1
+        "40fbefc7-2e9d-4d25-a185-0cfd8574bac6",  # HETERODECREASETHRESHOLD
+        "f8861c27-95e7-475c-865b-13c0cb3f9d6b",  # HETEROINCREASETIME
+        "7f2492b6-60b1-45e5-ae55-773f8cd5caec",  # HETERODECREASETIME
+        "bae08b81-2d5e-4688-ad6a-13243356654b",  # SHORTSCHEDPOLICY
+        "7f2f5cfa-f10c-4823-b5e1-e93ae85f46b6",  # LONGSCHEDPOLICY
+        "60fbe21b-efd9-49f2-b066-8674d8e9f423",  # HETEROCONTAINMENT
         "b000397d-9b0b-483d-98c9-692a6060cfbf",  # SHORTTHREADARCH
+        "ee12f906-d277-404b-b6da-e5fa1a576df5",  # PCIe ASPM
+        "48e6b7a6-50f5-4782-a5d4-53bb8f07e226",  # USB Selective Suspend
+        "d4e98f31-5ffe-4ce1-be31-1b38b384c009",  # USB 3 Link Power Management
+        "0853a681-27c8-4100-a2fd-82013e970683",  # USB Hub Selective Suspend Timeout
+        "6738e2c4-e8a5-4a42-b16a-e040e769756e",  # Disk Idle Timeout
+        "29f6c1db-86da-48c5-9fdb-f2b67b1f44da",  # Sleep Standby Idle
+        "94ac6d29-73ce-41a6-809f-6363ba21b47e",  # Hybrid Sleep
+        "9d7815a6-7ee4-497e-8888-515a05f02364",  # Hibernate Idle
+        "12bbebe6-58d6-4636-95bb-3217ef867c1a",  # Wireless Power Saving Mode
         # UEFI Firmware Volume / Compression / HII / NVRAM GUIDs
         "ee4e5898-3914-4259-9d6e-dc7bd79403cf",  # LZMA Custom Decompress
         "8c8ce578-8a3d-4f1c-9935-896185c32dd3",  # EFI_FIRMWARE_FILE_SYSTEM2_GUID
@@ -1517,6 +1546,10 @@ def run_self_test() -> int:
     posix_linux_home = "/" + "home/" + "charlie/logs/nic.log"
 
     balanced_guid = "381b4222-f694-41f0-9685-ff5bb260df2e"
+    cpmincores1_guid = "0cc5b647-c1df-4637-891a-dec35c318584"
+    shortsched_guid = "bae08b81-2d5e-4688-ad6a-13243356654b"
+    heterocontain_guid = "60fbe21b-efd9-49f2-b066-8674d8e9f423"
+    procthrottlemin_guid = "893dee8e-2bef-41e0-89c6-b55d0929964c"
     lzma_guid = "ee4e5898-3914-4259-9d6e-dc7bd79403cf"
     machine_guid = "d4a1b2c3-5678-4abc-9def-0123456789ab"
 
@@ -1528,6 +1561,7 @@ def run_self_test() -> int:
             "Endpoints: LAN 192.168.1.42, WAN 203.0.113.77, v6 2001:db8:85a3::8a2e:370:7334, loopback 127.0.0.1 and 0.0.0.0",
             f"MachineGuid = {machine_guid}, SerialNumber: S69ENX0T998877A",
             f"Preserved Balanced Power Plan GUID: {balanced_guid}",
+            f"Preserved SUB_PROCESSOR UUID={cpmincores1_guid}, UUID={shortsched_guid}, UUID={heterocontain_guid}, UUID={procthrottlemin_guid}",
             f"Preserved UEFI LZMA Section GUID: {lzma_guid}",
             "Preserved PS AST [System.Management.Automation.Language.Parser]::ParseFile and PCI 0000:01:00.0",
             "Contact: quant.lead@trading-firm.example | SSID: PrivatePenthouse5G",
@@ -1550,6 +1584,10 @@ def run_self_test() -> int:
     verify_no_pii(scrubbed, host_ctx=eff_ctx)
 
     assert balanced_guid in scrubbed, "Windows Balanced Power Plan GUID must be preserved"
+    assert cpmincores1_guid in scrubbed, "CPMINCORES1 X3D CCD1 parking GUID must be preserved"
+    assert shortsched_guid in scrubbed, "SHORTSCHEDPOLICY GUID must be preserved"
+    assert heterocontain_guid in scrubbed, "HETEROCONTAINMENT GUID must be preserved"
+    assert procthrottlemin_guid in scrubbed, "PROCTHROTTLEMIN SUB_PROCESSOR GUID must be preserved"
     assert lzma_guid in scrubbed, "UEFI LZMA Firmware GUID must be preserved"
     assert "127.0.0.1" in scrubbed and "0.0.0.0" in scrubbed, "Loopback/0.0.0.0 must be preserved"
     assert "[System.Management.Automation.Language.Parser]::ParseFile" in scrubbed

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-SiliconForge Read-Only Hardware, Topology, Network & Anti-Pattern Reconnaissance CLI (v1.0.4).
+SiliconForge Read-Only Hardware, Topology, Network & Anti-Pattern Reconnaissance CLI (v1.0.5).
 
 Strictly read-only, zero-dependency Python 3 stdlib hardware probe for Windows 10/11.
 Collects CPU architecture, zero-elevation XState AVX-512 enablement & 3D V-Cache 4-pillar
@@ -45,7 +45,7 @@ try:
 except Exception:
     _auto_updater = None  # type: ignore[assignment]
 
-SCHEMA_VERSION = "1.0.4"
+SCHEMA_VERSION = "1.0.5"
 SKILL_UPDATE_CMD = "python scripts/auto_updater.py ensure-latest"
 
 # Win32 XState & ProcessorFeature constants:
@@ -657,6 +657,26 @@ def evaluate_network_posture(network_raw: Dict[str, Any]) -> Dict[str, Any]:
 
     rsc_enabled = rsc_state.lower() == "enabled"
     pcf_enabled = pcf_state.lower() == "enabled"
+
+    npcap_bound_adapters: List[str] = []
+    npcap_component_ids: List[str] = []
+    for nic in up_eth:
+        binds = nic.get("bindings", {}) if isinstance(nic.get("bindings"), dict) else {}
+        for cid, enabled in binds.items():
+            if enabled is True and "npcap" in str(cid).lower():
+                nic_label = str(nic.get("name") or nic.get("description") or "Ethernet")
+                if nic_label not in npcap_bound_adapters:
+                    npcap_bound_adapters.append(nic_label)
+                if str(cid) not in npcap_component_ids:
+                    npcap_component_ids.append(str(cid))
+    npcap_filter_bound = len(npcap_bound_adapters) > 0
+    if npcap_filter_bound:
+        warnings.append(
+            f"NDIS PACKET-CAPTURE FILTER BOUND: Npcap ({', '.join(npcap_component_ids)} / npcap.sys) is bound on active "
+            f"Ethernet adapter(s) [{', '.join(npcap_bound_adapters)}], intercepting every NDIS frame in kernel mode "
+            "even when Wireshark is closed (unbind on low-latency gaming/trading NICs when not capturing)."
+        )
+
     nic_ready = bool(
         primary_eth
         and not rsc_enabled
@@ -680,6 +700,8 @@ def evaluate_network_posture(network_raw: Dict[str, Any]) -> Dict[str, Any]:
         "tcp_ipv4": tcp4,
         "tcp_ipv6": tcp6,
         "rsc_enabled": rsc_enabled,
+        "npcap_filter_bound": npcap_filter_bound,
+        "npcap_bound_adapters": npcap_bound_adapters,
         "active_vpn_count": len(active_vpns),
         "vpn_metric_hijack": vpn_metric_hijack,
         "vpn_packet_error_or_mtu_risk": vpn_packet_error_or_mtu_risk,
@@ -687,6 +709,312 @@ def evaluate_network_posture(network_raw: Dict[str, Any]) -> Dict[str, Any]:
         "nic_low_latency_ready": nic_ready,
         "transport_warnings": warnings,
     }
+
+
+def _opt_int(val: Any) -> Optional[int]:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return None
+
+
+def evaluate_x3d_gamebar_kgl_posture(
+    gamebar_raw: Optional[Dict[str, Any]],
+    cpu_class: str,
+    renamed_system_binaries: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    """
+    Evaluate all 7 Dual-CCD X3D Xbox Game Bar / KGL / BcastDVRUserService core-parking
+    breakage vectors (plus GameBarPresenceWriter ActivationType / .exee binary damage).
+
+    Preserves strict None-safe semantics so unset Windows defaults never false-positive.
+    """
+    gb_d = gamebar_raw if isinstance(gamebar_raw, dict) else {}
+    renamed_bins = [str(x) for x in (renamed_system_binaries or []) if x]
+
+    pw_act = _opt_int(gb_d.get("presence_writer_activation_type"))
+    pw_renamed = any("gamebarpresencewriter" in b.lower() for b in renamed_bins)
+    presence_writer_broken = (pw_act is not None and pw_act == 0) or pw_renamed
+
+    app_cap = _opt_int(gb_d.get("app_capture_enabled"))
+    hist_cap = _opt_int(gb_d.get("historical_capture_enabled"))
+    game_dvr = _opt_int(gb_d.get("game_dvr_enabled"))
+    allow_dvr_lm = _opt_int(gb_d.get("allow_game_dvr_policy"))
+    allow_dvr_cu = _opt_int(gb_d.get("allow_game_dvr_policy_hkcu"))
+    auto_gm = _opt_int(gb_d.get("auto_game_mode_enabled"))
+    allow_gm = _opt_int(gb_d.get("allow_auto_game_mode"))
+    bcast_start = _opt_int(gb_d.get("bcast_dvr_service_start"))
+    glob_bg = _opt_int(gb_d.get("background_apps_global_disabled"))
+    let_bg = _opt_int(gb_d.get("let_apps_run_in_background_policy"))
+    ov_dis = _opt_int(gb_d.get("xbox_gaming_overlay_bg_disabled"))
+    ov_dis_usr = _opt_int(gb_d.get("xbox_gaming_overlay_bg_disabled_by_user"))
+
+    app_capture_disabled = app_cap is not None and app_cap == 0
+    game_dvr_flag_zero = game_dvr is not None and game_dvr == 0
+    allow_game_dvr_blocked = (allow_dvr_lm is not None and allow_dvr_lm == 0) or (
+        allow_dvr_cu is not None and allow_dvr_cu == 0
+    )
+    game_dvr_disabled = game_dvr_flag_zero or allow_game_dvr_blocked
+    auto_game_mode_disabled = (auto_gm is not None and auto_gm == 0) or (
+        allow_gm is not None and allow_gm == 0
+    )
+    bcast_dvr_service_disabled = bcast_start is not None and bcast_start == 4
+    xbox_gaming_overlay_missing = gb_d.get("xbox_gaming_overlay_installed") is False
+
+    has_explicit_bg_exemption = (
+        ov_dis is not None
+        and ov_dis == 0
+        and (ov_dis_usr is None or ov_dis_usr == 0)
+    )
+    xbox_overlay_bg_blocked = (
+        (let_bg is not None and let_bg == 2)
+        or (ov_dis is not None and ov_dis == 1)
+        or (ov_dis_usr is not None and ov_dis_usr == 1)
+        or ((glob_bg is not None and glob_bg == 1) and not has_explicit_bg_exemption)
+    )
+    historical_capture_active = hist_cap is not None and hist_cap == 1
+
+    any_kgl_breakage = (
+        presence_writer_broken
+        or app_capture_disabled
+        or game_dvr_disabled
+        or auto_game_mode_disabled
+        or bcast_dvr_service_disabled
+        or xbox_gaming_overlay_missing
+        or xbox_overlay_bg_blocked
+    )
+    is_dual_x3d = cpu_class == "dual_ccd_x3d"
+    kgl_warnings: List[str] = []
+
+    if is_dual_x3d:
+        if presence_writer_broken:
+            kgl_warnings.append(
+                "X3D CORE-PARKING DAMAGE: GameBarPresenceWriter is disabled (ActivationType == 0 or renamed .exee) on Dual-CCD X3D, "
+                "breaking foreground game presence notifications and preventing amd3dvcacheSvc from parking CCD1."
+            )
+        if app_capture_disabled:
+            kgl_warnings.append(
+                "X3D CORE-PARKING / KGL DAMAGE: HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR\\AppCaptureEnabled == 0 on Dual-CCD X3D; "
+                "Windows 11 syncs GameDVR_Enabled -> 0, keeps BcastDVRUserService & GameBarPresenceWriter stopped, and causes "
+                "'Remember this is a game' to reset without saving to GameConfigStore\\Children (set AppCaptureEnabled=1 and HistoricalCaptureEnabled=0)."
+            )
+        if game_dvr_flag_zero:
+            kgl_warnings.append(
+                "X3D CORE-PARKING DAMAGE: HKCU\\System\\GameConfigStore\\GameDVR_Enabled == 0 on Dual-CCD X3D, "
+                "blinding amd3dvcacheSvc to foreground games and scheduling threads onto non-V-Cache CCD1."
+            )
+        if allow_game_dvr_blocked:
+            kgl_warnings.append(
+                "X3D CORE-PARKING POLICY DAMAGE: Policies\\Microsoft\\Windows\\GameDVR\\AllowGameDVR == 0 on Dual-CCD X3D, "
+                "force-disabling Xbox Game Bar KGL game detection required by amd3dvcacheSvc."
+            )
+        if auto_game_mode_disabled:
+            kgl_warnings.append(
+                "X3D GAME-MODE DAMAGE: AutoGameModeEnabled == 0 or AllowAutoGameMode == 0 on Dual-CCD X3D, "
+                "disabling Windows Game Mode / KGL coordination required for CCD1 core parking."
+            )
+        if bcast_dvr_service_disabled:
+            kgl_warnings.append(
+                "X3D KGL SERVICE DAMAGE: BcastDVRUserService template Start == 4 (Disabled) on Dual-CCD X3D, "
+                "breaking 'Remember this is a game' and GameConfigStore\\Children registration (restore Start=3 Manual)."
+            )
+        if xbox_gaming_overlay_missing:
+            kgl_warnings.append(
+                "X3D GAME BAR REMOVED: Microsoft.XboxGamingOverlay AppX package is missing on Dual-CCD X3D, "
+                "removing the KGL foreground game-presence broker required by amd3dvcacheSvc."
+            )
+        if xbox_overlay_bg_blocked:
+            kgl_warnings.append(
+                "X3D GAME BAR BACKGROUND BLOCKED: Microsoft.XboxGamingOverlay background access is blocked "
+                "(GlobalUserDisabled=1 without per-app Disabled=0 exemption, DisabledByUser=1, or LetAppsRunInBackground=2) on Dual-CCD X3D."
+            )
+
+    return {
+        "is_dual_ccd_x3d": is_dual_x3d,
+        "presence_writer_disabled": presence_writer_broken,
+        "app_capture_disabled": app_capture_disabled,
+        "game_dvr_flag_zero": game_dvr_flag_zero,
+        "allow_game_dvr_blocked": allow_game_dvr_blocked,
+        "game_dvr_disabled": game_dvr_disabled,
+        "auto_game_mode_disabled": auto_game_mode_disabled,
+        "bcast_dvr_service_disabled": bcast_dvr_service_disabled,
+        "xbox_gaming_overlay_missing": xbox_gaming_overlay_missing,
+        "xbox_overlay_bg_blocked": xbox_overlay_bg_blocked,
+        "historical_capture_active": historical_capture_active,
+        "x3d_kgl_pipeline_healthy": (not any_kgl_breakage) if is_dual_x3d else True,
+        "warnings": kgl_warnings,
+    }
+
+
+def evaluate_launcher_shipping_kgl_gaps(
+    launcher_candidates: Optional[List[Dict[str, Any]]] = None,
+    *,
+    game_config_entries: Optional[List[Dict[str, Any]]] = None,
+    eac_manifests: Optional[List[Dict[str, Any]]] = None,
+    cpu_class: str = "unknown",
+    cpu_cores: int = 16,
+) -> Dict[str, Any]:
+    """
+    Detect multi-process bootstrapper / EasyAntiCheat launcher-exit KGL gaps where
+    GameConfigStore\\Children matched a launcher (e.g. Launch_HLL.exe or wait_for_game_process_exit=="false")
+    while the real *-Shipping.exe lacks recognized-game Flags bit 0x10 (e.g. Flags = 17 / 0x11).
+    """
+    affinity_mask = "FFF" if int(cpu_cores or 0) == 12 else "FFFF"
+    steam_cmd = f'C:\\Windows\\System32\\cmd.exe /c start "" /affinity {affinity_mask} %command%'
+
+    candidates: List[Dict[str, Any]] = [
+        dict(c) for c in (launcher_candidates or []) if isinstance(c, dict)
+    ]
+
+    # Support offline deterministic evaluation from raw GameConfigStore entries + EAC Settings.json manifests
+    if game_config_entries is not None or eac_manifests is not None:
+        flags_by_exe: Dict[str, int] = {}
+        for entry in game_config_entries or []:
+            if not isinstance(entry, dict):
+                continue
+            raw_exe = str(entry.get("matched_exe_full_path") or entry.get("exe") or "").strip()
+            if not raw_exe:
+                continue
+            norm_exe = raw_exe.replace("/", "\\").lower()
+            fl = _opt_int(entry.get("flags")) or 0
+            flags_by_exe[norm_exe] = flags_by_exe.get(norm_exe, 0) | fl
+
+        for man in eac_manifests or []:
+            if not isinstance(man, dict):
+                continue
+            base_dir = str(man.get("base_dir") or "").strip().rstrip("\\/")
+            launcher_exe = str(man.get("launcher_exe") or "").strip()
+            rel_exec = str(man.get("executable") or "").strip().lstrip("\\/")
+            wait_val = man.get("wait_for_game_process_exit")
+            ship_targets: List[Tuple[str, str]] = []
+            if base_dir and rel_exec:
+                ship_targets.append((f"{base_dir}\\{rel_exec.replace('/', '\\')}", "eac_settings_json"))
+            for sib in man.get("sibling_shipping_exes") or []:
+                if sib:
+                    ship_targets.append((str(sib).replace("/", "\\"), "sibling_shipping_scan"))
+
+            l_norm = launcher_exe.replace("/", "\\").lower()
+            l_flags = flags_by_exe.get(l_norm)
+            for ship_path, src_tag in ship_targets:
+                s_norm = ship_path.replace("/", "\\").lower()
+                in_gcs = s_norm in flags_by_exe
+                s_flags = flags_by_exe.get(s_norm)
+                candidates.append(
+                    {
+                        "launcher_exe": launcher_exe,
+                        "launcher_flags": l_flags,
+                        "shipping_exe": ship_path,
+                        "shipping_in_gcs": in_gcs,
+                        "shipping_flags": s_flags,
+                        "wait_for_game_process_exit": wait_val,
+                        "source": src_tag,
+                    }
+                )
+
+    unregistered: List[Dict[str, Any]] = []
+    seen_ship: set[str] = set()
+    for cand in candidates:
+        ship_exe = str(cand.get("shipping_exe") or "").strip()
+        if not ship_exe:
+            continue
+        norm_ship = ship_exe.replace("/", "\\").lower()
+        if norm_ship in seen_ship:
+            continue
+
+        s_flags = _opt_int(cand.get("shipping_flags"))
+        in_gcs = cand.get("shipping_in_gcs")
+        if in_gcs is None:
+            in_gcs = s_flags is not None
+        recognized_game = bool(in_gcs) and (s_flags is not None) and ((s_flags & 0x10) != 0)
+        if not recognized_game:
+            seen_ship.add(norm_ship)
+            unregistered.append(
+                {
+                    "launcher_exe": str(cand.get("launcher_exe") or ""),
+                    "launcher_flags": _opt_int(cand.get("launcher_flags")),
+                    "shipping_exe": ship_exe,
+                    "shipping_flags": s_flags,
+                    "wait_for_game_process_exit": cand.get("wait_for_game_process_exit"),
+                    "source": str(cand.get("source") or "game_config_store"),
+                }
+            )
+
+    warning: Optional[str] = None
+    if cpu_class == "dual_ccd_x3d" and unregistered:
+        sample_names = ", ".join(
+            Path(item["shipping_exe"].replace("\\", "/")).name for item in unregistered[:4]
+        )
+        warning = (
+            f"X3D LAUNCHER-EXIT / EAC KGL GAP: GameConfigStore\\Children matched bootstrapper launcher(s) while "
+            f"gameplay binary [{sample_names}] lacks recognized-game Flags bit 0x10 (Flags=17), leaving amd3dvcacheSvc "
+            f"unparked on CCD1 (and ObRegisterCallbacks blocks post-launch CPUSetSetter/Process Lasso). "
+            f"Fix: focus the running *Shipping.exe and enable Win+G -> Settings -> General -> 'Remember this is a game' "
+            f"(verify Flags=17 in HKCU\\System\\GameConfigStore\\Children), OR set pre-anti-cheat Steam Launch Options to "
+            f"`{steam_cmd}` (never use `%ComSpec%` — Steam does not expand environment variables)."
+        )
+
+    return {
+        "unregistered_count": len(unregistered),
+        "unregistered_launcher_shipping_exes": unregistered,
+        "recommended_ccd0_affinity_mask": affinity_mask,
+        "recommended_steam_launch_option": steam_cmd,
+        "warning": warning,
+    }
+
+
+def evaluate_discord_audio_posture(
+    *,
+    settings_path: Optional[Path] = None,
+    raw_settings: Optional[Dict[str, Any]] = None,
+    discord_running: bool = False,
+) -> Dict[str, Any]:
+    """
+    Inspect %APPDATA%\\discord\\settings.json read-only for `"audioSubsystem": "experimental"`,
+    which causes continuous audiodg.exe ~5% core CPU burn and WASAPI scheduling jitter.
+    """
+    exists = False
+    parsed: Dict[str, Any] = {}
+    read_error: Optional[str] = None
+
+    if isinstance(raw_settings, dict):
+        exists = True
+        parsed = raw_settings
+    else:
+        cand_path = settings_path
+        if cand_path is None:
+            appdata = os.environ.get("APPDATA", "").strip()
+            if appdata:
+                cand_path = Path(appdata) / "discord" / "settings.json"
+        if cand_path is not None and cand_path.is_file():
+            exists = True
+            try:
+                loaded = json.loads(cand_path.read_text(encoding="utf-8", errors="replace"))
+                if isinstance(loaded, dict):
+                    parsed = loaded
+            except Exception as exc:
+                read_error = str(exc)
+
+    raw_sub = parsed.get("audioSubsystem")
+    audio_subsystem = str(raw_sub).strip() if raw_sub is not None else None
+    experimental_active = (audio_subsystem or "").lower() == "experimental"
+    warning = (
+        'DISCORD EXPERIMENTAL AUDIO SUBSYSTEM: %APPDATA%\\discord\\settings.json has "audioSubsystem": "experimental", '
+        'causing continuous audiodg.exe ~5% core CPU burn and WASAPI audio jitter (switch Discord Audio Subsystem to "standard").'
+        if experimental_active
+        else None
+    )
+    res: Dict[str, Any] = {
+        "settings_exists": exists,
+        "discord_running": bool(discord_running),
+        "audio_subsystem": audio_subsystem,
+        "experimental_audio_subsystem": experimental_active,
+        "warning": warning,
+    }
+    if read_error:
+        res["error"] = read_error
+    return res
 
 
 def evaluate_anti_pattern_damage(
@@ -722,15 +1050,14 @@ def evaluate_anti_pattern_damage(
             "opens arbitrary physical-memory/MMIO R/W surface, triggers anti-cheat bans, and is obsolete vs Win11 50 us default xHCI IMOD."
         )
 
-    pw_act = gb_d.get("presence_writer_activation_type")
     renamed_bins = [str(x) for x in (ap_d.get("renamed_system_binaries") or []) if x]
-    pw_renamed = any("gamebarpresencewriter" in b.lower() for b in renamed_bins)
-    presence_writer_broken = (pw_act is not None and int(pw_act) == 0) or pw_renamed
-    if presence_writer_broken and cpu_class == "dual_ccd_x3d":
-        warnings.append(
-            "X3D CORE-PARKING DAMAGE: GameBarPresenceWriter is disabled (ActivationType == 0 or renamed .exee) on Dual-CCD X3D, "
-            "breaking foreground game presence notifications and preventing amd3dvcacheSvc from parking CCD1."
-        )
+    x3d_kgl = evaluate_x3d_gamebar_kgl_posture(
+        gamebar_raw=gb_d,
+        cpu_class=cpu_class,
+        renamed_system_binaries=renamed_bins,
+    )
+    presence_writer_broken = bool(x3d_kgl["presence_writer_disabled"])
+    warnings.extend(x3d_kgl["warnings"])
 
     maint_dis = sto_d.get("maintenance_disabled")
     maintenance_killed = (maint_dis is not None and int(maint_dis) == 1)
@@ -817,12 +1144,29 @@ def evaluate_anti_pattern_damage(
             f"[{', '.join(fth_apps[:6])}], degrading frame pacing until FTH\\Enabled=0 and FTH\\State is cleared."
         )
 
+    discord_sub = ap_d.get("discord_audio_subsystem")
+    discord_experimental = str(discord_sub or "").strip().lower() == "experimental"
+    if discord_experimental:
+        warnings.append(
+            'DISCORD EXPERIMENTAL AUDIO SUBSYSTEM: %APPDATA%\\discord\\settings.json has "audioSubsystem": "experimental", '
+            'causing continuous audiodg.exe ~5% core CPU burn and WASAPI audio jitter (switch Discord Audio Subsystem to "standard").'
+        )
+
     details = {
         "fth_enabled": fth_enabled,
         "fth_shimmed_apps": fth_apps,
         "vulnerable_driver_blocklist_disabled": vuln_blocklist_disabled,
         "rwdrv_present": rwdrv_present,
         "gamebar_presence_writer_disabled": presence_writer_broken,
+        "x3d_app_capture_disabled": bool(x3d_kgl["app_capture_disabled"]),
+        "x3d_game_dvr_disabled": bool(x3d_kgl["game_dvr_disabled"]),
+        "x3d_allow_game_dvr_policy_blocked": bool(x3d_kgl["allow_game_dvr_blocked"]),
+        "x3d_auto_game_mode_disabled": bool(x3d_kgl["auto_game_mode_disabled"]),
+        "x3d_bcast_dvr_disabled": bool(x3d_kgl["bcast_dvr_service_disabled"]),
+        "x3d_xbox_overlay_missing": bool(x3d_kgl["xbox_gaming_overlay_missing"]),
+        "x3d_xbox_overlay_bg_blocked": bool(x3d_kgl["xbox_overlay_bg_blocked"]),
+        "x3d_kgl_pipeline_healthy": bool(x3d_kgl["x3d_kgl_pipeline_healthy"]),
+        "discord_experimental_audio": discord_experimental,
         "maintenance_disabled_killing_trim": maintenance_killed,
         "rss_disabled": rss_disabled,
         "autotuning_disabled": autotune_disabled,
@@ -1119,13 +1463,141 @@ foreach ($vc in @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyCon
 $out.gpus = $gpus
 
 $pwPath = 'HKLM:\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Gaming.GameBar.PresenceServer.Internal.PresenceWriter'
+$xboxInstalled = $null
+$xboxVersion = $null
+$xboxStatus = $null
+try {
+    if (Get-Command Get-AppxPackage -ErrorAction SilentlyContinue) {
+        $xboxPkg = Get-AppxPackage -Name 'Microsoft.XboxGamingOverlay' -ErrorAction Stop | Select-Object -First 1
+        $xboxInstalled = ($null -ne $xboxPkg)
+        if ($xboxPkg) {
+            $xboxVersion = "$($xboxPkg.Version)"
+            $xboxStatus  = "$($xboxPkg.Status)"
+        }
+    }
+} catch {}
+
+$bcastStart = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\BcastDVRUserService' -Name 'Start' -ErrorAction SilentlyContinue).Start
+$bcastInstSvcs = @(Get-Service -Name 'BcastDVRUserService_*' -ErrorAction SilentlyContinue)
+$bcastRunning = (@($bcastInstSvcs | Where-Object { $_.Status -eq 'Running' }).Count -gt 0)
+$pwProcAlive = (@(Get-Process -Name 'GameBarPresenceWriter' -ErrorAction SilentlyContinue).Count -gt 0)
+
+$bgOverlayPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications\Microsoft.XboxGamingOverlay_8wekyb3d8bbwe'
+$bgGlobDis = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications' -Name 'GlobalUserDisabled' -ErrorAction SilentlyContinue).GlobalUserDisabled
+$letBgPol = (Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy' -Name 'LetAppsRunInBackground' -ErrorAction SilentlyContinue).LetAppsRunInBackground
+if ($null -eq $letBgPol) {
+    $letBgPol = (Get-ItemProperty 'HKCU:\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy' -Name 'LetAppsRunInBackground' -ErrorAction SilentlyContinue).LetAppsRunInBackground
+}
+$ovBgDis = (Get-ItemProperty -LiteralPath $bgOverlayPath -Name 'Disabled' -ErrorAction SilentlyContinue).Disabled
+$ovBgUsr = (Get-ItemProperty -LiteralPath $bgOverlayPath -Name 'DisabledByUser' -ErrorAction SilentlyContinue).DisabledByUser
+
+$gcsChildrenPath = 'HKCU:\System\GameConfigStore\Children'
+$gcsCount = 0
+$launcherCandidates = @()
+try {
+    if (Test-Path -LiteralPath $gcsChildrenPath) {
+        $gcsFlagsByPath = @{}
+        $rawGcsItems = @(Get-ChildItem -LiteralPath $gcsChildrenPath -ErrorAction SilentlyContinue)
+        $gcsCount = $rawGcsItems.Count
+        foreach ($gi in $rawGcsItems) {
+            $gp = Get-ItemProperty -LiteralPath $gi.PSPath -ErrorAction SilentlyContinue
+            if ($gp -and $gp.PSObject.Properties['MatchedExeFullPath'] -and $gp.MatchedExeFullPath) {
+                $mp = ("$($gp.MatchedExeFullPath)").Trim().Replace('/', '\')
+                $mLow = $mp.ToLowerInvariant()
+                $fl = if ($gp.PSObject.Properties['Flags'] -and $null -ne $gp.Flags) { [int]$gp.Flags } else { 0 }
+                if ($gcsFlagsByPath.ContainsKey($mLow)) {
+                    $gcsFlagsByPath[$mLow].Flags = ([int]$gcsFlagsByPath[$mLow].Flags) -bor $fl
+                } else {
+                    $gcsFlagsByPath[$mLow] = @{ Path = $mp; Flags = $fl }
+                }
+            }
+        }
+        $inspectedDirs = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($entryVal in $gcsFlagsByPath.Values) {
+            if ($inspectedDirs.Count -ge 16) { break }
+            $exePath = $entryVal.Path
+            if (-not $exePath -or $exePath.StartsWith('\\') -or $exePath -notmatch '^[A-Za-z]:\\') { continue }
+            $fileName = [System.IO.Path]::GetFileName($exePath)
+            $dirPath  = [System.IO.Path]::GetDirectoryName($exePath)
+            if (-not $dirPath -or -not (Test-Path -LiteralPath $dirPath)) { continue }
+
+            $eacJson = Join-Path $dirPath 'EasyAntiCheat\Settings.json'
+            $isLauncherName = ($fileName -match '^(?i)(Launch_.*\.exe|start_protected_game\.exe|EACLaunch\.exe|.*Launcher.*\.exe)$')
+            $hasEacJson = (Test-Path -LiteralPath $eacJson)
+            if (-not $isLauncherName -and -not $hasEacJson) { continue }
+            if (-not $inspectedDirs.Add($dirPath)) { continue }
+
+            if ($hasEacJson) {
+                try {
+                    $eacCfg = Get-Content -LiteralPath $eacJson -Raw -Encoding UTF8 | ConvertFrom-Json
+                    $relExec = if ($eacCfg -and $eacCfg.PSObject.Properties['executable'] -and $eacCfg.executable) { ("$($eacCfg.executable)").Trim().TrimStart('\', '/') } else { '' }
+                    $waitVal = if ($eacCfg -and $eacCfg.PSObject.Properties['wait_for_game_process_exit']) { "$($eacCfg.wait_for_game_process_exit)" } else { $null }
+                    if ($relExec) {
+                        $shipFull = [System.IO.Path]::GetFullPath((Join-Path $dirPath $relExec))
+                        $sLow = $shipFull.ToLowerInvariant()
+                        if ($sLow -ne $exePath.ToLowerInvariant()) {
+                            $inGcs = $gcsFlagsByPath.ContainsKey($sLow)
+                            $sFl = if ($inGcs) { [int]$gcsFlagsByPath[$sLow].Flags } else { $null }
+                            $launcherCandidates += [ordered]@{
+                                launcher_exe               = $exePath
+                                launcher_flags             = [int]$entryVal.Flags
+                                shipping_exe               = $shipFull
+                                shipping_in_gcs            = $inGcs
+                                shipping_flags             = $sFl
+                                wait_for_game_process_exit = $waitVal
+                                source                     = 'eac_settings_json'
+                            }
+                        }
+                    }
+                } catch {}
+            } elseif ($isLauncherName) {
+                $sibShips = @(
+                    Get-ChildItem -Path (Join-Path $dirPath '*-Shipping.exe'), (Join-Path $dirPath 'Binaries\Win64\*-Shipping.exe'), (Join-Path $dirPath '*\Binaries\Win64\*-Shipping.exe') -File -ErrorAction SilentlyContinue |
+                    Select-Object -First 3
+                )
+                foreach ($sf in $sibShips) {
+                    $shipFull = $sf.FullName
+                    $sLow = $shipFull.ToLowerInvariant()
+                    $inGcs = $gcsFlagsByPath.ContainsKey($sLow)
+                    $sFl = if ($inGcs) { [int]$gcsFlagsByPath[$sLow].Flags } else { $null }
+                    $launcherCandidates += [ordered]@{
+                        launcher_exe               = $exePath
+                        launcher_flags             = [int]$entryVal.Flags
+                        shipping_exe               = $shipFull
+                        shipping_in_gcs            = $inGcs
+                        shipping_flags             = $sFl
+                        wait_for_game_process_exit = $null
+                        source                     = 'sibling_shipping_scan'
+                    }
+                }
+            }
+        }
+    }
+} catch {}
+
 $out.gamebar_dvr = [ordered]@{
-    game_dvr_enabled                = (Get-ItemProperty 'HKCU:\System\GameConfigStore' -Name 'GameDVR_Enabled' -ErrorAction SilentlyContinue).GameDVR_Enabled
-    allow_game_dvr_policy           = (Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\GameDVR' -Name 'AllowGameDVR' -ErrorAction SilentlyContinue).AllowGameDVR
-    auto_game_mode_enabled          = (Get-ItemProperty 'HKCU:\Software\Microsoft\GameBar' -Name 'AutoGameModeEnabled' -ErrorAction SilentlyContinue).AutoGameModeEnabled
-    app_capture_enabled             = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR' -Name 'AppCaptureEnabled' -ErrorAction SilentlyContinue).AppCaptureEnabled
-    historical_capture_enabled      = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR' -Name 'HistoricalCaptureEnabled' -ErrorAction SilentlyContinue).HistoricalCaptureEnabled
-    presence_writer_activation_type = (Get-ItemProperty -LiteralPath $pwPath -Name 'ActivationType' -ErrorAction SilentlyContinue).ActivationType
+    game_dvr_enabled                      = (Get-ItemProperty 'HKCU:\System\GameConfigStore' -Name 'GameDVR_Enabled' -ErrorAction SilentlyContinue).GameDVR_Enabled
+    allow_game_dvr_policy                 = (Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\GameDVR' -Name 'AllowGameDVR' -ErrorAction SilentlyContinue).AllowGameDVR
+    allow_game_dvr_policy_hkcu            = (Get-ItemProperty 'HKCU:\SOFTWARE\Policies\Microsoft\Windows\GameDVR' -Name 'AllowGameDVR' -ErrorAction SilentlyContinue).AllowGameDVR
+    auto_game_mode_enabled                = (Get-ItemProperty 'HKCU:\Software\Microsoft\GameBar' -Name 'AutoGameModeEnabled' -ErrorAction SilentlyContinue).AutoGameModeEnabled
+    allow_auto_game_mode                  = (Get-ItemProperty 'HKCU:\Software\Microsoft\GameBar' -Name 'AllowAutoGameMode' -ErrorAction SilentlyContinue).AllowAutoGameMode
+    app_capture_enabled                   = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR' -Name 'AppCaptureEnabled' -ErrorAction SilentlyContinue).AppCaptureEnabled
+    historical_capture_enabled            = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR' -Name 'HistoricalCaptureEnabled' -ErrorAction SilentlyContinue).HistoricalCaptureEnabled
+    presence_writer_activation_type       = (Get-ItemProperty -LiteralPath $pwPath -Name 'ActivationType' -ErrorAction SilentlyContinue).ActivationType
+    presence_writer_running               = $pwProcAlive
+    kgl_revision                          = (Get-ItemProperty 'HKCU:\System\GameConfigStore' -Name 'KGLRevision' -ErrorAction SilentlyContinue).KGLRevision
+    kgl_to_gcs_updated_revision           = (Get-ItemProperty 'HKCU:\System\GameConfigStore' -Name 'KGLToGCSUpdatedRevision' -ErrorAction SilentlyContinue).KGLToGCSUpdatedRevision
+    xbox_gaming_overlay_installed         = $xboxInstalled
+    xbox_gaming_overlay_version           = $xboxVersion
+    xbox_gaming_overlay_status            = $xboxStatus
+    bcast_dvr_service_start               = $bcastStart
+    bcast_dvr_instance_running            = $bcastRunning
+    background_apps_global_disabled       = $bgGlobDis
+    let_apps_run_in_background_policy     = $letBgPol
+    xbox_gaming_overlay_bg_disabled       = $ovBgDis
+    xbox_gaming_overlay_bg_disabled_by_user = $ovBgUsr
+    game_config_store_children_count      = $gcsCount
+    launcher_kgl_candidates               = $launcherCandidates
 }
 
 # 6. Storage, TRIM, SysMain/MMAgent, Samsung RAPID
@@ -1286,13 +1758,18 @@ $out.nb_azalia = [ordered]@{
     active_audio_endpoints = $amdNbEndpointCount
 }
 
+$discordProcs = @(Get-Process -Name 'Discord' -ErrorAction SilentlyContinue)
+$affToolProcs = @(Get-Process -Name 'CPUSetSetter', 'ProcessLasso' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty ProcessName -Unique)
+
 $out.workloads = [ordered]@{
-    wsl2_service          = if ($wslSvc) { "$($wslSvc.Status) ($($wslSvc.StartType))" } else { 'NotInstalled' }
-    wsl2_vmmem_running    = ($vmmem.Count -gt 0)
-    docker_installed      = ($null -ne $dockerSvc) -or ($null -ne $dockerProc)
-    docker_running        = (($dockerSvc -and $dockerSvc.Status -eq 'Running') -or ($null -ne $dockerProc))
-    hyperv_vmms           = if ($vmmsSvc) { "$($vmmsSvc.Status) ($($vmmsSvc.StartType))" } else { 'NotInstalled' }
-    vbs_status            = $vbsStatus
+    wsl2_service             = if ($wslSvc) { "$($wslSvc.Status) ($($wslSvc.StartType))" } else { 'NotInstalled' }
+    wsl2_vmmem_running       = ($vmmem.Count -gt 0)
+    docker_installed         = ($null -ne $dockerSvc) -or ($null -ne $dockerProc)
+    docker_running           = (($dockerSvc -and $dockerSvc.Status -eq 'Running') -or ($null -ne $dockerProc))
+    hyperv_vmms              = if ($vmmsSvc) { "$($vmmsSvc.Status) ($($vmmsSvc.StartType))" } else { 'NotInstalled' }
+    discord_running          = ($discordProcs.Count -gt 0)
+    user_mode_affinity_tools = $affToolProcs
+    vbs_status               = $vbsStatus
     vbs_running           = ($vbsStatus -eq 2)
     hvci_running          = $hvciRunning
     security_services_run = $secRun
@@ -1479,8 +1956,9 @@ foreach ($nic in @(Get-NetAdapter -IncludeHidden:$false -ErrorAction SilentlyCon
 
         $bindMap = [ordered]@{}
         foreach ($b in @(Get-NetAdapterBinding -Name $nName -ErrorAction SilentlyContinue)) {
-            if ($b.ComponentID -in @('ms_lldp', 'ms_lltdio', 'ms_rspndr', 'ms_pacer', 'ms_tcpip', 'ms_tcpip6')) {
-                $bindMap["$($b.ComponentID)"] = [bool]$b.Enabled
+            $bCid = "$($b.ComponentID)"
+            if ($bCid -in @('ms_lldp', 'ms_lltdio', 'ms_rspndr', 'ms_pacer', 'ms_tcpip', 'ms_tcpip6', 'INSECURE_NPCAP', 'NPCAP') -or $bCid -match '(?i)npcap') {
+                $bindMap[$bCid] = [bool]$b.Enabled
             }
         }
 
@@ -1982,32 +2460,81 @@ def collect_hardware_audit() -> Dict[str, Any]:
     sec_run = workloads_raw.get("security_services_run", [])
     if isinstance(sec_run, int):
         workloads_raw["security_services_run"] = [sec_run]
+    aff_tools = workloads_raw.get("user_mode_affinity_tools", [])
+    if isinstance(aff_tools, str):
+        aff_tools = [aff_tools]
+    elif not isinstance(aff_tools, list):
+        aff_tools = []
+    workloads_raw["user_mode_affinity_tools"] = [str(t) for t in aff_tools if t]
+
+    discord_posture = evaluate_discord_audio_posture(
+        discord_running=bool(workloads_raw.get("discord_running")),
+    )
     workloads_section = {
         **workloads_raw,
         "wslconfig": _read_wslconfig_summary(),
+        "discord": discord_posture,
     }
 
+    anti_raw = ps_data.get("anti_patterns", {}) if isinstance(ps_data, dict) else {}
+    if discord_posture.get("audio_subsystem") is not None and "discord_audio_subsystem" not in anti_raw:
+        anti_raw = {**anti_raw, "discord_audio_subsystem": discord_posture["audio_subsystem"]}
+
     gamebar_raw = ps_data.get("gamebar_dvr", {}) if isinstance(ps_data, dict) else {}
+    cpu_class_str = str(cpu_section.get("classification", "unknown"))
+    cpu_cores_int = int(cpu_section.get("cores", 0) or 0)
+    launcher_gap_eval = evaluate_launcher_shipping_kgl_gaps(
+        gamebar_raw.get("launcher_kgl_candidates") if isinstance(gamebar_raw, dict) else None,
+        cpu_class=cpu_class_str,
+        cpu_cores=cpu_cores_int,
+    )
+    x3d_kgl_eval = evaluate_x3d_gamebar_kgl_posture(
+        gamebar_raw=gamebar_raw,
+        cpu_class=cpu_class_str,
+        renamed_system_binaries=[str(x) for x in (anti_raw.get("renamed_system_binaries") or []) if x],
+    )
+    if launcher_gap_eval.get("warning"):
+        cpu_section["topology_warnings"].append(str(launcher_gap_eval["warning"]))
+
+    ac_info = workloads_section.get("anti_cheat", {}) if isinstance(workloads_section.get("anti_cheat"), dict) else {}
+    has_kernel_ac = bool(
+        ac_info.get("riot_vanguard_present")
+        or ac_info.get("easy_anti_cheat") not in (None, "", "NotDetected")
+        or ac_info.get("battleye") not in (None, "", "NotDetected")
+    )
+    if cpu_class_str == "dual_ccd_x3d" and workloads_raw["user_mode_affinity_tools"] and has_kernel_ac:
+        cpu_section["topology_warnings"].append(
+            f"User-mode affinity poller(s) [{', '.join(workloads_raw['user_mode_affinity_tools'])}] active alongside kernel anti-cheat: "
+            "ObRegisterCallbacks strips PROCESS_SET_INFORMATION on protected games (causing ACCESS_DENIED & handle leaks); "
+            f"use Win+G 'Remember this is a game' (Flags=17) or pre-launch `{launcher_gap_eval['recommended_steam_launch_option']}` instead."
+        )
+
+    enriched_gamebar = {
+        **(gamebar_raw if isinstance(gamebar_raw, dict) else {}),
+        "unregistered_launcher_shipping_exes": launcher_gap_eval["unregistered_launcher_shipping_exes"],
+        "recommended_ccd0_affinity_mask": launcher_gap_eval["recommended_ccd0_affinity_mask"],
+        "recommended_steam_launch_option": launcher_gap_eval["recommended_steam_launch_option"],
+        "x3d_kgl_health": x3d_kgl_eval,
+    }
     gpu_section = {
         "adapters": gpus_raw,
         "has_discrete_gpu": has_dgpu,
         "has_igpu_enabled": has_igpu,
         "nvidia_smi": nvidia_smi,
         "hags": hags_info,
-        "gamebar_dvr": gamebar_raw,
+        "gamebar_dvr": enriched_gamebar,
     }
 
     network_raw = ps_data.get("network", {}) if isinstance(ps_data, dict) else {}
     network_section = evaluate_network_posture(network_raw)
 
-    anti_raw = ps_data.get("anti_patterns", {}) if isinstance(ps_data, dict) else {}
     anti_audit, anti_warnings = evaluate_anti_pattern_damage(
         os_raw=os_raw,
         storage_raw=storage_raw,
-        gamebar_raw=gamebar_raw,
+        gamebar_raw=enriched_gamebar,
         anti_raw=anti_raw,
         network_section=network_section,
-        cpu_class=str(cpu_section.get("classification", "unknown")),
+        cpu_class=cpu_class_str,
     )
 
     tools_section = _discover_tools()
@@ -2063,12 +2590,16 @@ def collect_hardware_audit() -> Dict[str, Any]:
             "cpu_class": cpu_section.get("classification"),
             "smt_intact": cpu_section.get("smt_intact"),
             "avx512_os_xstate_enabled": bool(cpu_section.get("avx512_os_xstate_enabled")),
+            "x3d_kgl_pipeline_healthy": bool(anti_audit.get("x3d_kgl_pipeline_healthy", True)),
+            "x3d_launcher_shipping_kgl_gap_count": int(launcher_gap_eval.get("unregistered_count", 0)),
             "orphan_nb_azalia_present": bool(board_section.get("orphan_nb_azalia_present")),
             "pcie_refclk_locked": board_section.get("pcie_refclk_locked"),
             "hvci_locked": bool(anti_cheat.get("hvci_locked")),
             "hags_active": bool(hags_info.get("hw_sch_enabled")),
             "any_ssd_low_space": storage_section.get("any_low_space_drive"),
             "rsc_enabled": bool(network_section.get("rsc_enabled")),
+            "npcap_filter_bound": bool(network_section.get("npcap_filter_bound")),
+            "discord_experimental_audio": bool(anti_audit.get("discord_experimental_audio")),
             "vpn_tunnel_active": int(network_section.get("active_vpn_count", 0) or 0) > 0,
             "tcp_hol_blocking_risk": bool(
                 network_section.get("tcp_ipv4", {}).get("hol_blocking_risk")
@@ -2113,11 +2644,14 @@ def format_human_summary(report: Dict[str, Any]) -> str:
         else ""
     )
 
+    gb = gpu.get("gamebar_dvr", {}) if isinstance(gpu.get("gamebar_dvr"), dict) else {}
+    kgl_state = "OK" if flags.get("x3d_kgl_pipeline_healthy", True) else "BROKEN"
+
     lines = [
         f"=== SiliconForge Read-Only Hardware, Network & Anti-Pattern Audit (v{report.get('schema_version', SCHEMA_VERSION)}) ===",
         f"Skill Ver  : current=v{sk_upd.get('current_version')} | latest={sk_upd.get('latest_version')} | update_available={sk_upd.get('update_available')} | policy={sk_upd.get('policy')}",
         f"CPU        : {cpu.get('name')} [{cpu.get('classification')}] | {cpu.get('cores')}C/{cpu.get('logical_processors')}T | SMT Intact: {cpu.get('smt_intact')} | L3: {cpu.get('l3_cache_kb')} KB | AVX-512 XState: {cpu.get('avx512_os_xstate_enabled')} ({cpu.get('xstate_mask_hex')})",
-        f"X3D / CPPC : AMDI0101={cpu.get('amdi0101_present')} ({cpu.get('amdi0101_status')}) | amd3dvcacheSvc={cpu.get('amd3dvcache_service')} | UserAgent={cpu.get('amd3dvcache_user_running')}",
+        f"X3D / CPPC : AMDI0101={cpu.get('amdi0101_present')} ({cpu.get('amdi0101_status')}) | amd3dvcacheSvc={cpu.get('amd3dvcache_service')} | UserAgent={cpu.get('amd3dvcache_user_running')} | GameBarKGL={kgl_state} (AppCap={gb.get('app_capture_enabled')}, HistCap={gb.get('historical_capture_enabled')}, BcastDVR={gb.get('bcast_dvr_service_start')})",
         f"Power Plan : {cpu.get('active_power_scheme_name')} ({cpu.get('active_power_scheme_guid')}) | OverlayBlocking={cpu.get('best_perf_overlay_blocking')}",
         f"Board/BIOS : {bb.get('board_manufacturer')} {bb.get('board_product')} | BIOS {bb.get('smbios_bios_ver')} ({bb.get('bios_release_date')}) | OrphanNBAzalia={bb.get('orphan_nb_azalia_present')}",
         f"Boot Lock  : pcie_refclk_locked={bb.get('pcie_refclk_locked')} ({bb.get('reason')})",
@@ -2496,8 +3030,236 @@ class _AuditHardwareSelfTests(unittest.TestCase):
         )
         self.assertFalse(igpu_in_use["orphan_nb_azalia_present"])
 
+    def test_x3d_gamebar_kgl_7_vectors_and_launcher_gaps(self) -> None:
+        clean_net = {
+            "global_stack": {"rss": "Enabled", "autotuning_level": "Normal"},
+            "physical_ethernet_nics": [],
+        }
+        clean_os = {
+            "vulnerable_driver_blocklist_enable": 1,
+            "bcd_useplatformclock": False,
+            "fth_enabled": 0,
+            "fth_shimmed_apps": [],
+        }
+
+        # 1. Self-inflicted AppCaptureEnabled=0 bug (even when GameDVR_Enabled=1!) MUST trigger on dual_ccd_x3d
+        d_app, w_app = evaluate_anti_pattern_damage(
+            os_raw=clean_os,
+            storage_raw={"maintenance_disabled": 0},
+            gamebar_raw={
+                "game_dvr_enabled": 1,
+                "auto_game_mode_enabled": 1,
+                "app_capture_enabled": 0,
+                "historical_capture_enabled": 0,
+                "presence_writer_activation_type": 1,
+            },
+            anti_raw={},
+            network_section=clean_net,
+            cpu_class="dual_ccd_x3d",
+        )
+        self.assertTrue(d_app["damage_detected"])
+        self.assertTrue(d_app["x3d_app_capture_disabled"])
+        self.assertFalse(d_app["x3d_kgl_pipeline_healthy"])
+        self.assertTrue(any("AppCaptureEnabled == 0" in w for w in w_app))
+
+        # 2. GlobalUserDisabled=1 WITHOUT Microsoft.XboxGamingOverlay_8wekyb3d8bbwe Disabled=0 exemption -> blocked!
+        d_bg_blk, w_bg_blk = evaluate_anti_pattern_damage(
+            os_raw=clean_os,
+            storage_raw={"maintenance_disabled": 0},
+            gamebar_raw={
+                "game_dvr_enabled": 1,
+                "auto_game_mode_enabled": 1,
+                "app_capture_enabled": 1,
+                "historical_capture_enabled": 0,
+                "background_apps_global_disabled": 1,
+            },
+            anti_raw={},
+            network_section=clean_net,
+            cpu_class="dual_ccd_x3d",
+        )
+        self.assertTrue(d_bg_blk["x3d_xbox_overlay_bg_blocked"])
+        self.assertFalse(d_bg_blk["x3d_kgl_pipeline_healthy"])
+        self.assertEqual(len(w_bg_blk), 1)
+
+        # LetAppsRunInBackground=2 policy also blocks UWP background access
+        kgl_pol_bg = evaluate_x3d_gamebar_kgl_posture(
+            {"let_apps_run_in_background_policy": 2},
+            cpu_class="dual_ccd_x3d",
+        )
+        self.assertTrue(kgl_pol_bg["xbox_overlay_bg_blocked"])
+        self.assertFalse(kgl_pol_bg["x3d_kgl_pipeline_healthy"])
+
+        # 3. Remaining vectors: GameDVR_Enabled=0, AllowGameDVR=0, AutoGameMode=0, BcastDVR Start=4, missing AppX
+        all_broken = evaluate_x3d_gamebar_kgl_posture(
+            {
+                "presence_writer_activation_type": 0,
+                "app_capture_enabled": 0,
+                "game_dvr_enabled": 0,
+                "allow_game_dvr_policy_hkcu": 0,
+                "auto_game_mode_enabled": 0,
+                "bcast_dvr_service_start": 4,
+                "xbox_gaming_overlay_installed": False,
+                "xbox_gaming_overlay_bg_disabled_by_user": 1,
+            },
+            cpu_class="dual_ccd_x3d",
+        )
+        self.assertTrue(all_broken["presence_writer_disabled"])
+        self.assertTrue(all_broken["app_capture_disabled"])
+        self.assertTrue(all_broken["game_dvr_flag_zero"])
+        self.assertTrue(all_broken["allow_game_dvr_blocked"])
+        self.assertTrue(all_broken["game_dvr_disabled"])
+        self.assertTrue(all_broken["auto_game_mode_disabled"])
+        self.assertTrue(all_broken["bcast_dvr_service_disabled"])
+        self.assertTrue(all_broken["xbox_gaming_overlay_missing"])
+        self.assertTrue(all_broken["xbox_overlay_bg_blocked"])
+        self.assertFalse(all_broken["x3d_kgl_pipeline_healthy"])
+        self.assertEqual(len(all_broken["warnings"]), 8)
+
+        # Non-Dual-CCD CPUs do NOT emit Dual-CCD X3D parking damage warnings
+        non_x3d = evaluate_x3d_gamebar_kgl_posture(
+            {"app_capture_enabled": 0, "game_dvr_enabled": 0, "bcast_dvr_service_start": 4},
+            cpu_class="single_ccd_x3d",
+        )
+        self.assertTrue(non_x3d["x3d_kgl_pipeline_healthy"])
+        self.assertEqual(non_x3d["warnings"], [])
+
+        # 4. Validated zero-overhead decoupled config (AppCapture=1, HistCapture=0, GlobalUserDisabled=1 + Disabled=0 exemption)
+        d_ok, w_ok = evaluate_anti_pattern_damage(
+            os_raw=clean_os,
+            storage_raw={"maintenance_disabled": 0},
+            gamebar_raw={
+                "game_dvr_enabled": 1,
+                "auto_game_mode_enabled": 1,
+                "allow_auto_game_mode": 1,
+                "app_capture_enabled": 1,
+                "historical_capture_enabled": 0,
+                "presence_writer_activation_type": 1,
+                "bcast_dvr_service_start": 3,
+                "xbox_gaming_overlay_installed": True,
+                "background_apps_global_disabled": 1,
+                "xbox_gaming_overlay_bg_disabled": 0,
+                "xbox_gaming_overlay_bg_disabled_by_user": 0,
+            },
+            anti_raw={},
+            network_section=clean_net,
+            cpu_class="dual_ccd_x3d",
+        )
+        self.assertFalse(d_ok["damage_detected"])
+        self.assertTrue(d_ok["x3d_kgl_pipeline_healthy"])
+        self.assertEqual(w_ok, [])
+
+        # 5. EAC / Bootstrapper launcher-exit *Shipping.exe KGL gap (Flags bit 0x10 / 17)
+        hll_root = r"D:\SteamLibrary\steamapps\common\Hell Let Loose"
+        hll_launcher = hll_root + r"\Launch_HLL.exe"
+        hll_shipping = hll_root + r"\HLL\Binaries\Win64\HLL-Win64-Shipping.exe"
+
+        gap_8x8 = evaluate_launcher_shipping_kgl_gaps(
+            game_config_entries=[{"matched_exe_full_path": hll_launcher, "flags": 17}],
+            eac_manifests=[
+                {
+                    "base_dir": hll_root,
+                    "launcher_exe": hll_launcher,
+                    "executable": r"HLL\Binaries\Win64\HLL-Win64-Shipping.exe",
+                    "wait_for_game_process_exit": "false",
+                }
+            ],
+            cpu_class="dual_ccd_x3d",
+            cpu_cores=16,
+        )
+        self.assertEqual(gap_8x8["unregistered_count"], 1)
+        self.assertEqual(gap_8x8["recommended_ccd0_affinity_mask"], "FFFF")
+        self.assertIn(r'C:\Windows\System32\cmd.exe /c start "" /affinity FFFF %command%', gap_8x8["warning"])
+        self.assertIn("never use `%ComSpec%`", gap_8x8["warning"])
+
+        # Shipping binary present with Flags=0 (missing bit 0x10) is still flagged; 6+6 X3D uses FFF
+        gap_6x6_zero_flags = evaluate_launcher_shipping_kgl_gaps(
+            game_config_entries=[
+                {"matched_exe_full_path": hll_launcher, "flags": 17},
+                {"matched_exe_full_path": hll_shipping, "flags": 0},
+            ],
+            eac_manifests=[
+                {
+                    "base_dir": hll_root,
+                    "launcher_exe": hll_launcher,
+                    "executable": r"HLL\Binaries\Win64\HLL-Win64-Shipping.exe",
+                    "wait_for_game_process_exit": "false",
+                }
+            ],
+            cpu_class="dual_ccd_x3d",
+            cpu_cores=12,
+        )
+        self.assertEqual(gap_6x6_zero_flags["unregistered_count"], 1)
+        self.assertEqual(gap_6x6_zero_flags["recommended_ccd0_affinity_mask"], "FFF")
+        self.assertIn("/affinity FFF %command%", gap_6x6_zero_flags["recommended_steam_launch_option"])
+
+        # Shipping binary registered via Win+G "Remember this is a game" (Flags=17 / 0x11) resolves the gap
+        gap_resolved = evaluate_launcher_shipping_kgl_gaps(
+            game_config_entries=[
+                {"matched_exe_full_path": hll_launcher, "flags": 17},
+                {"matched_exe_full_path": hll_shipping, "flags": 17},
+            ],
+            eac_manifests=[
+                {
+                    "base_dir": hll_root,
+                    "launcher_exe": hll_launcher,
+                    "executable": r"HLL\Binaries\Win64\HLL-Win64-Shipping.exe",
+                    "wait_for_game_process_exit": "false",
+                }
+            ],
+            cpu_class="dual_ccd_x3d",
+            cpu_cores=16,
+        )
+        self.assertEqual(gap_resolved["unregistered_count"], 0)
+        self.assertIsNone(gap_resolved["warning"])
+
+        # 6. Discord "audioSubsystem": "experimental" & INSECURE_NPCAP NDIS filter binding
+        with tempfile.TemporaryDirectory(prefix="sf_discord_test_") as tmp_disc:
+            disc_cfg = Path(tmp_disc) / "settings.json"
+            disc_cfg.write_text('{"IS_MAXIMIZED": true, "audioSubsystem": "experimental"}', encoding="utf-8")
+            disc_exp = evaluate_discord_audio_posture(settings_path=disc_cfg, discord_running=True)
+            self.assertTrue(disc_exp["experimental_audio_subsystem"])
+            self.assertIn("audiodg.exe", disc_exp["warning"])
+
+            disc_cfg.write_text('{"audioSubsystem": "standard"}', encoding="utf-8")
+            disc_std = evaluate_discord_audio_posture(settings_path=disc_cfg, discord_running=True)
+            self.assertFalse(disc_std["experimental_audio_subsystem"])
+            self.assertIsNone(disc_std["warning"])
+
+        d_disc, w_disc = evaluate_anti_pattern_damage(
+            os_raw=clean_os,
+            storage_raw={"maintenance_disabled": 0},
+            gamebar_raw={},
+            anti_raw={"discord_audio_subsystem": "experimental"},
+            network_section=clean_net,
+            cpu_class="symmetric_ryzen",
+        )
+        self.assertTrue(d_disc["discord_experimental_audio"])
+        self.assertTrue(d_disc["damage_detected"])
+        self.assertTrue(any("audioSubsystem" in w for w in w_disc))
+
+        npcap_net = evaluate_network_posture(
+            {
+                "tcp_ipv4": {"segments_sent": 1000, "segments_retransmitted": 0},
+                "global_stack": {"rsc": "Disabled", "rss": "Enabled", "packet_coalescing_filter": "Disabled", "autotuning_level": "Normal"},
+                "physical_ethernet_nics": [
+                    {
+                        "name": "Ethernet",
+                        "description": "Intel(R) Ethernet Controller I225-V",
+                        "status": "Up",
+                        "wdf_idle_in_working_state": 0,
+                        "ndis_class": {"*InterruptModeration": "0", "ITR": "0"},
+                        "tcp_interface": {"TcpAckFrequency": 1, "TCPNoDelay": 1},
+                        "bindings": {"ms_pacer": True, "INSECURE_NPCAP": True},
+                    }
+                ],
+            }
+        )
+        self.assertTrue(npcap_net["npcap_filter_bound"])
+        self.assertEqual(npcap_net["npcap_bound_adapters"], ["Ethernet"])
+        self.assertTrue(any("INSECURE_NPCAP" in w for w in npcap_net["transport_warnings"]))
+
     def test_schema_version_and_skill_update_probe(self) -> None:
-        self.assertEqual(SCHEMA_VERSION, "1.0.4")
+        self.assertEqual(SCHEMA_VERSION, "1.0.5")
         with tempfile.TemporaryDirectory(prefix="sf_audit_upd_test_") as tmp_str:
             tmp_dir = Path(tmp_str)
             mock_skill = tmp_dir / "silicon-forge"
@@ -2507,7 +3269,7 @@ class _AuditHardwareSelfTests(unittest.TestCase):
                 "name: silicon-forge\n"
                 'description: "SiliconForge test skill"\n'
                 "metadata:\n"
-                '  version: "1.0.4"\n'
+                '  version: "1.0.5"\n'
                 "---\n",
                 encoding="utf-8",
             )
@@ -2529,23 +3291,23 @@ class _AuditHardwareSelfTests(unittest.TestCase):
                     allow_loopback_test=True,
                     current_skill_dir=mock_skill,
                 )
-                self.assertEqual(offline_status["current_version"], "1.0.4")
+                self.assertEqual(offline_status["current_version"], "1.0.5")
                 self.assertFalse(offline_status["update_available"])
                 self.assertTrue(offline_status["offline"])
                 self.assertEqual(offline_status["policy"], "auto")
                 self.assertEqual(offline_status["update_cmd"], "python scripts/auto_updater.py ensure-latest")
 
-                # 2. Fresh TTL cache hit reporting newer v1.0.5 release
+                # 2. Fresh TTL cache hit reporting newer v1.0.6 release
                 cache_path.write_text(
                     json.dumps(
                         {
-                            "schema_version": "1.0.4",
+                            "schema_version": "1.0.5",
                             "api_url": dead_url,
                             "checked_at_epoch": time.time(),
-                            "checked_at_utc": "2026-12-14T12:00:00Z",
-                            "tag_name": "v1.0.5",
-                            "latest_version": "1.0.5",
-                            "zipball_url": f"http://127.0.0.1:{closed_port}/zipball/v1.0.5.zip",
+                            "checked_at_utc": "2026-12-15T12:00:00Z",
+                            "tag_name": "v1.0.6",
+                            "latest_version": "1.0.6",
+                            "zipball_url": f"http://127.0.0.1:{closed_port}/zipball/v1.0.6.zip",
                         }
                     ),
                     encoding="utf-8",
@@ -2557,8 +3319,8 @@ class _AuditHardwareSelfTests(unittest.TestCase):
                     allow_loopback_test=True,
                     current_skill_dir=mock_skill,
                 )
-                self.assertEqual(cached_status["current_version"], "1.0.4")
-                self.assertEqual(cached_status["latest_version"], "1.0.5")
+                self.assertEqual(cached_status["current_version"], "1.0.5")
+                self.assertEqual(cached_status["latest_version"], "1.0.6")
                 self.assertTrue(cached_status["update_available"])
                 self.assertTrue(cached_status["cached"])
                 self.assertFalse(cached_status["offline"])

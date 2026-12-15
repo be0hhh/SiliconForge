@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    SiliconForge Mouse, USB/xHCI Topology, DPC/ISR, Network HoL-Blocking & Anti-Pattern Diagnostic Engine (v1.0.1).
+    SiliconForge Mouse, USB/xHCI Topology, DPC/ISR, Core-Parking, Network HoL-Blocking & Anti-Pattern Diagnostic Engine (v1.0.5).
 
 .DESCRIPTION
     PowerShell 5.1 and 7+ compatible input- and network-latency diagnostic suite.
@@ -31,6 +31,7 @@ param(
     [switch]$StartFlightRecorder,
     [switch]$StopFlightRecorder,
     [int]$DurationSeconds = 0,
+    [int]$SampleDelaySeconds = 0,
     [string]$OutputDir = ''
 )
 
@@ -444,6 +445,106 @@ function Get-DpcIsrAndMsiAudit {
 }
 
 # ==============================================================================
+# 4B. CIM PROCESSOR APERF/MPERF BOOST, CORE PARKING & FOREGROUND FOCUS AUDIT
+# ==============================================================================
+function Get-CpuParkingAndAperfAudit {
+    param([int]$DelaySec = 0)
+    if ($DelaySec -gt 0) {
+        Start-Sleep -Seconds $DelaySec
+    }
+
+    $fgPid = $null
+    $fgProcName = ''
+    try {
+        if (-not ('SiliconForgeFgWinProbe' -as [type])) {
+            Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class SiliconForgeFgWinProbe {
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")]
+    public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+}
+'@ -ErrorAction Stop
+        }
+        $hwnd = [SiliconForgeFgWinProbe]::GetForegroundWindow()
+        if ($hwnd -ne [IntPtr]::Zero) {
+            [uint32]$outPid = 0
+            [void][SiliconForgeFgWinProbe]::GetWindowThreadProcessId($hwnd, [ref]$outPid)
+            if ($outPid -gt 0) {
+                $fgPid = [int]$outPid
+                $fgP = Get-Process -Id $fgPid -ErrorAction SilentlyContinue
+                if ($fgP) { $fgProcName = "$($fgP.ProcessName)" }
+            }
+        }
+    } catch {}
+
+    $cpuObj = Get-CimInstance Win32_Processor -ErrorAction SilentlyContinue | Select-Object -First 1
+    $nominalMhz = if ($cpuObj -and $cpuObj.MaxClockSpeed) { [double]$cpuObj.MaxClockSpeed } else { 0.0 }
+
+    # Use CIM Win32_PerfFormattedData_Counters_ProcessorInformation (locale-independent, avoids Get-Counter Perflib 1014 winspool.drv RPC errors when Spooler is stopped)
+    $piRows = @(Get-CimInstance Win32_PerfFormattedData_Counters_ProcessorInformation -ErrorAction SilentlyContinue)
+    $lpEntries = @()
+    foreach ($row in $piRows) {
+        $rn = "$($row.Name)".Trim()
+        if ($rn -match '^(\d+),(\d+)$') {
+            $grpIdx = [int]$Matches[1]
+            $lpIdx  = [int]$Matches[2]
+            $parked = if ($row.PSObject.Properties['ParkingStatus'] -and $null -ne $row.ParkingStatus) { ([int]$row.ParkingStatus -ne 0) } else { $false }
+            $perfPct = if ($row.PSObject.Properties['PercentProcessorPerformance'] -and $null -ne $row.PercentProcessorPerformance) { [double]$row.PercentProcessorPerformance } else { 100.0 }
+            $baseFreq = if ($nominalMhz -gt 0) { $nominalMhz } elseif ($row.PSObject.Properties['ProcessorFrequency'] -and $row.ProcessorFrequency) { [double]$row.ProcessorFrequency } else { 0.0 }
+            $effMhz = if ($baseFreq -gt 0) { [math]::Round($baseFreq * ($perfPct / 100.0), 0) } else { 0.0 }
+            $lpEntries += [pscustomobject]@{
+                Group   = $grpIdx
+                Lp      = $lpIdx
+                Parked  = $parked
+                PerfPct = [math]::Round($perfPct, 1)
+                EffMhz  = $effMhz
+            }
+        }
+    }
+
+    $sortedLps = @($lpEntries | Sort-Object Group, Lp)
+    $totalLps  = $sortedLps.Count
+    $parkedCnt = @($sortedLps | Where-Object { $_.Parked }).Count
+    $unparkCnt = $totalLps - $parkedCnt
+    $maxEffMhz = if ($totalLps -gt 0) { ($sortedLps | Measure-Object -Property EffMhz -Maximum).Maximum } else { 0.0 }
+
+    $ccd0Parked = 0; $ccd0Total = 0; $ccd0MaxMhz = 0.0
+    $ccd1Parked = 0; $ccd1Total = 0; $ccd1MaxMhz = 0.0
+    if ($totalLps -ge 8) {
+        $half = [int][math]::Floor($totalLps / 2)
+        $h0 = @($sortedLps[0..($half - 1)])
+        $h1 = @($sortedLps[$half..($totalLps - 1)])
+        $ccd0Total  = $h0.Count
+        $ccd1Total  = $h1.Count
+        $ccd0Parked = @($h0 | Where-Object { $_.Parked }).Count
+        $ccd1Parked = @($h1 | Where-Object { $_.Parked }).Count
+        $ccd0MaxMhz = if ($h0.Count -gt 0) { ($h0 | Measure-Object -Property EffMhz -Maximum).Maximum } else { 0.0 }
+        $ccd1MaxMhz = if ($h1.Count -gt 0) { ($h1 | Measure-Object -Property EffMhz -Maximum).Maximum } else { 0.0 }
+    }
+
+    return [ordered]@{
+        counter_source            = 'CIM:Win32_PerfFormattedData_Counters_ProcessorInformation'
+        sample_delay_seconds      = $DelaySec
+        foreground_pid            = $fgPid
+        foreground_process        = $fgProcName
+        nominal_base_mhz          = $nominalMhz
+        total_logical_processors  = $totalLps
+        parked_logical_count      = $parkedCnt
+        unparked_logical_count    = $unparkCnt
+        overall_effective_max_mhz = $maxEffMhz
+        ccd0_parked_threads       = $ccd0Parked
+        ccd0_total_threads        = $ccd0Total
+        ccd0_effective_max_mhz    = $ccd0MaxMhz
+        ccd1_parked_threads       = $ccd1Parked
+        ccd1_total_threads        = $ccd1Total
+        ccd1_effective_max_mhz    = $ccd1MaxMhz
+    }
+}
+
+# ==============================================================================
 # 5. RESIDENT WH_MOUSE_LL / WIN-EVENT HOOKS & POLLING SOFTWARE AUDIT
 # ==============================================================================
 function Get-ResidentHookAndPollingAudit {
@@ -504,14 +605,37 @@ function Get-ResidentHookAndPollingAudit {
         $findings.Add("MSI Afterburner is resident and polling $abActiveSensors active hardware sensors every $abPollMs ms -> causes periodic PCIe/MMIO DPC spikes. Use apply-and-exit (-ProfileN -q) or strip unused '+' sensors in /s fan-curve mode.")
     }
 
-    # 4. Handle leak scan (> 5000 handles)
+    # 4. Discord experimental audio subsystem & user-mode affinity pollers
+    $discordRunning = @(Get-Process -Name 'Discord' -ErrorAction SilentlyContinue).Count -gt 0
+    $discordAudioSub = $null
+    if ($env:APPDATA) {
+        $discordCfgPath = Join-Path $env:APPDATA 'discord\settings.json'
+        if (Test-Path -LiteralPath $discordCfgPath) {
+            try {
+                $dObj = Get-Content -LiteralPath $discordCfgPath -Raw -Encoding UTF8 | ConvertFrom-Json
+                if ($dObj -and $dObj.PSObject.Properties['audioSubsystem'] -and $null -ne $dObj.audioSubsystem) {
+                    $discordAudioSub = "$($dObj.audioSubsystem)".Trim()
+                }
+            } catch {}
+        }
+    }
+    if ($discordAudioSub -and $discordAudioSub.ToLowerInvariant() -eq 'experimental') {
+        $findings.Add("Discord settings.json has `"audioSubsystem`": `"experimental`" (Discord running=$discordRunning) -> causes continuous audiodg.exe ~5% core CPU burn and WASAPI audio jitter; switch Discord Audio Subsystem to `"standard`".")
+    }
+
+    $affToolsRunning = @(Get-Process -Name 'CPUSetSetter', 'ProcessLasso' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty ProcessName -Unique)
+    if ($affToolsRunning.Count -gt 0) {
+        $findings.Add("User-mode affinity poller(s) [$($affToolsRunning -join ', ')] running -> kernel anti-cheats (EasyAntiCheat_EOS / Vanguard / BattlEye) strip PROCESS_SET_INFORMATION via ObRegisterCallbacks, causing ACCESS_DENIED failures and handle leaks; prefer Win+G 'Remember this is a game' (Flags=17) or pre-launch cmd.exe /c start `"`" /affinity.")
+    }
+
+    # 5. Handle leak scan (> 5000 handles)
     $highHandleProcs = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.HandleCount -ge 5000 } |
         Sort-Object HandleCount -Descending | Select-Object -First 8 | ForEach-Object {
             [ordered]@{ name = $_.ProcessName; pid = $_.Id; handles = $_.HandleCount }
         })
     if ($highHandleProcs.Count -gt 0) {
         $topH = $highHandleProcs[0]
-        $findings.Add("High-handle process detected: $($topH.name) (PID $($topH.pid)) holds $($topH.handles) handles (check for svchost CDPSvc or vendor monitor bloat).")
+        $findings.Add("High-handle process detected: $($topH.name) (PID $($topH.pid)) holds $($topH.handles) handles (check for CPUSetSetter ObRegisterCallbacks leak, svchost CDPSvc, or vendor monitor bloat).")
     }
 
     return [ordered]@{
@@ -524,6 +648,9 @@ function Get-ResidentHookAndPollingAudit {
         afterburner_active_sensors    = $abActiveSensors
         afterburner_poll_period_ms    = $abPollMs
         rtss_running                  = $rtssRunning
+        discord_running               = $discordRunning
+        discord_audio_subsystem       = $discordAudioSub
+        user_mode_affinity_tools      = $affToolsRunning
         high_handle_processes         = $highHandleProcs
         warnings                      = @($findings)
     }
@@ -677,9 +804,14 @@ function Get-NetworkLatencyAudit {
             $noDelay = if ($tcpIfP -and $tcpIfP.PSObject.Properties['TCPNoDelay']) { $tcpIfP.TCPNoDelay } else { $null }
 
             $bindMap = [ordered]@{}
+            $npcapCids = @()
             foreach ($b in @(Get-NetAdapterBinding -Name $nName -ErrorAction SilentlyContinue)) {
-                if ($b.ComponentID -in @('ms_lldp', 'ms_lltdio', 'ms_rspndr', 'ms_pacer')) {
-                    $bindMap["$($b.ComponentID)"] = [bool]$b.Enabled
+                $bCid = "$($b.ComponentID)"
+                if ($bCid -in @('ms_lldp', 'ms_lltdio', 'ms_rspndr', 'ms_pacer', 'INSECURE_NPCAP', 'NPCAP') -or $bCid -match '(?i)npcap') {
+                    $bindMap[$bCid] = [bool]$b.Enabled
+                    if ($b.Enabled -and $bCid -match '(?i)npcap') {
+                        $npcapCids += $bCid
+                    }
                 }
             }
 
@@ -695,6 +827,9 @@ function Get-NetworkLatencyAudit {
                 }
                 if ($irqPin) {
                     $netWarnings.Add("NIC '$nName' has manual AssignmentSetOverride IRQ affinity pinning; risk of landing on parkable CCD1/E-cores.")
+                }
+                if ($npcapCids.Count -gt 0) {
+                    $netWarnings.Add("NIC '$nName' has Npcap packet-capture filter ($($npcapCids -join ', ') / npcap.sys) bound -> adds per-packet kernel NDIS filter hook overhead even when Wireshark is not capturing.")
                 }
             }
 
@@ -796,8 +931,189 @@ function Get-FthAndAntiPatternAudit {
 
     $pwPath = 'HKLM:\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Gaming.GameBar.PresenceServer.Internal.PresenceWriter'
     $pwAct = Get-RegValueOrNull -Path $pwPath -Name 'ActivationType'
-    if ($isDualX3d -and $null -ne $pwAct -and [int]$pwAct -eq 0) {
-        $antiWarnings.Add('ANTI-EXAMPLE DAMAGE: GameBarPresenceWriter ActivationType == 0 on Dual-CCD X3D -> breaks foreground game detection and amd3dvcache CCD1 core parking.')
+    $pwRunning = (@(Get-Process -Name 'GameBarPresenceWriter' -ErrorAction SilentlyContinue).Count -gt 0)
+    $gDvrVal = Get-RegValueOrNull -Path 'HKCU:\System\GameConfigStore' -Name 'GameDVR_Enabled'
+    $allowDvrLm = Get-RegValueOrNull -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\GameDVR' -Name 'AllowGameDVR'
+    $allowDvrCu = Get-RegValueOrNull -Path 'HKCU:\SOFTWARE\Policies\Microsoft\Windows\GameDVR' -Name 'AllowGameDVR'
+    $autoGmVal = Get-RegValueOrNull -Path 'HKCU:\Software\Microsoft\GameBar' -Name 'AutoGameModeEnabled'
+    $allowGmVal = Get-RegValueOrNull -Path 'HKCU:\Software\Microsoft\GameBar' -Name 'AllowAutoGameMode'
+    $appCapVal = Get-RegValueOrNull -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR' -Name 'AppCaptureEnabled'
+    $histCapVal = Get-RegValueOrNull -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR' -Name 'HistoricalCaptureEnabled'
+    $bcastStartVal = Get-RegValueOrNull -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\BcastDVRUserService' -Name 'Start'
+    $bcastInstances = @(Get-Service -Name 'BcastDVRUserService_*' -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Name):$($_.Status)" })
+    $bcastRunning = (@(Get-Service -Name 'BcastDVRUserService_*' -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Running' }).Count -gt 0)
+
+    $xboxInstalled = $null
+    try {
+        if (Get-Command Get-AppxPackage -ErrorAction SilentlyContinue) {
+            $xboxPkg = Get-AppxPackage -Name 'Microsoft.XboxGamingOverlay' -ErrorAction Stop | Select-Object -First 1
+            $xboxInstalled = ($null -ne $xboxPkg)
+        }
+    } catch {}
+
+    $bgOverlayPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications\Microsoft.XboxGamingOverlay_8wekyb3d8bbwe'
+    $globBgDis = Get-RegValueOrNull -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications' -Name 'GlobalUserDisabled'
+    $letBgPol = Get-RegValueOrNull -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy' -Name 'LetAppsRunInBackground'
+    if ($null -eq $letBgPol) {
+        $letBgPol = Get-RegValueOrNull -Path 'HKCU:\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy' -Name 'LetAppsRunInBackground'
+    }
+    $ovBgDis = Get-RegValueOrNull -Path $bgOverlayPath -Name 'Disabled'
+    $ovBgUsr = Get-RegValueOrNull -Path $bgOverlayPath -Name 'DisabledByUser'
+
+    $hasBgExemption = ($null -ne $ovBgDis -and [int]$ovBgDis -eq 0 -and ($null -eq $ovBgUsr -or [int]$ovBgUsr -eq 0))
+    $xboxBgBlocked = ($null -ne $letBgPol -and [int]$letBgPol -eq 2) -or
+        ($null -ne $ovBgDis -and [int]$ovBgDis -eq 1) -or
+        ($null -ne $ovBgUsr -and [int]$ovBgUsr -eq 1) -or
+        (($null -ne $globBgDis -and [int]$globBgDis -eq 1) -and (-not $hasBgExemption))
+
+    # Detect EAC / bootstrapper launcher-exit *Shipping.exe KGL gaps in HKCU:\System\GameConfigStore\Children
+    $gcsPath = 'HKCU:\System\GameConfigStore\Children'
+    $gcsChildrenCount = 0
+    $unregisteredShipping = @()
+    try {
+        if (Test-Path -LiteralPath $gcsPath) {
+            $gcsMap = @{}
+            $gcsSubs = @(Get-ChildItem -LiteralPath $gcsPath -ErrorAction SilentlyContinue)
+            $gcsChildrenCount = $gcsSubs.Count
+            foreach ($gs in $gcsSubs) {
+                $gp = Get-ItemProperty -LiteralPath $gs.PSPath -ErrorAction SilentlyContinue
+                if ($gp -and $gp.PSObject.Properties['MatchedExeFullPath'] -and $gp.MatchedExeFullPath) {
+                    $mp = ("$($gp.MatchedExeFullPath)").Trim().Replace('/', '\')
+                    $mLow = $mp.ToLowerInvariant()
+                    $fl = if ($gp.PSObject.Properties['Flags'] -and $null -ne $gp.Flags) { [int]$gp.Flags } else { 0 }
+                    if ($gcsMap.ContainsKey($mLow)) {
+                        $gcsMap[$mLow].Flags = ([int]$gcsMap[$mLow].Flags) -bor $fl
+                    } else {
+                        $gcsMap[$mLow] = @{ Path = $mp; Flags = $fl }
+                    }
+                }
+            }
+            $seenDirs = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+            $seenShips = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+            foreach ($evEntry in $gcsMap.Values) {
+                if ($seenDirs.Count -ge 16) { break }
+                $exeP = $evEntry.Path
+                if (-not $exeP -or $exeP.StartsWith('\\') -or $exeP -notmatch '^[A-Za-z]:\\') { continue }
+                $fName = [System.IO.Path]::GetFileName($exeP)
+                $dPath = [System.IO.Path]::GetDirectoryName($exeP)
+                if (-not $dPath -or -not (Test-Path -LiteralPath $dPath)) { continue }
+
+                $eacJson = Join-Path $dPath 'EasyAntiCheat\Settings.json'
+                $isLauncher = ($fName -match '^(?i)(Launch_.*\.exe|start_protected_game\.exe|EACLaunch\.exe|.*Launcher.*\.exe)$')
+                $hasEac = (Test-Path -LiteralPath $eacJson)
+                if (-not $isLauncher -and -not $hasEac) { continue }
+                if (-not $seenDirs.Add($dPath)) { continue }
+
+                $shipTargets = @()
+                $waitExitStr = $null
+                if ($hasEac) {
+                    try {
+                        $eacObj = Get-Content -LiteralPath $eacJson -Raw -Encoding UTF8 | ConvertFrom-Json
+                        if ($eacObj -and $eacObj.PSObject.Properties['wait_for_game_process_exit']) {
+                            $waitExitStr = "$($eacObj.wait_for_game_process_exit)"
+                        }
+                        if ($eacObj -and $eacObj.PSObject.Properties['executable'] -and $eacObj.executable) {
+                            $relE = ("$($eacObj.executable)").Trim().TrimStart('\', '/')
+                            if ($relE) {
+                                $shipTargets += [System.IO.Path]::GetFullPath((Join-Path $dPath $relE))
+                            }
+                        }
+                    } catch {}
+                } elseif ($isLauncher) {
+                    $shipTargets = @(
+                        Get-ChildItem -Path (Join-Path $dPath '*-Shipping.exe'), (Join-Path $dPath 'Binaries\Win64\*-Shipping.exe'), (Join-Path $dPath '*\Binaries\Win64\*-Shipping.exe') -File -ErrorAction SilentlyContinue |
+                        Select-Object -First 3 | ForEach-Object { $_.FullName }
+                    )
+                }
+
+                foreach ($stPath in $shipTargets) {
+                    $sLow = $stPath.ToLowerInvariant()
+                    if ($sLow -eq $exeP.ToLowerInvariant()) { continue }
+                    if (-not $seenShips.Add($sLow)) { continue }
+                    $inGcs = $gcsMap.ContainsKey($sLow)
+                    $sFl = if ($inGcs) { [int]$gcsMap[$sLow].Flags } else { $null }
+                    $isRecog = ($inGcs -and $null -ne $sFl -and (($sFl -band 0x10) -ne 0))
+                    if (-not $isRecog) {
+                        $unregisteredShipping += [ordered]@{
+                            launcher_exe               = $exeP
+                            launcher_flags             = [int]$evEntry.Flags
+                            shipping_exe               = $stPath
+                            shipping_flags             = $sFl
+                            wait_for_game_process_exit = $waitExitStr
+                        }
+                    }
+                }
+            }
+        }
+    } catch {}
+
+    $affMask = if ($cores -eq 12) { 'FFF' } else { 'FFFF' }
+    $steamLaunchAdvice = "C:\Windows\System32\cmd.exe /c start `"`" /affinity $affMask %command%"
+
+    $x3dKglHealthy = $true
+    if ($isDualX3d) {
+        if ($null -ne $pwAct -and [int]$pwAct -eq 0) {
+            $x3dKglHealthy = $false
+            $antiWarnings.Add('ANTI-EXAMPLE DAMAGE: GameBarPresenceWriter ActivationType == 0 on Dual-CCD X3D -> breaks foreground game detection and amd3dvcache CCD1 core parking.')
+        }
+        if ($null -ne $appCapVal -and [int]$appCapVal -eq 0) {
+            $x3dKglHealthy = $false
+            $antiWarnings.Add('ANTI-EXAMPLE DAMAGE: GameDVR\AppCaptureEnabled == 0 on Dual-CCD X3D -> Windows 11 syncs GameDVR_Enabled -> 0, keeps BcastDVRUserService & GameBarPresenceWriter stopped, and causes "Remember this is a game" to reset without saving to GameConfigStore\Children (set AppCaptureEnabled=1 and HistoricalCaptureEnabled=0).')
+        }
+        if ($null -ne $gDvrVal -and [int]$gDvrVal -eq 0) {
+            $x3dKglHealthy = $false
+            $antiWarnings.Add('ANTI-EXAMPLE DAMAGE: GameConfigStore\GameDVR_Enabled == 0 on Dual-CCD X3D -> blinds amd3dvcacheSvc to foreground games and schedules games onto non-V-Cache CCD1.')
+        }
+        if (($null -ne $allowDvrLm -and [int]$allowDvrLm -eq 0) -or ($null -ne $allowDvrCu -and [int]$allowDvrCu -eq 0)) {
+            $x3dKglHealthy = $false
+            $antiWarnings.Add('ANTI-EXAMPLE DAMAGE: Policies\Microsoft\Windows\GameDVR\AllowGameDVR == 0 on Dual-CCD X3D -> blocks Xbox Game Bar KGL game detection required for CCD1 parking.')
+        }
+        if (($null -ne $autoGmVal -and [int]$autoGmVal -eq 0) -or ($null -ne $allowGmVal -and [int]$allowGmVal -eq 0)) {
+            $x3dKglHealthy = $false
+            $antiWarnings.Add('ANTI-EXAMPLE DAMAGE: GameBar AutoGameModeEnabled == 0 or AllowAutoGameMode == 0 on Dual-CCD X3D -> disables Game Mode / KGL coordination.')
+        }
+        if ($null -ne $bcastStartVal -and [int]$bcastStartVal -eq 4) {
+            $x3dKglHealthy = $false
+            $antiWarnings.Add('ANTI-EXAMPLE DAMAGE: BcastDVRUserService Start == 4 (Disabled) on Dual-CCD X3D -> breaks "Remember this is a game" and GameConfigStore\Children persistence (restore Start=3 Manual).')
+        }
+        if ($xboxInstalled -eq $false) {
+            $x3dKglHealthy = $false
+            $antiWarnings.Add('ANTI-EXAMPLE DAMAGE: Microsoft.XboxGamingOverlay AppX package is removed on Dual-CCD X3D -> removes the KGL foreground game-presence broker required by amd3dvcacheSvc.')
+        }
+        if ($xboxBgBlocked) {
+            $x3dKglHealthy = $false
+            $antiWarnings.Add('ANTI-EXAMPLE DAMAGE: Microsoft.XboxGamingOverlay UWP background access is blocked (GlobalUserDisabled=1 without Disabled=0 exemption, DisabledByUser=1, or LetAppsRunInBackground=2) on Dual-CCD X3D.')
+        }
+        if ($unregisteredShipping.Count -gt 0) {
+            $shipNames = @($unregisteredShipping | Select-Object -First 4 | ForEach-Object { [System.IO.Path]::GetFileName($_.shipping_exe) }) -join ', '
+            $antiWarnings.Add("X3D EAC / BOOTSTRAPPER *Shipping.exe KGL GAP: Launcher registered in GameConfigStore\Children while [$shipNames] lacks recognized-game Flags bit 0x10 (Flags=17). Focus the running game and enable Win+G -> Settings -> General -> 'Remember this is a game' (verify Flags=17 in GameConfigStore\Children), OR set Steam Launch Options to: $steamLaunchAdvice (never use %ComSpec%).")
+        }
+    }
+
+    $x3dGameBarKgl = [ordered]@{
+        is_dual_ccd_x3d                         = $isDualX3d
+        x3d_kgl_pipeline_healthy                = $x3dKglHealthy
+        game_dvr_enabled                        = $gDvrVal
+        allow_game_dvr_policy_hklm              = $allowDvrLm
+        allow_game_dvr_policy_hkcu              = $allowDvrCu
+        auto_game_mode_enabled                  = $autoGmVal
+        allow_auto_game_mode                    = $allowGmVal
+        app_capture_enabled                     = $appCapVal
+        historical_capture_enabled              = $histCapVal
+        presence_writer_activation_type         = $pwAct
+        presence_writer_running                 = $pwRunning
+        bcast_dvr_service_start                 = $bcastStartVal
+        bcast_dvr_user_instances                = $bcastInstances
+        bcast_dvr_instance_running              = $bcastRunning
+        xbox_gaming_overlay_installed           = $xboxInstalled
+        background_apps_global_disabled         = $globBgDis
+        let_apps_run_in_background_policy       = $letBgPol
+        xbox_gaming_overlay_bg_disabled         = $ovBgDis
+        xbox_gaming_overlay_bg_disabled_by_user = $ovBgUsr
+        xbox_gaming_overlay_bg_blocked          = $xboxBgBlocked
+        game_config_store_children_count        = $gcsChildrenCount
+        unregistered_launcher_shipping_exes     = $unregisteredShipping
+        recommended_steam_launch_option         = $steamLaunchAdvice
     }
 
     $maintDis = Get-RegValueOrNull -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\Maintenance' -Name 'MaintenanceDisabled'
@@ -885,6 +1201,7 @@ function Get-FthAndAntiPatternAudit {
         vulnerable_driver_blocklist_enable      = $vulnBlk
         rwdrv_present                           = $rwPresent
         gamebar_presence_writer_activation_type = $pwAct
+        x3d_gamebar_kgl                         = $x3dGameBarKgl
         maintenance_disabled                    = $maintDis
         bcd_useplatformclock                    = $bcdPlatClock
         renamed_system_binaries                 = $renamedBins
@@ -1027,6 +1344,7 @@ if ($StopFlightRecorder) {
 }
 
 # Default: 100% Read-Only -AuditOnly Pipeline
+$cpuPark   = Get-CpuParkingAndAperfAudit -DelaySec $SampleDelaySeconds
 $usbTopo   = Get-UsbTopologyAudit
 $pnpClust  = Get-PnpAndXhciClusterAudit
 $hidPower  = Get-HidPowerFlagAudit
@@ -1036,16 +1354,17 @@ $netDiag   = Get-NetworkLatencyAudit
 $fthAnti   = Get-FthAndAntiPatternAudit -NetAudit $netDiag
 
 $report = [ordered]@{
-    schema_version        = '1.0.1'
-    read_only_audit       = $true
-    is_elevated           = (Test-IsAdmin)
-    usb_topology          = $usbTopo
-    pnp_xhci_clusters     = $pnpClust
-    hid_power_flags       = $hidPower
-    dpc_isr_msi           = $dpcMsi
-    hooks_and_polling     = $hooksPoll
-    network_transport_nic = $netDiag
-    fth_and_anti_patterns = $fthAnti
+    schema_version          = '1.0.5'
+    read_only_audit         = $true
+    is_elevated             = (Test-IsAdmin)
+    cpu_parking_and_aperf   = $cpuPark
+    usb_topology            = $usbTopo
+    pnp_xhci_clusters       = $pnpClust
+    hid_power_flags         = $hidPower
+    dpc_isr_msi             = $dpcMsi
+    hooks_and_polling       = $hooksPoll
+    network_transport_nic   = $netDiag
+    fth_and_anti_patterns   = $fthAnti
 }
 
 if ($Json) {
@@ -1054,7 +1373,7 @@ if ($Json) {
 }
 
 Write-Host '================================================================================' -ForegroundColor Cyan
-Write-Host '  SILICONFORGE INPUT-LAG, USB/XHCI, DPC/ISR & NETWORK READ-ONLY AUDIT v1.0.1' -ForegroundColor Cyan
+Write-Host '  SILICONFORGE INPUT-LAG, USB/XHCI, DPC/ISR & NETWORK READ-ONLY AUDIT v1.0.5' -ForegroundColor Cyan
 Write-Host '================================================================================' -ForegroundColor Cyan
 
 Write-Host "`n[1] PCI-TO-USB XHCI CONTROLLER HOP TOPOLOGY:" -ForegroundColor Yellow
@@ -1082,13 +1401,14 @@ foreach ($cl in $pnpClust.recent_clusters_top10) {
 Write-Host "`n[3] PER-MI_xx HID & USB IDLE D3 POWER-SAVE AUDIT:" -ForegroundColor Yellow
 Write-Host ("  Present USB/HID Nodes Inspected: {0} | Nodes with Idle D3 / EPM ON: {1} | WMI PowerSave ON: {2}" -f $hidPower.present_nodes_inspected, $hidPower.idle_d3_flagged_count, $hidPower.wmi_powersave_on_count)
 
-Write-Host "`n[4] IDLE DPC / ISR / PER-CORE CPU0 IRQ & PCI MSI AUDIT:" -ForegroundColor Yellow
+Write-Host "`n[4] IDLE DPC / ISR / PER-CORE CPU0 IRQ, PCI MSI & CIM APERF/CORE-PARKING AUDIT:" -ForegroundColor Yellow
 Write-Host ("  Idle % DPC Time: {0}% | Idle % Interrupt Time: {1}% | Total Interrupts/sec: {2}" -f $dpcMsi.idle_percent_dpc_time, $dpcMsi.idle_percent_interrupt_time, $dpcMsi.total_interrupts_per_sec)
 Write-Host ("  Hottest Logical Core: Core {0} ({1} IRQ/s) | Core 0: {2} IRQ/s (Skew={3}x, Saturated={4})" -f $dpcMsi.hottest_irq_core, $dpcMsi.hottest_core_irq_per_sec, $dpcMsi.cpu0_irq_per_sec, $dpcMsi.cpu0_skew_ratio, $dpcMsi.cpu0_saturation_warning)
+Write-Host ("  CIM APERF/Parking (Foreground='{0}' PID={1}): Parked={2}/{3} LPs (CCD0={4}/{5} @ {6} MHz, CCD1={7}/{8} @ {9} MHz, Nominal={10} MHz)" -f $cpuPark.foreground_process, $cpuPark.foreground_pid, $cpuPark.parked_logical_count, $cpuPark.total_logical_processors, $cpuPark.ccd0_parked_threads, $cpuPark.ccd0_total_threads, $cpuPark.ccd0_effective_max_mhz, $cpuPark.ccd1_parked_threads, $cpuPark.ccd1_total_threads, $cpuPark.ccd1_effective_max_mhz, $cpuPark.nominal_base_mhz)
 Write-Host ("  Legacy Line-IRQ (MSISupported=0) PCI Devices: {0} | Manual Affinity Pinned Devices: {1}" -f $dpcMsi.legacy_msi0_pci_devices.Count, $dpcMsi.manual_irq_pinned_devices.Count)
 
-Write-Host "`n[5] RESIDENT WH_MOUSE_LL / WIN-EVENT HOOKS & SENSOR POLLING:" -ForegroundColor Yellow
-Write-Host ("  PowerToys={0} (FindMyMouse={1}, Highlighter={2}) | TranslucentTB={3} (DynamicHooks={4})" -f $hooksPoll.powertoys_running, $hooksPoll.powertoys_find_my_mouse, $hooksPoll.powertoys_mouse_highlighter, $hooksPoll.translucenttb_running, $hooksPoll.translucenttb_dynamic_hooks)
+Write-Host "`n[5] RESIDENT WH_MOUSE_LL / WIN-EVENT HOOKS, DISCORD AUDIO & SENSOR POLLING:" -ForegroundColor Yellow
+Write-Host ("  PowerToys={0} (FindMyMouse={1}, Highlighter={2}) | TranslucentTB={3} (DynamicHooks={4}) | Discord={5} (Audio={6})" -f $hooksPoll.powertoys_running, $hooksPoll.powertoys_find_my_mouse, $hooksPoll.powertoys_mouse_highlighter, $hooksPoll.translucenttb_running, $hooksPoll.translucenttb_dynamic_hooks, $hooksPoll.discord_running, $hooksPoll.discord_audio_subsystem)
 Write-Host ("  MSI Afterburner={0} (Active '+' Sensors={1}, Poll={2}ms) | RTSS={3}" -f $hooksPoll.afterburner_running, $hooksPoll.afterburner_active_sensors, $hooksPoll.afterburner_poll_period_ms, $hooksPoll.rtss_running)
 foreach ($hw in $hooksPoll.warnings) {
     Write-Host "  [HOOK/POLL WARNING] $hw" -ForegroundColor Yellow
@@ -1104,8 +1424,9 @@ foreach ($nw in $netDiag.warnings) {
     Write-Host "  [NETWORK WARNING] $nw" -ForegroundColor Red
 }
 
-Write-Host "`n[7] FAULT TOLERANT HEAP (FTH), UNUSED dGPU HDA & ANTI-EXAMPLE DAMAGE AUDIT:" -ForegroundColor Yellow
+Write-Host "`n[7] FAULT TOLERANT HEAP (FTH), X3D GAME BAR KGL, UNUSED dGPU HDA & ANTI-EXAMPLE DAMAGE AUDIT:" -ForegroundColor Yellow
 Write-Host ("  FTH Enabled={0} (Shimmed Apps={1}) | Unused dGPU PCI HDA Controllers (0 AudioEndpoints)={2}" -f $fthAnti.fth_enabled, $fthAnti.fth_shimmed_apps.Count, $fthAnti.unused_dgpu_hda_controllers.Count)
+Write-Host ("  X3D Game Bar KGL: DualX3D={0} | Healthy={1} | GameDVR={2} | AppCap={3} | HistCap={4} | BcastDVR={5} (Running={6}) | PresenceWriter={7} | XboxBgBlocked={8} | LauncherGaps={9}" -f $fthAnti.x3d_gamebar_kgl.is_dual_ccd_x3d, $fthAnti.x3d_gamebar_kgl.x3d_kgl_pipeline_healthy, $fthAnti.x3d_gamebar_kgl.game_dvr_enabled, $fthAnti.x3d_gamebar_kgl.app_capture_enabled, $fthAnti.x3d_gamebar_kgl.historical_capture_enabled, $fthAnti.x3d_gamebar_kgl.bcast_dvr_service_start, $fthAnti.x3d_gamebar_kgl.bcast_dvr_instance_running, $fthAnti.x3d_gamebar_kgl.presence_writer_running, $fthAnti.x3d_gamebar_kgl.xbox_gaming_overlay_bg_blocked, $fthAnti.x3d_gamebar_kgl.unregistered_launcher_shipping_exes.Count)
 Write-Host ("  VulnDriverBlocklist={0} | RwDrv={1} | MaintenanceDisabled={2} | bcdedit_useplatformclock={3}" -f $fthAnti.vulnerable_driver_blocklist_enable, $fthAnti.rwdrv_present, $fthAnti.maintenance_disabled, $fthAnti.bcd_useplatformclock)
 foreach ($aw in $fthAnti.anti_pattern_warnings) {
     Write-Host "  [ANTI-EXAMPLE DAMAGE] $aw" -ForegroundColor Red
