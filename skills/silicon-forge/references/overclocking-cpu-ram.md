@@ -237,7 +237,7 @@ Because AMD fuses a hard multiplier ceiling on 3D V-Cache dies (`~500–700 MHz`
 Execute RAM/IMC validation **before** finalizing tight per-core CPU undervolts so IMC bit errors never masquerade as core FPU errors:
 
 ### Step A — Headless `y-cruncher` IMC / DRAM / Fabric Gate
-1. Generate safe non-paging memory sizing (`clamp(floor(FreeRAM * 0.80), 16, 46)` GiB) and headless command:
+1. Generate the headless command using Windows Python. The preset uses `min(floor(FreeRAM * 0.80), 46)` GiB. If less than 20 GiB is available, stop: the 16 GiB minimum would exceed the budget. Non-Windows Python (including WSL) requires an explicit `--free-ram-gib` for offline estimates; remeasure on Windows before running.
    ```powershell
    python scripts/stress_orchestrator.py ycruncher-cmd --logfile ycruncher_stress.log --json
    ```
