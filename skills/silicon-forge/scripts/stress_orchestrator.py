@@ -17,8 +17,7 @@ NVIDIA, AMD Radeon, & Intel Arc GPUs:
   - parse-occt-crash: Parses %TEMP%\\OCCT\\State\\schedule_execution*.json across
     soft math errors and Kernel-Power 41 hard resets to pinpoint the exact
     failing physical core #N and compute deterministic CO / V-F step-backs.
-  - ycruncher-cmd: Computes safe memory allocation clamp(floor(FreeRAM*0.80), 16, 46)
-    GiB and builds headless VT3 FFTv4 N63 SVT SNT BKT CLI commands.
+  - ycruncher-cmd: Requires a 16 GiB minimum within 80% of free RAM (46 GiB cap) and builds headless VT3 FFTv4 N63 SVT SNT BKT CLI commands.
   - parse-ycruncher-log: Detects both mathematical failures and silent FFTv4
     iter-0 vs iter-1+ throughput drops (FCLK/IMC link-retry or DIMM thermal soak).
   - ycruncher-bench-cmd & parse-ycruncher-pi: Resolves y-cruncher's direct ISA
@@ -506,13 +505,13 @@ class _MEMORYSTATUSEX(ctypes.Structure):
 def query_system_free_ram_gib() -> tuple[float, float]:
     """Returns (free_phys_gib, total_phys_gib) via Win32 GlobalMemoryStatusEx (read-only)."""
     if sys.platform != "win32":
-        return 32.0, 64.0
+        raise RuntimeError("Free RAM detection requires Windows Python; use --free-ram-gib for offline sizing.")
     stat = _MEMORYSTATUSEX()
     stat.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
     if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
         raise RuntimeError("GlobalMemoryStatusEx failed")
     gib = float(1024**3)
-    return round(stat.ullAvailPhys / gib, 2), round(stat.ullTotalPhys / gib, 2)
+    return stat.ullAvailPhys / gib, stat.ullTotalPhys / gib
 
 
 def query_os_avx512_xstate_enabled() -> bool:
@@ -530,14 +529,19 @@ def query_os_avx512_xstate_enabled() -> bool:
 
 
 def compute_ycruncher_alloc_gib(free_ram_gib: float) -> dict[str, Any]:
-    """Computes safe y-cruncher allocation: clamp(floor(FreeRAM * 0.80), 16, 46) GiB."""
-    raw_80 = math.floor(float(free_ram_gib) * 0.80)
-    clamped = max(16, min(46, int(raw_80)))
+    """Refuse the preset if its minimum exceeds the free-memory budget."""
+    if not math.isfinite(free_ram_gib) or free_ram_gib < 0:
+        raise ValueError("Free RAM must be a non-negative finite GiB value.")
+    # Don't round a reading just below 20 GiB up to the eligibility threshold.
+    numerator, denominator = free_ram_gib.as_integer_ratio()
+    budget = (numerator * 4) // (denominator * 5)
+    if budget < 16:
+        raise ValueError("This 16 GiB preset needs at least 20 GiB free RAM to stay within the 80% budget.")
     return {
-        "free_ram_gib": round(float(free_ram_gib), 2),
-        "raw_80pct_floor_gib": int(raw_80),
-        "allocated_gib": clamped,
-        "low_free_ram_warning": float(free_ram_gib) < 20.0,
+        "free_ram_gib": free_ram_gib,
+        "raw_80pct_floor_gib": budget,
+        "allocated_gib": min(46, budget),
+        "low_free_ram_warning": False,
     }
 
 
@@ -1310,13 +1314,26 @@ def cmd_check_whea(_args: argparse.Namespace) -> int:
 def run_self_test() -> int:
     import tempfile
 
-    # 1. Verify RAM sizing math: clamp(floor(FreeRAM * 0.80), 16, 46)
+    # 1. Reject missing or insufficient memory before generating a runnable command.
     s_norm = compute_ycruncher_alloc_gib(50.2)
     assert s_norm["allocated_gib"] == 40 and not s_norm["low_free_ram_warning"]
     s_high = compute_ycruncher_alloc_gib(62.0)
     assert s_high["allocated_gib"] == 46
-    s_low = compute_ycruncher_alloc_gib(14.5)
-    assert s_low["allocated_gib"] == 16 and s_low["low_free_ram_warning"]
+    assert compute_ycruncher_alloc_gib(20.0)["allocated_gib"] == 16
+    assert compute_ycruncher_alloc_gib(57.5)["allocated_gib"] == 46
+    from contextlib import redirect_stderr, redirect_stdout
+    from io import StringIO
+    from unittest.mock import patch
+
+    for free in ("-1", "0", "14.5", "19.99999", "nan", "inf", None):
+        args = ["ycruncher-cmd"] + (["--free-ram-gib", free] if free is not None else [])
+        out, err = StringIO(), StringIO()
+        with patch.object(sys, "platform", "linux"), redirect_stdout(out), redirect_stderr(err):
+            rc = main(args)
+        assert rc != 0 and not out.getvalue()
+        error = json.loads(err.getvalue())
+        assert error["ok"] is False and "command" not in error
+        assert ("Windows Python" if free is None else "RAM") in error["error"]
 
     cmd = build_ycruncher_headless_cmd("y-cruncher.exe", s_norm["allocated_gib"], "ycruncher_stress.log")
     assert cmd["tests"] == ["VT3", "FFTv4", "N63", "SVT", "SNT", "BKT"]
@@ -1546,7 +1563,7 @@ def run_self_test() -> int:
                 "self_test": "PASSED",
                 "system_mutations": 0,
                 "verified": [
-                    "ycruncher_ram_sizing_clamp_16_46_gib",
+                    "ycruncher_ram_budget_minimum_cap_and_missing_host_data",
                     "occt_17_3state_coreconfigs_state0_exclusion_cycle_and_all_active",
                     "occt_gpu_3d_adaptive_vram_combined_builder",
                     "occt_crash_json_parser_sustained_handoff_kp41",
