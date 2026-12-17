@@ -2692,40 +2692,6 @@ def format_human_summary(report: Dict[str, Any]) -> str:
 
 
 class _AuditHardwareSelfTests(unittest.TestCase):
-    def test_missing_windows_data_stops_before_classification(self) -> None:
-        from contextlib import redirect_stdout
-        from io import StringIO
-        from unittest.mock import patch
-
-        out = StringIO()
-        with patch.object(sys, "platform", "linux"), redirect_stdout(out), patch.object(subprocess, "run") as run:
-            self.assertNotEqual(main(["--json", "--skip-update-check"]), 0)
-            run.assert_not_called()
-        error = json.loads(out.getvalue())
-        self.assertIn("Windows Python", error["probe_error"])
-        self.assertNotIn("summary_flags", error)
-        for data in (None, {}, {"probe_error": "timeout"}, {"os": {"build": "1"}, "cpu": {}}):
-            with patch.dict(globals(), _run_powershell_probe=lambda: data):
-                with self.assertRaises(RuntimeError):
-                    collect_hardware_audit(check_updates=False)
-
-    def test_probe_exit_and_update_opt_out(self) -> None:
-        from unittest.mock import Mock, patch
-
-        failed = subprocess.CompletedProcess([], 1, stdout='{"cpu":{}}')
-        with (patch.object(sys, "platform", "win32"), patch.object(shutil, "which", return_value="powershell.exe"),
-              patch.object(subprocess, "run", return_value=failed)):
-            self.assertEqual(_run_powershell_probe(), {"probe_error": "powershell_exit_1"})
-
-        fixture = {"os": {"build": "1"}, "cpu": {"name": "fixture", "cores": 4, "logical_processors": 8}}
-        update = Mock()
-        with patch.dict(globals(), _run_powershell_probe=lambda: fixture, query_skill_update_status=update,
-                        query_d3dkmt_hags=dict, query_cpu_isa_xstate=dict, _query_nvidia_smi=dict,
-                        _discover_tools=dict):
-            report = collect_hardware_audit(check_updates=False)
-        update.assert_not_called()
-        self.assertTrue(report["skill_update"]["skipped"])
-
     def test_dual_ccd_x3d_classification_and_smt(self) -> None:
         res = classify_cpu_topology(
             "AMD Ryzen 9 7950X3D 16-Core Processor",
@@ -2780,6 +2746,40 @@ class _AuditHardwareSelfTests(unittest.TestCase):
             distinct_efficiency_classes=[0],
         )
         self.assertEqual(r_res["classification"], "symmetric_ryzen")
+
+    def test_missing_windows_data_stops_before_classification(self) -> None:
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from unittest.mock import patch
+
+        out = StringIO()
+        with patch.object(sys, "platform", "linux"), redirect_stdout(out), patch.object(subprocess, "run") as run:
+            self.assertNotEqual(main(["--json", "--skip-update-check"]), 0)
+            run.assert_not_called()
+        error = json.loads(out.getvalue())
+        self.assertIn("Windows Python", error["probe_error"])
+        self.assertNotIn("summary_flags", error)
+        for data in (None, {}, {"probe_error": "timeout"}, {"os": {"build": "1"}, "cpu": {}}):
+            with patch.dict(globals(), _run_powershell_probe=lambda: data):
+                with self.assertRaises(RuntimeError):
+                    collect_hardware_audit(check_updates=False)
+
+    def test_probe_exit_and_update_opt_out(self) -> None:
+        from unittest.mock import Mock, patch
+
+        failed = subprocess.CompletedProcess([], 1, stdout='{"cpu":{}}')
+        with (patch.object(sys, "platform", "win32"), patch.object(shutil, "which", return_value="powershell.exe"),
+              patch.object(subprocess, "run", return_value=failed)):
+            self.assertEqual(_run_powershell_probe(), {"probe_error": "powershell_exit_1"})
+
+        fixture = {"os": {"build": "1"}, "cpu": {"name": "fixture", "cores": 4, "logical_processors": 8}}
+        update = Mock()
+        with patch.dict(globals(), _run_powershell_probe=lambda: fixture, query_skill_update_status=update,
+                        query_d3dkmt_hags=dict, query_cpu_isa_xstate=dict, _query_nvidia_smi=dict,
+                        _discover_tools=dict, _read_wslconfig_summary=dict, evaluate_discord_audio_posture=lambda **kw: {}):
+            report = collect_hardware_audit(check_updates=False)
+        update.assert_not_called()
+        self.assertTrue(report["skill_update"]["skipped"])
 
     def test_intel_hybrid_vs_monolithic(self) -> None:
         hyb = classify_cpu_topology(
