@@ -81,7 +81,9 @@ Every curve produced by `gpu_nvidia_oc.py` (`apply-vf`, `sweep-vram`, `sweep-cor
 
 ### 2.3 Watchdog-Supervised Inline `nvcuda.dll` PTX & Masked Readback Workflow
 
-All live NVAPI sweeps run hardware mutations in the parent supervisor while executing inline `.version 8.0 .target sm_80` PTX kernels in a child `--worker` subprocess bounded by a **`25–45 s` watchdog timeout** (restoring `nvapi_stock_backup.json` automatically on timeout, TDR `CUDA rc=999`, or `returncode != 0`):
+`bench`, `sweep-vram` and `sweep-core` first load the PTX and resolve all kernels in a separate worker without writing or restoring NVAPI state. An unsupported target (e.g. Turing with `sm_80`), driver failure, or timeout aborts before tuning. Do not retry at higher power. Sweeps require a single physical NVIDIA GPU, a backup made on that GPU and a matching index; `--max-power-limit` is opt-in. A failed measurement process is not a measured frequency ceiling.
+
+All live NVAPI sweeps run hardware mutations in the parent supervisor while executing inline `.version 8.0 .target sm_80` PTX kernels in a child `--worker` subprocess bounded by a **`25–45 s` watchdog timeout** (restoring `nvapi_stock_backup.json` automatically on timeout, TDR `CUDA rc=999`, or worker errors):
 
 1. **Read-Only Recon, Masked VF Readback & Mandatory Stock Backup**:
    ```powershell

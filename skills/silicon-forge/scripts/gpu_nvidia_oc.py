@@ -42,6 +42,7 @@ import sys
 import threading
 import time
 import xml.etree.ElementTree as ET
+from contextlib import contextmanager
 from typing import Any
 
 sys.dont_write_bytecode = True
@@ -649,8 +650,9 @@ class NvidiaHardwareBridge:
             ctypes.c_int,
             [ctypes.POINTER(ctypes.c_void_p * 64), ctypes.POINTER(ctypes.c_uint32)],
         )
-        if not enum_fn or enum_fn(ctypes.byref(gpus), ctypes.byref(cnt)) != 0 or gpu_index >= cnt.value:
+        if not enum_fn or enum_fn(ctypes.byref(gpus), ctypes.byref(cnt)) != 0 or not 0 <= gpu_index < cnt.value:
             raise RuntimeError(f"NvAPI_EnumPhysicalGPUs failed or gpu_index={gpu_index} out of range (count={cnt.value})")
+        self.gpu_count = cnt.value
         self.gpu = gpus[gpu_index]
 
     def _fn(self, fid: int, restype: Any = ctypes.c_int, argtypes: tuple[Any, ...] = ()) -> Any:
@@ -1361,48 +1363,56 @@ def restore_stock_from_dict(bridge: NvidiaHardwareBridge, stock: dict[str, Any])
     )
 
 
-def run_supervised_worker(
-    worker_args: list[str],
-    timeout_sec: int,
-    bridge: NvidiaHardwareBridge | None = None,
-    stock_backup: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """
-    Executes --worker in an isolated subprocess under a 25..45 s watchdog timeout.
-    Immediately restores stock NVAPI clocks on timeout, crash, TDR, or bit error.
-    """
+def run_supervised_worker(worker_args: list[str], timeout_sec: int) -> dict[str, Any]:
+    """Return measured outcomes only. A failed worker is not an unstable clock bin."""
     watchdog_s = max(25, min(45, int(timeout_sec)))
     cmd = [sys.executable, str(pathlib.Path(__file__).resolve()), "--worker"] + worker_args
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=watchdog_s)
-    except subprocess.TimeoutExpired:
-        if bridge is not None and stock_backup is not None:
-            restore_stock_from_dict(bridge, stock_backup)
-            time.sleep(1.5)
-        return {
-            "ok": False,
-            "reason": f"watchdog_timeout_{watchdog_s}s",
-            "restored_stock": bool(bridge and stock_backup),
-        }
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"CUDA worker timed out after {watchdog_s}s") from exc
 
-    line = next((ln[len("RESULT_JSON:") :] for ln in proc.stdout.splitlines() if ln.startswith("RESULT_JSON:")), None)
-    if proc.returncode != 0 or not line:
-        if bridge is not None and stock_backup is not None:
-            restore_stock_from_dict(bridge, stock_backup)
-            time.sleep(1.5)
-        return {
-            "ok": False,
-            "reason": f"worker_rc_{proc.returncode}",
-            "stderr": proc.stderr[-400:],
-            "restored_stock": bool(bridge and stock_backup),
-        }
+    prefix = "RESULT_JSON:"
+    lines = [ln[len(prefix):] for ln in proc.stdout.splitlines() if ln.startswith(prefix)]
+    if proc.returncode not in (0, 2) or len(lines) != 1:
+        raise RuntimeError(f"CUDA worker failed (rc={proc.returncode}): {proc.stderr[-400:]}")
+    result = json.loads(lines[0])
+    # The worker deliberately exits 2 with a measurement on a math error.
+    if not isinstance(result, dict) or result.get("ok") is not (proc.returncode == 0):
+        raise RuntimeError("Invalid CUDA worker result")
+    return result
 
-    res = json.loads(line)
-    if not res.get("ok", False) and bridge is not None and stock_backup is not None:
-        restore_stock_from_dict(bridge, stock_backup)
-        time.sleep(1.0)
-        res["restored_stock"] = True
-    return res
+
+def preflight_worker(args: argparse.Namespace, stock: dict[str, Any] | None) -> None:
+    """Load the real PTX and resolve its entry points before any possible NVAPI write."""
+    if args.gpu_index < 0 or (stock is not None and stock.get("gpu_index") != args.gpu_index):
+        raise ValueError("Invalid GPU index or backup from a different GPU index")
+    result = run_supervised_worker(
+        ["--worker-mode", "probe", "--gpu-index", str(args.gpu_index)], args.timeout
+    )
+    if not result["ok"] or result.get("stage") != "probe":
+        raise RuntimeError("CUDA preflight did not complete")
+    # NVAPI and CUDA ordinals are not a physical device identity on multi-GPU hosts.
+    if stock is not None and (result.get("gpu_count") != 1 or args.gpu_index != 0):
+        raise RuntimeError("Cannot safely match NVAPI and CUDA devices for writes on multi-GPU hosts")
+
+
+@contextmanager
+def guarded_sweep(args: argparse.Namespace, stock: dict[str, Any]):
+    preflight_worker(args, stock)
+    bridge = NvidiaHardwareBridge(gpu_index=args.gpu_index)
+    if bridge.gpu_count != 1:
+        raise RuntimeError("Expected a single physical NVIDIA GPU before changing clocks")
+    try:
+        bridge.set_voltage_boost_pct(0)
+        if args.max_power_limit:
+            bounds = bridge.get_power_policy_bounds()
+            bridge.set_power_limit_milli_pct(bounds["max_milli_pct"])
+        yield bridge
+    except BaseException:
+        # Includes interruption, failed setters, invalid worker output and watchdog timeouts.
+        restore_stock_from_dict(bridge, stock)
+        raise
 
 
 # ============================================================================
@@ -2161,7 +2171,10 @@ def cmd_apply_vf(args: argparse.Namespace) -> int:
 def cmd_bench(args: argparse.Namespace) -> int:
     backup_path = pathlib.Path(args.backup)
     stock = require_valid_backup(backup_path) if backup_path.exists() else None
+    preflight_worker(args, stock)
     bridge = NvidiaHardwareBridge(gpu_index=args.gpu_index) if stock else None
+    if bridge and bridge.gpu_count != 1:
+        raise RuntimeError("Cannot identify the GPU for benchmark rollback")
     w_args = [
         "--worker-mode",
         "full",
@@ -2176,34 +2189,37 @@ def cmd_bench(args: argparse.Namespace) -> int:
         "--transient-sec",
         str(args.transient_sec),
     ]
-    res = run_supervised_worker(w_args, timeout_sec=args.timeout, bridge=bridge, stock_backup=stock)
+    try:
+        res = run_supervised_worker(w_args, args.timeout)
+    except BaseException:
+        if bridge and stock:
+            restore_stock_from_dict(bridge, stock)
+        raise
+    if not res["ok"] and bridge and stock:
+        restore_stock_from_dict(bridge, stock)
+        res["restored_stock"] = True
     print(json.dumps(res, indent=2))
     return 0 if res.get("ok") else 1
 
 
 def cmd_sweep_vram(args: argparse.Namespace) -> int:
     stock = require_valid_backup(pathlib.Path(args.backup))
-    bridge = NvidiaHardwareBridge(gpu_index=args.gpu_index)
-    bridge.set_voltage_boost_pct(0)
-    if args.max_power_limit:
-        bounds = bridge.get_power_policy_bounds()
-        bridge.set_power_limit_milli_pct(bounds["max_milli_pct"])
-
     steps_mhz = [int(x.strip()) for x in args.steps.split(",") if x.strip()]
+    if not steps_mhz:
+        raise ValueError("No VRAM steps specified")
+    with guarded_sweep(args, stock) as bridge:
+        return sweep_vram(args, bridge, stock, steps_mhz)
+
+
+def sweep_vram(args: argparse.Namespace, bridge: NvidiaHardwareBridge, stock: dict[str, Any], steps_mhz: list[int]) -> int:
     base_core_khz = [int(x) for x in stock["core_khz"]]
     results: list[dict[str, Any]] = []
     best_p2_mhz = 0
     best_gbps = 0.0
 
     for mhz in steps_mhz:
-        try:
-            bridge.set_boost_table(base_core_khz, mhz * 1000)
-            time.sleep(0.30)
-        except Exception as exc:
-            restore_stock_from_dict(bridge, stock)
-            results.append({"offset_mhz": mhz, "ok": False, "reason": f"nvapi_set_failed: {exc}"})
-            break
-
+        bridge.set_boost_table(base_core_khz, mhz * 1000)
+        time.sleep(0.30)
         w_args = [
             "--worker-mode",
             "vram",
@@ -2214,14 +2230,19 @@ def cmd_sweep_vram(args: argparse.Namespace) -> int:
             "--vram-passes",
             str(args.vram_passes),
         ]
-        res = run_supervised_worker(w_args, timeout_sec=args.timeout, bridge=bridge, stock_backup=stock)
+        res = run_supervised_worker(w_args, args.timeout)
         res["offset_mhz"] = mhz
         results.append(res)
 
-        if not res.get("ok"):
+        if not res["ok"]:
+            if not res.get("vram_errors") or not best_gbps:
+                raise RuntimeError("No usable VRAM measurement")
+            restore_stock_from_dict(bridge, stock)
             break
 
         med_gbps = float(res["median_gbps"])
+        if not math.isfinite(med_gbps) or med_gbps <= 0:
+            raise RuntimeError("Invalid VRAM bandwidth measurement")
         # GDDR6X/GDDR7 ECC link-retry bandwidth regression check
         if mhz > 0 and med_gbps < (best_gbps - 1.5):
             res["ok"] = False
@@ -2230,7 +2251,7 @@ def cmd_sweep_vram(args: argparse.Namespace) -> int:
             restore_stock_from_dict(bridge, stock)
             break
 
-        if med_gbps > best_gbps + 1.0 or mhz == 0:
+        if not best_gbps or med_gbps > best_gbps + 1.0 or mhz == 0:
             best_gbps = med_gbps
             best_p2_mhz = mhz
 
@@ -2256,28 +2277,26 @@ def cmd_sweep_vram(args: argparse.Namespace) -> int:
 def cmd_sweep_core(args: argparse.Namespace) -> int:
     stock = require_valid_backup(pathlib.Path(args.backup))
     base_pts = _resolve_base_points(stock, args.defaults_cfg)
-    bridge = NvidiaHardwareBridge(gpu_index=args.gpu_index)
-    bridge.set_voltage_boost_pct(0)
-    if args.max_power_limit:
-        bounds = bridge.get_power_policy_bounds()
-        bridge.set_power_limit_milli_pct(bounds["max_milli_pct"])
+    coarse_steps = range(args.start_mhz, args.max_mhz + 1, 30)
+    if not coarse_steps:
+        raise ValueError("No core steps specified")
+    with guarded_sweep(args, stock) as bridge:
+        return sweep_core(args, bridge, stock, base_pts, coarse_steps)
 
+
+def sweep_core(
+    args: argparse.Namespace, bridge: NvidiaHardwareBridge, stock: dict[str, Any],
+    base_pts: list[tuple[float, float]], coarse_steps: range,
+) -> int:
     mem_khz = int(args.mem_offset_mhz) * 1000
-    coarse_steps = list(range(args.start_mhz, args.max_mhz + 1, 30))
     history: list[dict[str, Any]] = []
     max_passing_mhz = 0
     baseline_score = 0.0
     fracture_observed_mhz: float | None = None
 
     for mhz in coarse_steps:
-        try:
-            bridge.set_boost_table(mhz * 1000, mem_khz)
-            time.sleep(0.35)
-        except Exception as exc:
-            restore_stock_from_dict(bridge, stock)
-            history.append({"offset_mhz": mhz, "ok": False, "reason": f"nvapi_set_failed: {exc}"})
-            break
-
+        bridge.set_boost_table(mhz * 1000, mem_khz)
+        time.sleep(0.35)
         w_args = [
             "--worker-mode",
             "core",
@@ -2288,12 +2307,14 @@ def cmd_sweep_core(args: argparse.Namespace) -> int:
             "--transient-sec",
             str(args.transient_sec),
         ]
-        r = run_supervised_worker(w_args, timeout_sec=args.timeout, bridge=bridge, stock_backup=stock)
+        r = run_supervised_worker(w_args, args.timeout)
         r["offset_mhz"] = mhz
         history.append(r)
 
         if r.get("ok"):
             score = float(r["sustained"]["sustained_score"])
+            if not math.isfinite(score) or score <= 0:
+                raise RuntimeError("Invalid shader measurement")
             if baseline_score == 0.0:
                 baseline_score = score
             elif score < baseline_score * 0.92:
@@ -2303,6 +2324,10 @@ def cmd_sweep_core(args: argparse.Namespace) -> int:
                 break
             max_passing_mhz = mhz
         else:
+            if not baseline_score or not (r.get("sustained", {}).get("shader_errors")
+                                          or r.get("transient", {}).get("transient_errors")):
+                raise RuntimeError("No usable shader measurement")
+            restore_stock_from_dict(bridge, stock)
             tel_max = r.get("sustained", {}).get("telemetry", {}).get("max_core_mhz")
             fracture_observed_mhz = float(tel_max) if tel_max else (base_pts[-1][1] + mhz)
             # Fine +15 MHz bisection after restoring clean baseline
@@ -2311,10 +2336,15 @@ def cmd_sweep_core(args: argparse.Namespace) -> int:
                 time.sleep(1.5)
                 bridge.set_boost_table(mid_mhz * 1000, mem_khz)
                 time.sleep(0.35)
-                r_mid = run_supervised_worker(w_args, timeout_sec=args.timeout, bridge=bridge, stock_backup=stock)
+                r_mid = run_supervised_worker(w_args, args.timeout)
                 r_mid["offset_mhz"] = mid_mhz
                 history.append(r_mid)
-                if r_mid.get("ok"):
+                if not r_mid["ok"]:
+                    restore_stock_from_dict(bridge, stock)
+                else:
+                    mid_score = float(r_mid["sustained"]["sustained_score"])
+                    if not math.isfinite(mid_score) or mid_score < baseline_score * 0.92:
+                        raise RuntimeError("Invalid or regressed intermediate shader measurement")
                     max_passing_mhz = mid_mhz
                     tel_mid = r_mid.get("sustained", {}).get("telemetry", {}).get("max_core_mhz")
                     if tel_mid:
@@ -2369,7 +2399,9 @@ def cmd_sweep_core(args: argparse.Namespace) -> int:
 def run_worker_entrypoint(args: argparse.Namespace) -> int:
     suite = CudaTortureWorker(gpu_index=args.gpu_index)
     try:
-        if args.worker_mode == "vram":
+        if args.worker_mode == "probe":
+            out = {"ok": True, "stage": "probe", "gpu_count": suite.bridge.gpu_count}
+        elif args.worker_mode == "vram":
             vals: list[float] = []
             errs = 0
             tel_last: dict[str, Any] = {}
@@ -2420,6 +2452,64 @@ def run_worker_entrypoint(args: argparse.Namespace) -> int:
 # ============================================================================
 # 100% Offline, Read-Only Self-Test (--self-test)
 # ============================================================================
+def _test_worker_failures(base_points: list[tuple[float, float]]) -> None:
+    from contextlib import redirect_stderr, redirect_stdout
+    from io import StringIO
+    from unittest.mock import Mock, patch
+
+    def reply(**fields: Any) -> subprocess.CompletedProcess:
+        fields.setdefault("ok", True)
+        return subprocess.CompletedProcess([], 0 if fields["ok"] else 2, "RESULT_JSON:" + json.dumps(fields), "")
+
+    stock = {"gpu_index": 0, "core_khz": [0] * CLOCK_BOOST_CORE_POINTS, "mem_p0_khz": 0,
+             "voltage_boost_pct": 0, "power_limit_milli_pct": 100000, "defaults_vf_points": base_points}
+    probe = reply(stage="probe", gpu_count=1)
+    crash = subprocess.CompletedProcess([], 1, "", "cuModuleLoadData failed")
+    malformed = subprocess.CompletedProcess([], 0, "RESULT_JSON:{", "")
+    timeout = subprocess.TimeoutExpired("worker", 25)
+    for command in ("sweep-core", "sweep-vram", "bench"):
+        def simulate(responses: list[Any], expected: int, *flags: str, fail_set: bool = False) -> Mock:
+            out, err = StringIO(), StringIO()
+            with (patch.object(pathlib.Path, "exists", return_value=True),
+                  patch.dict(globals(), require_valid_backup=Mock(return_value=stock), NvidiaHardwareBridge=Mock()),
+                  patch.object(subprocess, "run", side_effect=responses) as run,
+                  patch.object(time, "sleep"), redirect_stdout(out), redirect_stderr(err)):
+                bridge = NvidiaHardwareBridge.return_value
+                bridge.gpu_count = 1
+                if fail_set:
+                    bridge.set_boost_table.side_effect = [RuntimeError("write failed"), None]
+                rc = main([command, *flags])
+                assert rc == expected, (command, rc, out.getvalue(), err.getvalue())
+                assert json.loads(err.getvalue() or out.getvalue())["ok"] is (rc == 0)
+                if responses:
+                    assert "probe" in run.call_args_list[0].args[0]
+                else:
+                    run.assert_not_called()
+                return bridge
+
+        for problem in (crash, malformed, timeout, reply(stage="probe", gpu_count=2)):
+            assert not simulate([problem], 1).method_calls
+        assert not simulate([], 1, "--gpu-index", "1").method_calls
+        for problem in (crash, malformed, timeout):
+            bridge = simulate([probe, problem], 1)
+            # No fine search or final clock writes after the rollback.
+            assert bridge.method_calls[-1].args == (stock["core_khz"], 0, 0)
+            assert bridge.set_boost_table.call_count == (1 if command == "bench" else 2)
+        if command == "bench":
+            assert not simulate([probe, reply()], 0).method_calls
+            continue
+        core = command == "sweep-core"
+        good = reply(sustained={"sustained_score": 100.0}) if core else reply(median_gbps=200)
+        bad = reply(ok=False, sustained={"shader_errors": 1}) if core else reply(ok=False, vram_errors=1)
+        flags = ["--max-mhz", "120"] if core else ["--steps", "0"]
+        assert simulate([probe, bad], 1).set_boost_table.call_count == 2
+        assert simulate([probe], 1, fail_set=True).set_boost_table.call_count == 2
+        assert simulate([probe, good, crash], 1).set_boost_table.call_count == 3
+        bridge = simulate([probe, good], 0, *flags)
+        bridge.set_power_limit_milli_pct.assert_not_called()
+        assert bridge.set_boost_table.call_count == 2
+
+
 def run_self_test() -> int:
     import tempfile
 
@@ -2434,6 +2524,8 @@ def run_self_test() -> int:
         else:
             b_mhz = round(2932.0 + ((v_mv - 1015.0) / 225.0) * 248.0, 2)
         base_points.append((v_mv, b_mhz))
+
+    _test_worker_failures(base_points)
 
     # 2. Verify Guardrail 1: widened P2 -> P0 VRAM guardband (400..1200 MHz for DX12 GPUUploadHeaps GDDR7)
     gb_500 = compute_p0_safe_vram_offset_mhz(3000, 500)
@@ -2696,6 +2788,7 @@ def run_self_test() -> int:
                     "clock_boost_table_9248b_masked_fail_closed_and_read_vf_slot_parity",
                     "diagnose_tdr_nvlddmkm_153_empty_message_xml_and_livekernelevent_141",
                     "inline_ptx_kernels_init_copy_shader",
+                    "preflight_without_writes_and_rollback_on_worker_failure",
                     "nvapi_fan_coolers_1580b_1704b_1452b_and_restore_auto",
                     "universal_json_cli_flag_parity",
                 ],
@@ -2717,7 +2810,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--self-test", action="store_true", help="Run 100%% offline math/struct/PTX unit tests (0 HW writes).")
     p.add_argument("--json", action="store_true", default=True, help="Output structured JSON.")
     p.add_argument("--worker", action="store_true", help="Internal isolated nvcuda.dll PTX stress worker.")
-    p.add_argument("--worker-mode", choices=["full", "vram", "core"], default="full", help=argparse.SUPPRESS)
+    p.add_argument("--worker-mode", choices=["full", "vram", "core", "probe"], default="full", help=argparse.SUPPRESS)
     p.add_argument("--gpu-index", type=int, default=0, help="Physical NVIDIA GPU index (default: 0).")
     p.add_argument("--vram-gib", type=float, default=2.5, help=argparse.SUPPRESS)
     p.add_argument("--vram-passes", type=int, default=24, help=argparse.SUPPRESS)
@@ -2832,7 +2925,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_sv.add_argument("--vram-gib", type=float, default=2.5)
     p_sv.add_argument("--vram-passes", type=int, default=28)
     p_sv.add_argument("--timeout", type=int, default=28, help="Per-step watchdog timeout in seconds (clamped 25..45).")
-    p_sv.add_argument("--max-power-limit", action="store_true", default=True)
+    p_sv.add_argument("--max-power-limit", action="store_true", help="Opt in to the maximum supported power limit.")
     p_sv.add_argument("--out", help="Optional JSON report path.")
     p_sv.add_argument("--json", action="store_true", default=True, help="Output structured JSON.")
 
@@ -2855,7 +2948,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_sc.add_argument("--sustained-sec", type=float, default=4.0)
     p_sc.add_argument("--transient-sec", type=float, default=5.0)
     p_sc.add_argument("--timeout", type=int, default=30, help="Per-step watchdog timeout in seconds (clamped 25..45).")
-    p_sc.add_argument("--max-power-limit", action="store_true", default=True)
+    p_sc.add_argument("--max-power-limit", action="store_true", help="Opt in to the maximum supported power limit.")
     p_sc.add_argument("--out", help="Optional JSON report path.")
     p_sc.add_argument("--json", action="store_true", default=True, help="Output structured JSON.")
 
