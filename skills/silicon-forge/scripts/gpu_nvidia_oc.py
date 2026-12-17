@@ -1400,8 +1400,10 @@ def run_supervised_worker(worker_args: list[str], timeout_sec: int) -> dict[str,
 
 def preflight_worker(args: argparse.Namespace, stock: dict[str, Any] | None) -> dict[str, Any]:
     """Load the real PTX and resolve its entry points before any possible NVAPI write."""
-    if args.gpu_index < 0 or (stock is not None and stock.get("gpu_index") != args.gpu_index):
+    if args.gpu_index < 0:
         raise ValueError("Invalid GPU index or backup from a different GPU index")
+    if stock is not None:
+        _check_backup_gpu_index(stock, args.gpu_index)
     probe = ["--worker-mode", "probe", "--gpu-index", str(args.gpu_index)]
     if args.subcommand in ("sweep-vram", "bench"):
         probe += ["--probe-vram", "--vram-gib", str(args.vram_gib)]
@@ -2565,6 +2567,11 @@ def _test_worker_failures(base_points: list[tuple[float, float]]) -> None:
         for problem in (crash, malformed, timeout, reply(stage="probe", gpu_count=2)):
             assert not simulate([problem], 1).method_calls
         assert not simulate([], 1, "--gpu-index", "1").method_calls
+        with patch.dict(globals(), require_valid_backup=Mock(return_value={**stock, "gpu_index": False})):
+            out_b, err_b = StringIO(), StringIO()
+            with patch.object(pathlib.Path, "exists", return_value=True), patch.object(subprocess, "run") as run_b, redirect_stdout(out_b), redirect_stderr(err_b):
+                assert main([command]) == 1
+                run_b.assert_not_called()
         for problem in (crash, malformed, timeout):
             bridge = simulate([probe, problem], 1)
             # No fine search or final clock writes after the rollback.
