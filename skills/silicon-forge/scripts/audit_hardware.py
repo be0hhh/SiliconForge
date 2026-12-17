@@ -2712,24 +2712,6 @@ def format_human_summary(report: Dict[str, Any]) -> str:
 
 
 class _AuditHardwareSelfTests(unittest.TestCase):
-    def test_steam_occt_discovery(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="sf_occt_") as tmp:
-            drive = Path(tmp)
-            common = drive / "Steam" / "steamapps" / "common"
-            (common / "Other").mkdir(parents=True)
-            (common / "Other" / "OCCT.exe").touch()
-            direct = common / "OCCT" / "OCCT.exe"
-            direct.mkdir(parents=True)
-            self.assertIsNone(_find_steam_occt([drive]))
-            direct.rmdir()
-            # Leave earlier fixtures in place to verify deterministic precedence.
-            for base in (drive / "Program Files" / "Steam", drive / "Program Files (x86)" / "Steam",
-                         drive / "SteamLibrary", drive / "Steam"):
-                exe = base / "steamapps" / "common" / "OCCT" / "OCCT.exe"
-                exe.parent.mkdir(parents=True, exist_ok=True)
-                exe.touch()
-                self.assertEqual(_find_steam_occt([drive]), str(exe))
-
     def test_dual_ccd_x3d_classification_and_smt(self) -> None:
         res = classify_cpu_topology(
             "AMD Ryzen 9 7950X3D 16-Core Processor",
@@ -2821,6 +2803,24 @@ class _AuditHardwareSelfTests(unittest.TestCase):
         )
         self.assertEqual(mono["classification"], "intel_monolithic")
         self.assertTrue(mono["smt_intact"])
+
+    def test_steam_occt_discovery(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="sf_occt_") as tmp:
+            drive = Path(tmp)
+            common = drive / "Steam" / "steamapps" / "common"
+            (common / "Other").mkdir(parents=True)
+            (common / "Other" / "OCCT.exe").touch()
+            direct = common / "OCCT" / "OCCT.exe"
+            direct.mkdir(parents=True)
+            self.assertIsNone(_find_steam_occt([drive]))
+            direct.rmdir()
+            # Leave earlier fixtures in place to verify deterministic precedence.
+            for base in (drive / "Program Files" / "Steam", drive / "Program Files (x86)" / "Steam",
+                         drive / "SteamLibrary", drive / "Steam"):
+                exe = base / "steamapps" / "common" / "OCCT" / "OCCT.exe"
+                exe.parent.mkdir(parents=True, exist_ok=True)
+                exe.touch()
+                self.assertEqual(_find_steam_occt([drive]), str(exe))
 
     def test_split_boot_refclk_lock(self) -> None:
         locked = evaluate_split_boot_lock(0, "SATA", 2, "NVMe")

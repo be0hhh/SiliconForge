@@ -1320,23 +1320,6 @@ def cmd_check_whea(_args: argparse.Namespace) -> int:
 def run_self_test() -> int:
     import tempfile
 
-    with tempfile.TemporaryDirectory(prefix="sf_occt_") as tmp:
-        drive = pathlib.Path(tmp)
-        common = drive / "Steam" / "steamapps" / "common"
-        (common / "Other").mkdir(parents=True)
-        (common / "Other" / "OCCT.exe").touch()
-        direct = common / "OCCT" / "OCCT.exe"
-        direct.mkdir(parents=True)
-        assert _find_steam_occt([drive]) is None
-        direct.rmdir()
-        # Leave earlier fixtures in place to verify deterministic precedence.
-        for base in (drive / "Program Files" / "Steam", drive / "Program Files (x86)" / "Steam",
-                     drive / "SteamLibrary", drive / "Steam"):
-            exe = base / "steamapps" / "common" / "OCCT" / "OCCT.exe"
-            exe.parent.mkdir(parents=True, exist_ok=True)
-            exe.touch()
-            assert _find_steam_occt([drive]) == str(exe)
-
     # 1. Verify RAM sizing math: clamp(floor(FreeRAM * 0.80), 16, 46)
     s_norm = compute_ycruncher_alloc_gib(50.2)
     assert s_norm["allocated_gib"] == 40 and not s_norm["low_free_ram_warning"]
@@ -1401,6 +1384,23 @@ def run_self_test() -> int:
     assert gvr0["TestType"] == "Vram" and gvr0["Duration"] == "00:15:00"
     assert gvr0["VramConfig"]["MemoryInPercent"] == 90
     assert "CombinedConfig" not in gvr0
+
+    with tempfile.TemporaryDirectory(prefix="sf_occt_") as tmp:
+        drive = pathlib.Path(tmp)
+        common = drive / "Steam" / "steamapps" / "common"
+        (common / "Other").mkdir(parents=True)
+        (common / "Other" / "OCCT.exe").touch()
+        direct = common / "OCCT" / "OCCT.exe"
+        direct.mkdir(parents=True)
+        assert _find_steam_occt([drive]) is None
+        direct.rmdir()
+        # Leave earlier fixtures in place to verify deterministic precedence.
+        for base in (drive / "Program Files" / "Steam", drive / "Program Files (x86)" / "Steam",
+                     drive / "SteamLibrary", drive / "Steam"):
+            exe = base / "steamapps" / "common" / "OCCT" / "OCCT.exe"
+            exe.parent.mkdir(parents=True, exist_ok=True)
+            exe.touch()
+            assert _find_steam_occt([drive]) == str(exe)
 
     # 3. Verify synthetic OCCT crash JSON parsing across soft errors, handoff errors, and Kernel-Power 41 hard reset
     synth_occt_crash = {
@@ -1556,10 +1556,10 @@ def run_self_test() -> int:
                 "self_test": "PASSED",
                 "system_mutations": 0,
                 "verified": [
-                    "steam_occt_discovery",
                     "ycruncher_ram_sizing_clamp_16_46_gib",
                     "occt_17_3state_coreconfigs_state0_exclusion_cycle_and_all_active",
                     "occt_gpu_3d_adaptive_vram_combined_builder",
+                    "steam_occt_discovery",
                     "occt_crash_json_parser_sustained_handoff_kp41",
                     "ycruncher_log_parser_errors_and_fftv4_speed_regression",
                     "ycruncher_bench_cmd_binaries_worker_affinity_no_pf_none_no_nw",
