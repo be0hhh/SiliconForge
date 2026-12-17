@@ -701,7 +701,8 @@ function Get-LiveSystemContext {
     $hasWslDev = $wslCfg -or ($wslSvc -and $wslSvc.Status -eq 'Running') -or ($null -ne $dockerSvc)
 
     $vgkDrv    = Get-CimInstance Win32_SystemDriver -Filter "Name='vgk'" -ErrorAction SilentlyContinue
-    $hvciLock  = ($null -ne $vgkDrv)
+    $faceitDrv = Get-CimInstance Win32_SystemDriver -Filter "Name LIKE '%FACEIT%'" -ErrorAction SilentlyContinue | Select-Object -First 1
+    $hvciLock  = ($null -ne $vgkDrv) -or ($null -ne $faceitDrv)
 
     $dg = Get-CimInstance -Namespace root\Microsoft\Windows\DeviceGuard -ClassName Win32_DeviceGuard -ErrorAction SilentlyContinue
     $hvciRun = $false
@@ -749,7 +750,8 @@ function Get-LiveSystemContext {
         IsDesktop         = $isDesktop
         BootIsHdd         = $bootIsHdd
         HasWslOrDocker    = $hasWslDev
-        VanguardPresent   = $hvciLock
+        VanguardPresent   = ($null -ne $vgkDrv)
+        FaceitPresent     = ($null -ne $faceitDrv)
         HvciLocked        = $hvciLock
         HvciRunning       = $hvciRun
         SamsungRapid      = $rapidActive
@@ -764,7 +766,7 @@ function Get-LiveSystemContext {
 function Select-AutoProfile {
     param([pscustomobject]$Ctx)
     if ($Ctx.HasWslOrDocker) { return 'HybridDevGaming' }
-    if ($Ctx.VanguardPresent -or $Ctx.WirelessCount -gt 0) { return 'CompetitiveGaming' }
+    if ($Ctx.VanguardPresent -or $Ctx.FaceitPresent -or $Ctx.WirelessCount -gt 0) { return 'CompetitiveGaming' }
     return 'QuietWorkstation'
 }
 
@@ -1242,7 +1244,7 @@ function Build-OptimizationPlan {
     if ($Ctx.HvciLocked) {
         $skipped.Add([pscustomobject]@{
             Item   = 'VBS / HVCI (Memory Integrity) Modification'
-            Reason = 'Riot Vanguard (vgk.sys) detected -> hvci_locked=true. Disabling VBS/HVCI causes VAN: RESTRICTION blocks on Windows 11.'
+            Reason = 'Vanguard or FACEIT driver detected. Preserve VBS/HVCI settings; driver presence does not establish anti-cheat readiness.'
         })
     }
 
@@ -2364,6 +2366,7 @@ if ($Mode -eq 'GenerateModeSwitcher') {
         [pscustomobject]@{
             mode          = 'GenerateModeSwitcher'
             switcher_path = $switcherPath
+            faceit_driver = $liveCtx.FaceitPresent
             hvci_locked   = $liveCtx.HvciLocked
             cpu_class     = $liveCtx.CpuClass
         } | ConvertTo-Json -Depth 5
@@ -2392,7 +2395,7 @@ if ($Mode -eq 'DryRun') {
     Write-Host '================================================================================' -ForegroundColor Cyan
     Write-Host ("  CPU Architecture : {0} [{1}] ({2}C/{3}T, SMT Intact={4})" -f $liveCtx.CpuName, $liveCtx.CpuClass, $liveCtx.Cores, $liveCtx.Logical, $liveCtx.SmtIntact)
     Write-Host ("  Memory & Chassis : {0} GB RAM | Desktop AC={1} | Boot HDD={2} | Bluetooth={3}" -f $liveCtx.RamGB, $liveCtx.IsDesktop, $liveCtx.BootIsHdd, $liveCtx.BluetoothPresent)
-    Write-Host ("  Active Workloads : WSL2/Docker={0} | Riot Vanguard={1} (hvci_locked={2}) | Wireless/8K HID={3}" -f $liveCtx.HasWslOrDocker, $liveCtx.VanguardPresent, $liveCtx.HvciLocked, $liveCtx.WirelessCount)
+    Write-Host ("  Active Workloads : WSL2/Docker={0} | Riot Vanguard={1} | FACEIT driver={4} | hvci_locked={2} | Wireless/8K HID={3}" -f $liveCtx.HasWslOrDocker, $liveCtx.VanguardPresent, $liveCtx.HvciLocked, $liveCtx.WirelessCount, $liveCtx.FaceitPresent)
     Write-Host ("  Selected Profile : {0} | NicItrMode={1} | DisableUnusedGpuHda={2} | Elevated={3}" -f $planObj.Profile, $planObj.NicItrMode, $planObj.DisableUnusedHda, $liveCtx.IsAdmin)
     Write-Host '--------------------------------------------------------------------------------' -ForegroundColor DarkGray
 

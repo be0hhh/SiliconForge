@@ -117,7 +117,7 @@ In Windows 10/11, the kernel `Memory Compression` (`MemCompression`) store is ma
 
 ## 6. Riot Vanguard, VBS/HVCI, HAGS `D3DKMT` & Boot Diagnostics
 
-1. **VBS / HVCI 3-Case Rule**: When Riot Vanguard (`vgk.sys`) is installed (`hvci_locked: true`), **never disable VBS or HVCI** (`VAN: RESTRICTION`). When WSL2/Docker is active without Vanguard, keep Hypervisor ON and treat HVCI strictly as an explicit user choice.
+1. **VBS / HVCI 3-Case Rule**: When Riot Vanguard (`vgk.sys`) is installed (`hvci_locked: true`), **never disable VBS or HVCI** (`VAN: RESTRICTION`). When a FACEIT driver is present (including stopped), also preserve VBS/HVCI. `hvci_locked` is a preservation policy, **not** a measurement of whether HVCI is running. Do not equate driver inventory with anti-cheat readiness: confirm the applicable vendor requirements, then verify the actual client launch in the same Windows boot configuration as WSL2. If they conflict, stop rather than disabling protection. When WSL2/Docker is active without either driver, keep Hypervisor ON and treat HVCI strictly as an explicit user choice.
 2. **True Kernel HAGS (`D3DKMTQueryAdapterInfo`)**: Clean Windows 11 installs enable HAGS (required for DLSS 3/4 Frame Generation) without creating `GraphicsDrivers\HwSchMode`; `audit_hardware.py` queries `gdi32!D3DKMTQueryAdapterInfo(KMTQAITYPE_WDDM_2_7_CAPS = 70)`.
 3. **`Win32_PnPEntity` `Code 22`**: `ConfigManagerErrorCode == 22` means intentionally disabled by user — never misdiagnose `Code 22` virtual/unused devices as driver corruption.
 
