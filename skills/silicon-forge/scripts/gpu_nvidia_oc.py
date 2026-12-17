@@ -174,11 +174,14 @@ def compute_p0_safe_vram_offset_mhz(cuda_p2_ceiling_mhz: int, guardband_mhz: int
 def decode_afterburner_vf_blob(hex_str: str) -> list[tuple[float, float, float]]:
     """Decodes MSI Afterburner 3224-byte VFCurve hex blob into 127 (v_mv, base_mhz, delta_mhz) triples."""
     raw = bytes.fromhex(hex_str.strip())
-    if len(raw) < 12 + CLOCK_BOOST_CORE_POINTS * 12:
-        raise ValueError(f"VFCurve blob too short: {len(raw)} bytes")
-    ver, count, _ = struct.unpack_from("<3I", raw, 0)
-    if ver != 0x00020000 or count < CLOCK_BOOST_CORE_POINTS:
+    if len(raw) != 3224:
+        raise ValueError(f"Expected a 3224-byte VFCurve, got {len(raw)} bytes")
+    ver, count, pad = struct.unpack_from("<3I", raw, 0)
+    # Never report slot parity after silently comparing only a prefix.
+    if ver != 0x00020000 or count != CLOCK_BOOST_CORE_POINTS:
         raise ValueError(f"Unexpected VFCurve header: ver=0x{ver:08X}, count={count}")
+    if pad or any(raw[12 + count * 12 :]):
+        raise ValueError("Read-only VFCurve: non-zero reserved bytes")
     pts: list[tuple[float, float, float]] = []
     for i in range(CLOCK_BOOST_CORE_POINTS):
         v_mv, base_mhz, delta_mhz = struct.unpack_from("<3f", raw, 12 + i * 12)
@@ -207,37 +210,17 @@ def discover_nvidia_afterburner_cfg(
     profiles_dir: pathlib.Path | None = None,
     explicit_cfg: pathlib.Path | None = None,
 ) -> pathlib.Path | None:
-    """
-    Locates the active discrete NVIDIA VEN_10DE*.cfg profile (excluding VEN_0000/DEV_0000
-    placeholders and .bak backups, preferring discrete PCIe BUS_1+ profiles with valid
-    [Defaults].VFCurve and largest profile size).
+    """Use an explicit configuration or one unambiguous NVIDIA candidate.
+
+    Filtering by decodability first could silently substitute a stale 127-point
+    file for an active 128-point GPU. Never infer identity from size or bus rank.
     """
     if explicit_cfg is not None:
-        return explicit_cfg if explicit_cfg.exists() else None
+        return explicit_cfg if explicit_cfg.is_file() else None
     pdir = profiles_dir if profiles_dir is not None else DEFAULT_AB_PROFILES_DIR
-    if not pdir.exists():
-        return None
-    scored: list[tuple[tuple[int, int, int], pathlib.Path]] = []
-    for cand in sorted(pdir.glob("VEN_10DE*.cfg")):
-        uname = cand.name.upper()
-        if uname.startswith("VEN_0000") or "DEV_0000" in uname or ".BAK" in uname:
-            continue
-        try:
-            sz = cand.stat().st_size
-            pts = load_defaults_vf_points_from_cfg(cand)
-            has_vf = 1 if (len(pts) == CLOCK_BOOST_CORE_POINTS and pts[0][0] > 0) else 0
-        except Exception:
-            sz = cand.stat().st_size if cand.exists() else 0
-            has_vf = 0
-        m_bus = re.search(r"&BUS_(\d+)&", uname)
-        bus_num = int(m_bus.group(1)) if m_bus else -1
-        discrete_bus = 1 if bus_num >= 1 else 0
-        if has_vf:
-            scored.append(((has_vf, discrete_bus, sz), cand))
-    if not scored:
-        return None
-    scored.sort(key=lambda item: item[0], reverse=True)
-    return scored[0][1]
+    candidates = [p for p in pdir.glob("VEN_10DE*.cfg") if p.is_file()
+                  and "DEV_0000" not in p.name.upper() and ".BAK" not in p.name.upper()]
+    return candidates[0] if len(candidates) == 1 else None
 
 
 def discover_afterburner_defaults_points(
@@ -1846,7 +1829,7 @@ def cmd_read_vf(args: argparse.Namespace) -> int:
     if args.verify_slot:
         if ab_cfg is None:
             raise RuntimeError(
-                f"Cannot verify slot {args.verify_slot!r}: no discrete VEN_10DE*.cfg found in {profiles_dir}"
+                f"Cannot verify slot {args.verify_slot!r}: no unique NVIDIA profile in {profiles_dir}; supply --defaults-cfg"
             )
         slot_verif = verify_boost_table_against_slot(
             bt_info,
@@ -2560,6 +2543,30 @@ def run_self_test() -> int:
         assert disc_cfg == dgpu_cfg
         verif_ok = verify_boost_table_against_slot(unpacked, dgpu_cfg, "3")
         assert verif_ok["slot_parity_ok"] is True and verif_ok["max_core_abs_diff_mhz"] <= 0.01
+
+        stale = pdir / "VEN_10DE&DEV_1111&BUS_2&DEV_0.cfg"
+        stale.write_bytes(dgpu_cfg.read_bytes())
+        extended = bytearray.fromhex(p3_blob)
+        struct.pack_into("<I", extended, 4, 128)
+        struct.pack_into("<3f", extended, 12 + 127 * 12, 1250.0, 3200.0, 1.0)
+        dgpu_cfg.write_text(f"[Profile3]\r\nVFCurve={extended.hex()}\r\n", encoding="latin1")
+        assert discover_nvidia_afterburner_cfg(pdir) is None
+        assert discover_nvidia_afterburner_cfg(pdir, stale) == stale
+        for offset in (8, -1):
+            reserved = bytearray.fromhex(p3_blob)
+            reserved[offset] = 1
+            try:
+                decode_afterburner_vf_blob(reserved.hex())
+            except ValueError as exc:
+                assert "reserved bytes" in str(exc)
+            else:
+                raise AssertionError("Opaque profile accepted")
+        try:
+            verify_boost_table_against_slot(unpacked, dgpu_cfg, "3")
+        except ValueError as exc:
+            assert "count=128" in str(exc)
+        else:
+            raise AssertionError("Unsupported slot must not be verified using its first 127 points")
 
     # 7. Verify diagnose-tdr XML empty-Message parser (nvlddmkm 153 + LiveKernelEvent 141) & crash-bin pinpointing
     synth_nv153_xml = (
