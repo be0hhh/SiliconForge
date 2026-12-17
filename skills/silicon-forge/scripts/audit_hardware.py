@@ -499,7 +499,7 @@ def evaluate_split_boot_lock(
 def memory_profile_evidence(memory: Dict[str, Any]) -> Dict[str, Any]:
     """SMBIOS rates describe modules, not whether firmware applied an XMP/EXPO profile."""
     modules = memory.get("modules") or []
-    rates = sorted({m["configured_speed_mts"] for m in modules if m.get("configured_speed_mts", 0) > 0})
+    rates = sorted({int(m["configured_speed_mts"]) for m in modules if (m.get("configured_speed_mts") or 0) > 0})
     types = {m.get("smbios_memory_type") for m in modules}
     generation = {26: "DDR4", 34: "DDR5"}.get(next(iter(types))) if len(types) == 1 else None
     return {
@@ -2882,6 +2882,8 @@ class _AuditHardwareSelfTests(unittest.TestCase):
         self.assertEqual(evidence["configured_rates_mts"], [2133, 3200])
         self.assertTrue(evidence["multiple_configured_rates"])
         self.assertEqual(memory_profile_evidence({})["configured_rates_mts"], [])
+        self.assertIsNone(memory_profile_evidence({"modules": [ddr4, ddr5]})["memory_generation"])
+        self.assertEqual(memory_profile_evidence({"modules": [{"configured_speed_mts": None}]})["configured_rates_mts"], [])
 
     def test_memory_carveout_and_ssd_space(self) -> None:
         mem_stolen = evaluate_memory_carveout(64.0, 61.8, has_discrete_gpu=True, has_igpu_adapter=True)
