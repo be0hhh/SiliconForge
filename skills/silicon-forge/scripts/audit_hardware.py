@@ -2056,7 +2056,7 @@ $out | ConvertTo-Json -Depth 9 -Compress
 def _run_powershell_probe(timeout_sec: int = 25) -> Dict[str, Any]:
     """Execute the single read-only PowerShell batch query with strict timeout and fallback."""
     if sys.platform != "win32":
-        return {}
+        return {"probe_error": "Windows Python required. From WSL run python.exe with the Windows path to audit_hardware.py (wslpath -w)."}
     pwsh = shutil.which("powershell.exe") or shutil.which("pwsh.exe") or "powershell.exe"
     try:
         proc = subprocess.run(
@@ -2069,6 +2069,8 @@ def _run_powershell_probe(timeout_sec: int = 25) -> Dict[str, Any]:
             timeout=timeout_sec,
             check=False,
         )
+        if proc.returncode != 0:
+            return {"probe_error": f"powershell_exit_{proc.returncode}"}
         stdout = (proc.stdout or "").strip()
         if not stdout:
             return {"probe_error": f"empty_stdout_rc_{proc.returncode}"}
@@ -2331,12 +2333,21 @@ def query_skill_update_status(
     }
 
 
-def collect_hardware_audit() -> Dict[str, Any]:
+def collect_hardware_audit(*, check_updates: bool = True) -> Dict[str, Any]:
     """Run full read-only hardware, topology & workload audit."""
     ps_data = _run_powershell_probe()
+    if not isinstance(ps_data, dict):
+        raise RuntimeError("Invalid PowerShell probe response")
+    if "probe_error" in ps_data:
+        raise RuntimeError(ps_data["probe_error"])
+    for section, key in (("os", "build"), ("cpu", "name"), ("cpu", "cores"), ("cpu", "logical_processors")):
+        if not isinstance(ps_data.get(section), dict) or not ps_data[section].get(key):
+            raise RuntimeError(f"Incomplete Windows probe: missing {section}.{key}")
     hags_info = query_d3dkmt_hags()
     isa_xstate = query_cpu_isa_xstate()
-    skill_update = query_skill_update_status(timeout_sec=2.0)
+    skill_update = query_skill_update_status(timeout_sec=2.0) if check_updates else {
+        "current_version": SCHEMA_VERSION, "policy": "off", "skipped": True,
+    }
 
     cpu_raw = ps_data.get("cpu", {}) if isinstance(ps_data, dict) else {}
     ev55 = cpu_raw.get("cppc_event55", {}) if isinstance(cpu_raw, dict) else {}
@@ -2615,8 +2626,6 @@ def collect_hardware_audit() -> Dict[str, Any]:
             "suggested_profile": suggested_profile,
         },
     }
-    if "probe_error" in ps_data:
-        report["probe_error"] = ps_data["probe_error"]
     return report
 
 
@@ -2737,6 +2746,40 @@ class _AuditHardwareSelfTests(unittest.TestCase):
             distinct_efficiency_classes=[0],
         )
         self.assertEqual(r_res["classification"], "symmetric_ryzen")
+
+    def test_missing_windows_data_stops_before_classification(self) -> None:
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from unittest.mock import patch
+
+        out = StringIO()
+        with patch.object(sys, "platform", "linux"), redirect_stdout(out), patch.object(subprocess, "run") as run:
+            self.assertNotEqual(main(["--json", "--skip-update-check"]), 0)
+            run.assert_not_called()
+        error = json.loads(out.getvalue())
+        self.assertIn("Windows Python", error["probe_error"])
+        self.assertNotIn("summary_flags", error)
+        for data in (None, {}, {"probe_error": "timeout"}, {"os": {"build": "1"}, "cpu": {}}):
+            with patch.dict(globals(), _run_powershell_probe=lambda: data):
+                with self.assertRaises(RuntimeError):
+                    collect_hardware_audit(check_updates=False)
+
+    def test_probe_exit_and_update_opt_out(self) -> None:
+        from unittest.mock import Mock, patch
+
+        failed = subprocess.CompletedProcess([], 1, stdout='{"cpu":{}}')
+        with (patch.object(sys, "platform", "win32"), patch.object(shutil, "which", return_value="powershell.exe"),
+              patch.object(subprocess, "run", return_value=failed)):
+            self.assertEqual(_run_powershell_probe(), {"probe_error": "powershell_exit_1"})
+
+        fixture = {"os": {"build": "1"}, "cpu": {"name": "fixture", "cores": 4, "logical_processors": 8}}
+        update = Mock()
+        with patch.dict(globals(), _run_powershell_probe=lambda: fixture, query_skill_update_status=update,
+                        query_d3dkmt_hags=dict, query_cpu_isa_xstate=dict, _query_nvidia_smi=dict,
+                        _discover_tools=dict, _read_wslconfig_summary=dict, evaluate_discord_audio_posture=lambda **kw: {}):
+            report = collect_hardware_audit(check_updates=False)
+        update.assert_not_called()
+        self.assertTrue(report["skill_update"]["skipped"])
 
     def test_intel_hybrid_vs_monolithic(self) -> None:
         hyb = classify_cpu_topology(
@@ -3360,6 +3403,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Run offline deterministic unit tests and exit.",
     )
+    parser.add_argument("--skip-update-check", action="store_true", help="Skip the optional release lookup and its cache.")
     return parser
 
 
@@ -3370,7 +3414,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.self_test:
         return run_self_tests()
 
-    report = collect_hardware_audit()
+    try:
+        report = collect_hardware_audit(check_updates=not args.skip_update_check)
+    except RuntimeError as exc:
+        if args.json:
+            print(json.dumps({"ok": False, "probe_error": str(exc)}))
+        else:
+            print(f"Audit unavailable: {exc}", file=sys.stderr)
+        return 1
     if args.json:
         indent = 2 if args.pretty else 2
         sys.stdout.write(json.dumps(report, indent=indent, ensure_ascii=False) + "\n")
