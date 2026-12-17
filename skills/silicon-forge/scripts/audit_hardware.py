@@ -1776,7 +1776,7 @@ $out.workloads = [ordered]@{
     anti_cheat            = [ordered]@{
         riot_vanguard_present = ($null -ne $vgk)
         riot_vanguard_state   = if ($vgk) { "$($vgk.State) ($($vgk.StartMode))" } else { 'NotInstalled' }
-        hvci_locked           = ($null -ne $vgk)
+        hvci_locked           = ($null -ne $vgk) -or ($null -ne $faceit)
         easy_anti_cheat       = if ($eac) { "$($eac.State)" } else { 'NotDetected' }
         battleye              = if ($be) { "$($be.State)" } else { 'NotDetected' }
         faceit                = if ($faceit) { "$($faceit.State)" } else { 'NotDetected' }
@@ -2056,7 +2056,7 @@ $out | ConvertTo-Json -Depth 9 -Compress
 def _run_powershell_probe(timeout_sec: int = 25) -> Dict[str, Any]:
     """Execute the single read-only PowerShell batch query with strict timeout and fallback."""
     if sys.platform != "win32":
-        return {}
+        return {"probe_error": "Windows Python required. From WSL run python.exe with the Windows path to audit_hardware.py (wslpath -w)."}
     pwsh = shutil.which("powershell.exe") or shutil.which("pwsh.exe") or "powershell.exe"
     try:
         proc = subprocess.run(
@@ -2069,6 +2069,8 @@ def _run_powershell_probe(timeout_sec: int = 25) -> Dict[str, Any]:
             timeout=timeout_sec,
             check=False,
         )
+        if proc.returncode != 0:
+            return {"probe_error": f"powershell_exit_{proc.returncode}"}
         stdout = (proc.stdout or "").strip()
         if not stdout:
             return {"probe_error": f"empty_stdout_rc_{proc.returncode}"}
@@ -2295,6 +2297,14 @@ def _discover_tools() -> Dict[str, Dict[str, Any]]:
     return discovered
 
 
+def has_kernel_anti_cheat(info: Dict[str, Any]) -> bool:
+    """Driver inventory is a reason to preserve security, not proof a game can launch."""
+    return bool(info.get("riot_vanguard_present")) or any(
+        info.get(key) not in (None, "", "NotDetected", "NotInstalled")
+        for key in ("easy_anti_cheat", "battleye", "faceit")
+    )
+
+
 def query_skill_update_status(
     timeout_sec: float = 2.0,
     *,
@@ -2331,12 +2341,21 @@ def query_skill_update_status(
     }
 
 
-def collect_hardware_audit() -> Dict[str, Any]:
+def collect_hardware_audit(*, check_updates: bool = True) -> Dict[str, Any]:
     """Run full read-only hardware, topology & workload audit."""
     ps_data = _run_powershell_probe()
+    if not isinstance(ps_data, dict):
+        raise RuntimeError("Invalid PowerShell probe response")
+    if "probe_error" in ps_data:
+        raise RuntimeError(ps_data["probe_error"])
+    for section, key in (("os", "build"), ("cpu", "name"), ("cpu", "cores"), ("cpu", "logical_processors")):
+        if not isinstance(ps_data.get(section), dict) or not ps_data[section].get(key):
+            raise RuntimeError(f"Incomplete Windows probe: missing {section}.{key}")
     hags_info = query_d3dkmt_hags()
     isa_xstate = query_cpu_isa_xstate()
-    skill_update = query_skill_update_status(timeout_sec=2.0)
+    skill_update = query_skill_update_status(timeout_sec=2.0) if check_updates else {
+        "current_version": SCHEMA_VERSION, "policy": "off", "skipped": True,
+    }
 
     cpu_raw = ps_data.get("cpu", {}) if isinstance(ps_data, dict) else {}
     ev55 = cpu_raw.get("cppc_event55", {}) if isinstance(cpu_raw, dict) else {}
@@ -2497,11 +2516,7 @@ def collect_hardware_audit() -> Dict[str, Any]:
         cpu_section["topology_warnings"].append(str(launcher_gap_eval["warning"]))
 
     ac_info = workloads_section.get("anti_cheat", {}) if isinstance(workloads_section.get("anti_cheat"), dict) else {}
-    has_kernel_ac = bool(
-        ac_info.get("riot_vanguard_present")
-        or ac_info.get("easy_anti_cheat") not in (None, "", "NotDetected")
-        or ac_info.get("battleye") not in (None, "", "NotDetected")
-    )
+    has_kernel_ac = has_kernel_anti_cheat(ac_info)
     if cpu_class_str == "dual_ccd_x3d" and workloads_raw["user_mode_affinity_tools"] and has_kernel_ac:
         cpu_section["topology_warnings"].append(
             f"User-mode affinity poller(s) [{', '.join(workloads_raw['user_mode_affinity_tools'])}] active alongside kernel anti-cheat: "
@@ -2551,18 +2566,12 @@ def collect_hardware_audit() -> Dict[str, Any]:
     )
 
     # Recommend default profile heuristically for Phase 1 interview
-    anti_cheat = workloads_section.get("anti_cheat", {})
     has_dev = (
         workloads_section.get("wslconfig", {}).get("exists")
         or workloads_section.get("wsl2_vmmem_running")
         or workloads_section.get("docker_installed")
     )
-    has_gaming = bool(
-        anti_cheat.get("riot_vanguard_present")
-        or anti_cheat.get("easy_anti_cheat") != "NotDetected"
-        or anti_cheat.get("battleye") != "NotDetected"
-        or has_dgpu
-    )
+    has_gaming = has_kernel_ac or has_dgpu
     if has_dev and has_gaming:
         suggested_profile = "HybridDevGaming"
     elif has_gaming:
@@ -2594,7 +2603,7 @@ def collect_hardware_audit() -> Dict[str, Any]:
             "x3d_launcher_shipping_kgl_gap_count": int(launcher_gap_eval.get("unregistered_count", 0)),
             "orphan_nb_azalia_present": bool(board_section.get("orphan_nb_azalia_present")),
             "pcie_refclk_locked": board_section.get("pcie_refclk_locked"),
-            "hvci_locked": bool(anti_cheat.get("hvci_locked")),
+            "hvci_locked": bool(ac_info.get("hvci_locked")),
             "hags_active": bool(hags_info.get("hw_sch_enabled")),
             "any_ssd_low_space": storage_section.get("any_low_space_drive"),
             "rsc_enabled": bool(network_section.get("rsc_enabled")),
@@ -2615,8 +2624,6 @@ def collect_hardware_audit() -> Dict[str, Any]:
             "suggested_profile": suggested_profile,
         },
     }
-    if "probe_error" in ps_data:
-        report["probe_error"] = ps_data["probe_error"]
     return report
 
 
@@ -2667,7 +2674,7 @@ def format_human_summary(report: Dict[str, Any]) -> str:
             f"Network    : TCPv4 Retrans={tcp4.get('retransmit_percent')}% ({tcp4.get('status')}) | RSC={g_net.get('rsc')} | RSS={g_net.get('rss')} | PCF={g_net.get('packet_coalescing_filter')} | AutoTune={g_net.get('autotuning_level')} | NICReady={net.get('nic_low_latency_ready')} | ActiveVPNs={net.get('active_vpn_count')}",
             f"OS Hygiene : FTH_Enabled={anti_a.get('fth_enabled')} (ShimmedApps={len(anti_a.get('fth_shimmed_apps', []))}) | Hiberboot={report.get('os', {}).get('hiberboot_enabled')} | WU_ExcludeDrivers={report.get('os', {}).get('wu_exclude_drivers_policy')}",
             f"Workloads  : WSL2={wl.get('wsl2_service')} (vmmem={wl.get('wsl2_vmmem_running')}, net={wl.get('wslconfig', {}).get('networking_mode')}) | Docker={wl.get('docker_installed')} | VBS={wl.get('vbs_running')} | HVCI={wl.get('hvci_running')}",
-            f"Anti-Cheat : Vanguard={ac.get('riot_vanguard_present')} (hvci_locked={ac.get('hvci_locked')}) | EAC={ac.get('easy_anti_cheat')} | BattlEye={ac.get('battleye')}",
+            f"Anti-Cheat : Vanguard={ac.get('riot_vanguard_present')} (hvci_locked={ac.get('hvci_locked')}) | EAC={ac.get('easy_anti_cheat')} | BattlEye={ac.get('battleye')} | FACEIT driver={ac.get('faceit', 'Unknown')}",
             f"AMD Probe  : ZenStates-Core={amd_t.get('zenstates_core_dll_found')} | PawnIO={amd_t.get('pawnio_installed')} ({amd_t.get('pawnio_state')}) | Capable={amd_t.get('zenstates_pawnio_capable')} | SMUReadyInShell={amd_t.get('smu_ready_in_current_shell')}{elev_hint}",
             f"Tools      : " + ", ".join(f"{k}={'OK' if v.get('installed') else 'Missing'}" for k, v in tools.items()),
             f"Suggested  : Profile={flags.get('suggested_profile')}",
@@ -2683,6 +2690,25 @@ def format_human_summary(report: Dict[str, Any]) -> str:
 
 
 class _AuditHardwareSelfTests(unittest.TestCase):
+    def test_faceit_inventory_and_missing_anti_cheat_fields(self) -> None:
+        from unittest.mock import patch
+
+        for key in ("faceit", "battleye", "easy_anti_cheat"):
+            self.assertTrue(has_kernel_anti_cheat({key: "Running"}))
+            self.assertFalse(has_kernel_anti_cheat({key: "NotDetected"}))
+        self.assertTrue(has_kernel_anti_cheat({"riot_vanguard_present": True}))
+        for state, profile in ((None, "QuietWorkstation"), ("Stopped", "CompetitiveGaming")):
+            ac = {"faceit": state, "hvci_locked": bool(state)} if state else {}
+            data = {"os": {"build": "1"}, "cpu": {"name": "fixture", "cores": 4, "logical_processors": 8},
+                    "workloads": {"anti_cheat": ac}}
+            with patch.dict(globals(), _run_powershell_probe=lambda: data, query_skill_update_status=lambda **kw: {},
+                            query_d3dkmt_hags=dict, query_cpu_isa_xstate=dict, _query_nvidia_smi=dict,
+                            _discover_tools=dict, _read_wslconfig_summary=dict, evaluate_discord_audio_posture=lambda **kw: {}):
+                report = collect_hardware_audit()
+            self.assertEqual(report["summary_flags"]["suggested_profile"], profile)
+            self.assertEqual(report["summary_flags"]["hvci_locked"], bool(state))
+            self.assertIn(f"FACEIT driver={state or 'Unknown'}", format_human_summary(report))
+
     def test_dual_ccd_x3d_classification_and_smt(self) -> None:
         res = classify_cpu_topology(
             "AMD Ryzen 9 7950X3D 16-Core Processor",
@@ -2737,6 +2763,40 @@ class _AuditHardwareSelfTests(unittest.TestCase):
             distinct_efficiency_classes=[0],
         )
         self.assertEqual(r_res["classification"], "symmetric_ryzen")
+
+    def test_missing_windows_data_stops_before_classification(self) -> None:
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from unittest.mock import patch
+
+        out = StringIO()
+        with patch.object(sys, "platform", "linux"), redirect_stdout(out), patch.object(subprocess, "run") as run:
+            self.assertNotEqual(main(["--json", "--skip-update-check"]), 0)
+            run.assert_not_called()
+        error = json.loads(out.getvalue())
+        self.assertIn("Windows Python", error["probe_error"])
+        self.assertNotIn("summary_flags", error)
+        for data in (None, {}, {"probe_error": "timeout"}, {"os": {"build": "1"}, "cpu": {}}):
+            with patch.dict(globals(), _run_powershell_probe=lambda: data):
+                with self.assertRaises(RuntimeError):
+                    collect_hardware_audit(check_updates=False)
+
+    def test_probe_exit_and_update_opt_out(self) -> None:
+        from unittest.mock import Mock, patch
+
+        failed = subprocess.CompletedProcess([], 1, stdout='{"cpu":{}}')
+        with (patch.object(sys, "platform", "win32"), patch.object(shutil, "which", return_value="powershell.exe"),
+              patch.object(subprocess, "run", return_value=failed)):
+            self.assertEqual(_run_powershell_probe(), {"probe_error": "powershell_exit_1"})
+
+        fixture = {"os": {"build": "1"}, "cpu": {"name": "fixture", "cores": 4, "logical_processors": 8}}
+        update = Mock()
+        with patch.dict(globals(), _run_powershell_probe=lambda: fixture, query_skill_update_status=update,
+                        query_d3dkmt_hags=dict, query_cpu_isa_xstate=dict, _query_nvidia_smi=dict,
+                        _discover_tools=dict, _read_wslconfig_summary=dict, evaluate_discord_audio_posture=lambda **kw: {}):
+            report = collect_hardware_audit(check_updates=False)
+        update.assert_not_called()
+        self.assertTrue(report["skill_update"]["skipped"])
 
     def test_intel_hybrid_vs_monolithic(self) -> None:
         hyb = classify_cpu_topology(
@@ -3360,6 +3420,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Run offline deterministic unit tests and exit.",
     )
+    parser.add_argument("--skip-update-check", action="store_true", help="Skip the optional release lookup and its cache.")
     return parser
 
 
@@ -3370,7 +3431,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.self_test:
         return run_self_tests()
 
-    report = collect_hardware_audit()
+    try:
+        report = collect_hardware_audit(check_updates=not args.skip_update_check)
+    except RuntimeError as exc:
+        if args.json:
+            print(json.dumps({"ok": False, "probe_error": str(exc)}))
+        else:
+            print(f"Audit unavailable: {exc}", file=sys.stderr)
+        return 1
     if args.json:
         indent = 2 if args.pretty else 2
         sys.stdout.write(json.dumps(report, indent=indent, ensure_ascii=False) + "\n")

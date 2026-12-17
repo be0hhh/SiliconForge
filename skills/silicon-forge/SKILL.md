@@ -52,6 +52,8 @@ Start every session by executing the zero-dependency read-only hardware, transpo
 python scripts/audit_hardware.py --json
 ```
 
+Run the probe with **Windows Python**, not Linux Python in WSL. With WSL interop enabled and a trusted Windows Python on PATH, use `python.exe -B "$(wslpath -w scripts/audit_hardware.py)" --json --skip-update-check` from the skill root. Otherwise run it in Windows directly. On a nonzero exit or `probe_error`, stop; do not infer Windows settings from guest data. `--skip-update-check` avoids the optional release query and cache activity for this command.
+
 Inspect and report the critical invariants from the JSON output:
 
 - **CPU Topology Class**:
