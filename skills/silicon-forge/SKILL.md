@@ -77,7 +77,7 @@ Confirm the user's primary **Usage Profile** before moving to Phase 2:
 | :--- | :--- | :--- |
 | `CompetitiveGaming` | Pure low-latency gaming rig | Aggressive idle DPC/telemetry/FTH trim, 22-key NIC/NDIS low-latency stack, preserves anti-cheat, KGL, TRIM, and `MemoryCompression` |
 | `LowLatencyTrading` | FinTech, WebSocket terminals & trading bots | Full NIC `D0` + `RSC=Disabled` + immediate TCP ACK stack, multi-scheme AC sleep/ASPM/USB lockdown (`SUB_VIDEO` preserved), `W32Time` sync, `IDLEDISABLE=0` boost guard |
-| `HybridDevGaming` | Coding, WSL2/Docker, trading + gaming | Full NIC/NDIS low-latency stack + preserves virtualization/dev toolchains + dynamic-GUID zero-reboot `Switch-PcMode.ps1` (`Work`/`Trading` <-> `Gaming`) |
+| `HybridDevGaming` | Coding, WSL2/Docker, trading + gaming | Full NIC/NDIS low-latency stack + preserves virtualization/dev toolchains + optional `Switch-PcMode.ps1` (`Work`/`Trading` <-> `Gaming`) |
 | `ContentAI` | Rendering, local LLMs/CUDA, compiling | Throughput-first sustained power/thermal curves, large memory stability, FTH/WU-driver hygiene, zero background starvation |
 | `QuietWorkstation` | Low-noise daily engineering & media | Efficiency-focused horizontal GPU UV plateau, conservative PPT/PL limits, acoustic fan hysteresis |
 
@@ -103,7 +103,7 @@ Load only the reference file(s) required for the active workflow.
    powershell -ExecutionPolicy Bypass -File scripts/windows_optimizer.ps1 -Mode Apply -Profile <Profile>
    ```
    Restore anytime via `-Mode Rollback -BackupPath <state_backup_timestamp.json>` or generated `Rollback-SiliconForge.ps1`.
-5. On `HybridDevGaming` or `LowLatencyTrading` hosts, generate the dynamic-GUID zero-reboot switcher (`Switch-PcMode.ps1`, discovering duplicated `Ultimate Performance` GUIDs dynamically from `powercfg /list`):
+5. For a single always-on work and gaming setup, use `HybridDevGaming` without switching. Keep WSL2, Docker and Hyper-V workloads running. Only if the user requests separate power schemes, optionally generate the zero-reboot switcher (`Switch-PcMode.ps1`, discovering duplicated `Ultimate Performance` GUIDs dynamically from `powercfg /list`):
    ```powershell
    powershell -ExecutionPolicy Bypass -File scripts/windows_optimizer.ps1 -Mode GenerateModeSwitcher -Profile HybridDevGaming
    ```
