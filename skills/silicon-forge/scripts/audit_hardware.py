@@ -496,6 +496,20 @@ def evaluate_split_boot_lock(
     }
 
 
+def memory_profile_evidence(memory: Dict[str, Any]) -> Dict[str, Any]:
+    """SMBIOS rates describe modules, not whether firmware applied an XMP/EXPO profile."""
+    modules = memory.get("modules") or []
+    rates = sorted({int(m["configured_speed_mts"]) for m in modules if (m.get("configured_speed_mts") or 0) > 0})
+    types = {m.get("smbios_memory_type") for m in modules}
+    generation = {26: "DDR4", 34: "DDR5"}.get(next(iter(types))) if len(types) == 1 else None
+    return {
+        "memory_generation": generation,
+        "configured_rates_mts": rates,
+        "multiple_configured_rates": len(rates) > 1,
+        "expo_xmp_active": None,  # Unknown, not disabled. Confirm in firmware.
+    }
+
+
 def evaluate_memory_carveout(
     installed_gb: float,
     visible_gb: float,
@@ -1436,6 +1450,16 @@ foreach ($dm in $dimms) {
     if ($dm.ConfiguredClockSpeed) { $cfgSpeeds += [int]$dm.ConfiguredClockSpeed }
 }
 $out.memory = [ordered]@{
+    modules                 = @(foreach ($dm in $dimms) {
+        [ordered]@{
+            slot                 = ("$($dm.DeviceLocator)").Trim()
+            part_number          = ("$($dm.PartNumber)").Trim()
+            capacity_bytes       = [int64]$dm.Capacity
+            smbios_memory_type   = [int]$dm.SMBIOSMemoryType
+            reported_speed_mts   = [int]$dm.Speed
+            configured_speed_mts = [int]$dm.ConfiguredClockSpeed
+        }
+    })
     installed_bytes         = $totalBytes
     dimm_count              = $dimms.Count
     jedec_speed_mhz         = if ($speeds.Count -gt 0) { ($speeds | Measure-Object -Maximum).Maximum } else { 0 }
@@ -1771,7 +1795,7 @@ $out.workloads = [ordered]@{
     anti_cheat            = [ordered]@{
         riot_vanguard_present = ($null -ne $vgk)
         riot_vanguard_state   = if ($vgk) { "$($vgk.State) ($($vgk.StartMode))" } else { 'NotInstalled' }
-        hvci_locked           = ($null -ne $vgk)
+        hvci_locked           = ($null -ne $vgk) -or ($null -ne $faceit)
         easy_anti_cheat       = if ($eac) { "$($eac.State)" } else { 'NotDetected' }
         battleye              = if ($be) { "$($be.State)" } else { 'NotDetected' }
         faceit                = if ($faceit) { "$($faceit.State)" } else { 'NotDetected' }
@@ -2051,7 +2075,7 @@ $out | ConvertTo-Json -Depth 9 -Compress
 def _run_powershell_probe(timeout_sec: int = 25) -> Dict[str, Any]:
     """Execute the single read-only PowerShell batch query with strict timeout and fallback."""
     if sys.platform != "win32":
-        return {}
+        return {"probe_error": "Windows Python required. From WSL run python.exe with the Windows path to audit_hardware.py (wslpath -w)."}
     pwsh = shutil.which("powershell.exe") or shutil.which("pwsh.exe") or "powershell.exe"
     try:
         proc = subprocess.run(
@@ -2064,6 +2088,8 @@ def _run_powershell_probe(timeout_sec: int = 25) -> Dict[str, Any]:
             timeout=timeout_sec,
             check=False,
         )
+        if proc.returncode != 0:
+            return {"probe_error": f"powershell_exit_{proc.returncode}"}
         stdout = (proc.stdout or "").strip()
         if not stdout:
             return {"probe_error": f"empty_stdout_rc_{proc.returncode}"}
@@ -2174,6 +2200,26 @@ def _read_wslconfig_summary() -> Dict[str, Any]:
         return {"exists": True, "error": str(exc)}
 
 
+def _find_steam_occt(drives: List[Path]) -> Optional[str]:
+    """Probe exact OCCT paths only; never add Steam libraries to general tool discovery."""
+    for drive in drives:
+        for base in (drive, drive / "Program Files (x86)", drive / "Program Files"):
+            for library in ("Steam", "SteamLibrary"):
+                exe = base / library / "steamapps" / "common" / "OCCT" / "OCCT.exe"
+                try:
+                    # Reject junctions and links before descending into a redirected (possibly remote) path.
+                    if sys.platform == "win32" and any(
+                        part.lstat().st_file_attributes & 0x400  # FILE_ATTRIBUTE_REPARSE_POINT
+                        for part in (*reversed(exe.parents), exe)
+                    ):
+                        continue
+                    if exe.is_file():
+                        return str(exe)
+                except OSError:
+                    continue
+    return None
+
+
 def _discover_tools() -> Dict[str, Dict[str, Any]]:
     """Read-only discovery of external tuning & stress tools aligned with stress_orchestrator.py."""
     tool_exes: Dict[str, List[str]] = {
@@ -2206,13 +2252,19 @@ def _discover_tools() -> Dict[str, Dict[str, Any]]:
                 if cand.exists():
                     roots.append(cand)
 
+    fixed_drives: List[Path] = []
     for code in range(ord("C"), ord("Z") + 1):
         dp = Path(f"{chr(code)}:\\")
+        drive_type = ctypes.windll.kernel32.GetDriveTypeW(str(dp)) if sys.platform == "win32" else 0
+        if drive_type == 4:  # DRIVE_REMOTE
+            continue
         try:
             if not dp.exists():
                 continue
         except OSError:
             continue
+        if drive_type == 3:  # DRIVE_FIXED
+            fixed_drives.append(dp)
         for folder in (
             "Tools",
             "Portable",
@@ -2270,6 +2322,9 @@ def _discover_tools() -> Dict[str, Dict[str, Any]]:
                 if found_path:
                     break
 
+        if tool_key == "occt" and not found_path:
+            found_path = _find_steam_occt(fixed_drives)
+
         discovered[tool_key] = {
             "installed": found_path is not None,
             "path": found_path,
@@ -2288,6 +2343,14 @@ def _discover_tools() -> Dict[str, Dict[str, Any]]:
                     }
                     break
     return discovered
+
+
+def has_kernel_anti_cheat(info: Dict[str, Any]) -> bool:
+    """Driver inventory is a reason to preserve security, not proof a game can launch."""
+    return bool(info.get("riot_vanguard_present")) or any(
+        info.get(key) not in (None, "", "NotDetected", "NotInstalled")
+        for key in ("easy_anti_cheat", "battleye", "faceit")
+    )
 
 
 def query_skill_update_status(
@@ -2326,12 +2389,21 @@ def query_skill_update_status(
     }
 
 
-def collect_hardware_audit() -> Dict[str, Any]:
+def collect_hardware_audit(*, check_updates: bool = True) -> Dict[str, Any]:
     """Run full read-only hardware, topology & workload audit."""
     ps_data = _run_powershell_probe()
+    if not isinstance(ps_data, dict):
+        raise RuntimeError("Invalid PowerShell probe response")
+    if "probe_error" in ps_data:
+        raise RuntimeError(ps_data["probe_error"])
+    for section, key in (("os", "build"), ("cpu", "name"), ("cpu", "cores"), ("cpu", "logical_processors")):
+        if not isinstance(ps_data.get(section), dict) or not ps_data[section].get(key):
+            raise RuntimeError(f"Incomplete Windows probe: missing {section}.{key}")
     hags_info = query_d3dkmt_hags()
     isa_xstate = query_cpu_isa_xstate()
-    skill_update = query_skill_update_status(timeout_sec=2.0)
+    skill_update = query_skill_update_status(timeout_sec=2.0) if check_updates else {
+        "current_version": SCHEMA_VERSION, "policy": "off", "skipped": True,
+    }
 
     cpu_raw = ps_data.get("cpu", {}) if isinstance(ps_data, dict) else {}
     ev55 = cpu_raw.get("cppc_event55", {}) if isinstance(cpu_raw, dict) else {}
@@ -2428,13 +2500,7 @@ def collect_hardware_audit() -> Dict[str, Any]:
     installed_gb = float(mem_raw.get("installed_bytes", 0) or 0) / (1024 ** 3)
     visible_gb = float(os_raw.get("visible_ram_kb", 0) or 0) / (1024 ** 2)
     carveout = evaluate_memory_carveout(installed_gb, visible_gb, has_dgpu, has_igpu)
-    cfg_mhz = int(mem_raw.get("configured_speed_mhz", 0) or 0)
-    jedec_mhz = int(mem_raw.get("jedec_speed_mhz", 0) or 0)
-    memory_section = {
-        **mem_raw,
-        **carveout,
-        "expo_xmp_active": cfg_mhz > 4800 or (jedec_mhz > 0 and cfg_mhz > jedec_mhz),
-    }
+    memory_section = {**mem_raw, **carveout, **memory_profile_evidence(mem_raw)}
 
     storage_raw = ps_data.get("storage", {}) if isinstance(ps_data, dict) else {}
     enriched_vols: List[Dict[str, Any]] = []
@@ -2492,11 +2558,7 @@ def collect_hardware_audit() -> Dict[str, Any]:
         cpu_section["topology_warnings"].append(str(launcher_gap_eval["warning"]))
 
     ac_info = workloads_section.get("anti_cheat", {}) if isinstance(workloads_section.get("anti_cheat"), dict) else {}
-    has_kernel_ac = bool(
-        ac_info.get("riot_vanguard_present")
-        or ac_info.get("easy_anti_cheat") not in (None, "", "NotDetected")
-        or ac_info.get("battleye") not in (None, "", "NotDetected")
-    )
+    has_kernel_ac = has_kernel_anti_cheat(ac_info)
     if cpu_class_str == "dual_ccd_x3d" and workloads_raw["user_mode_affinity_tools"] and has_kernel_ac:
         cpu_section["topology_warnings"].append(
             f"User-mode affinity poller(s) [{', '.join(workloads_raw['user_mode_affinity_tools'])}] active alongside kernel anti-cheat: "
@@ -2546,18 +2608,12 @@ def collect_hardware_audit() -> Dict[str, Any]:
     )
 
     # Recommend default profile heuristically for Phase 1 interview
-    anti_cheat = workloads_section.get("anti_cheat", {})
     has_dev = (
         workloads_section.get("wslconfig", {}).get("exists")
         or workloads_section.get("wsl2_vmmem_running")
         or workloads_section.get("docker_installed")
     )
-    has_gaming = bool(
-        anti_cheat.get("riot_vanguard_present")
-        or anti_cheat.get("easy_anti_cheat") != "NotDetected"
-        or anti_cheat.get("battleye") != "NotDetected"
-        or has_dgpu
-    )
+    has_gaming = has_kernel_ac or has_dgpu
     if has_dev and has_gaming:
         suggested_profile = "HybridDevGaming"
     elif has_gaming:
@@ -2589,7 +2645,7 @@ def collect_hardware_audit() -> Dict[str, Any]:
             "x3d_launcher_shipping_kgl_gap_count": int(launcher_gap_eval.get("unregistered_count", 0)),
             "orphan_nb_azalia_present": bool(board_section.get("orphan_nb_azalia_present")),
             "pcie_refclk_locked": board_section.get("pcie_refclk_locked"),
-            "hvci_locked": bool(anti_cheat.get("hvci_locked")),
+            "hvci_locked": bool(ac_info.get("hvci_locked")),
             "hags_active": bool(hags_info.get("hw_sch_enabled")),
             "any_ssd_low_space": storage_section.get("any_low_space_drive"),
             "rsc_enabled": bool(network_section.get("rsc_enabled")),
@@ -2610,8 +2666,6 @@ def collect_hardware_audit() -> Dict[str, Any]:
             "suggested_profile": suggested_profile,
         },
     }
-    if "probe_error" in ps_data:
-        report["probe_error"] = ps_data["probe_error"]
     return report
 
 
@@ -2650,7 +2704,7 @@ def format_human_summary(report: Dict[str, Any]) -> str:
         f"Power Plan : {cpu.get('active_power_scheme_name')} ({cpu.get('active_power_scheme_guid')}) | OverlayBlocking={cpu.get('best_perf_overlay_blocking')}",
         f"Board/BIOS : {bb.get('board_manufacturer')} {bb.get('board_product')} | BIOS {bb.get('smbios_bios_ver')} ({bb.get('bios_release_date')}) | OrphanNBAzalia={bb.get('orphan_nb_azalia_present')}",
         f"Boot Lock  : pcie_refclk_locked={bb.get('pcie_refclk_locked')} ({bb.get('reason')})",
-        f"Memory     : {mem.get('installed_gb')} GB installed ({mem.get('visible_gb')} GB visible, {mem.get('dimm_count')} DIMMs @ {mem.get('configured_speed_mhz')} MT/s) | UMA Carveout Suspected={mem.get('igpu_uma_carveout_suspected')}",
+        f"Memory     : {mem.get('installed_gb')} GB installed ({mem.get('visible_gb')} GB visible, {mem.get('dimm_count')} DIMMs, {mem.get('memory_generation') or 'type unknown'}, configured MT/s: {mem.get('configured_rates_mts') or 'unknown'}, XMP/EXPO: verify in UEFI) | UMA Carveout Suspected={mem.get('igpu_uma_carveout_suspected')}",
         f"GPU / HAGS : {[a.get('name') for a in gpu.get('adapters', [])]} | D3DKMT HAGS={gpu.get('hags', {}).get('hw_sch_enabled')} (Reg={gpu.get('hags', {}).get('hw_sch_mode_registry')}) | ReBAR={gpu.get('nvidia_smi', {}).get('rebar_enabled')}",
         f"Storage    : TRIM={sto.get('trim_enabled')} (MaintDis={sto.get('maintenance_disabled')}) | 8dot3={sto.get('ntfs_disable_8dot3')} | SysMain={sto.get('sysmain_status')} | MemComp={sto.get('mmagent', {}).get('memory_compression')} | RAPID={sto.get('samsung_rapid', {}).get('active')}",
     ]
@@ -2662,7 +2716,7 @@ def format_human_summary(report: Dict[str, Any]) -> str:
             f"Network    : TCPv4 Retrans={tcp4.get('retransmit_percent')}% ({tcp4.get('status')}) | RSC={g_net.get('rsc')} | RSS={g_net.get('rss')} | PCF={g_net.get('packet_coalescing_filter')} | AutoTune={g_net.get('autotuning_level')} | NICReady={net.get('nic_low_latency_ready')} | ActiveVPNs={net.get('active_vpn_count')}",
             f"OS Hygiene : FTH_Enabled={anti_a.get('fth_enabled')} (ShimmedApps={len(anti_a.get('fth_shimmed_apps', []))}) | Hiberboot={report.get('os', {}).get('hiberboot_enabled')} | WU_ExcludeDrivers={report.get('os', {}).get('wu_exclude_drivers_policy')}",
             f"Workloads  : WSL2={wl.get('wsl2_service')} (vmmem={wl.get('wsl2_vmmem_running')}, net={wl.get('wslconfig', {}).get('networking_mode')}) | Docker={wl.get('docker_installed')} | VBS={wl.get('vbs_running')} | HVCI={wl.get('hvci_running')}",
-            f"Anti-Cheat : Vanguard={ac.get('riot_vanguard_present')} (hvci_locked={ac.get('hvci_locked')}) | EAC={ac.get('easy_anti_cheat')} | BattlEye={ac.get('battleye')}",
+            f"Anti-Cheat : Vanguard={ac.get('riot_vanguard_present')} (hvci_locked={ac.get('hvci_locked')}) | EAC={ac.get('easy_anti_cheat')} | BattlEye={ac.get('battleye')} | FACEIT driver={ac.get('faceit', 'Unknown')}",
             f"AMD Probe  : ZenStates-Core={amd_t.get('zenstates_core_dll_found')} | PawnIO={amd_t.get('pawnio_installed')} ({amd_t.get('pawnio_state')}) | Capable={amd_t.get('zenstates_pawnio_capable')} | SMUReadyInShell={amd_t.get('smu_ready_in_current_shell')}{elev_hint}",
             f"Tools      : " + ", ".join(f"{k}={'OK' if v.get('installed') else 'Missing'}" for k, v in tools.items()),
             f"Suggested  : Profile={flags.get('suggested_profile')}",
@@ -2680,6 +2734,25 @@ def format_human_summary(report: Dict[str, Any]) -> str:
 
 
 class _AuditHardwareSelfTests(unittest.TestCase):
+    def test_faceit_inventory_and_missing_anti_cheat_fields(self) -> None:
+        from unittest.mock import patch
+
+        for key in ("faceit", "battleye", "easy_anti_cheat"):
+            self.assertTrue(has_kernel_anti_cheat({key: "Running"}))
+            self.assertFalse(has_kernel_anti_cheat({key: "NotDetected"}))
+        self.assertTrue(has_kernel_anti_cheat({"riot_vanguard_present": True}))
+        for state, profile in ((None, "QuietWorkstation"), ("Stopped", "CompetitiveGaming")):
+            ac = {"faceit": state, "hvci_locked": bool(state)} if state else {}
+            data = {"os": {"build": "1"}, "cpu": {"name": "fixture", "cores": 4, "logical_processors": 8},
+                    "workloads": {"anti_cheat": ac}}
+            with patch.dict(globals(), _run_powershell_probe=lambda: data, query_skill_update_status=lambda **kw: {},
+                            query_d3dkmt_hags=dict, query_cpu_isa_xstate=dict, _query_nvidia_smi=dict,
+                            _discover_tools=dict, _read_wslconfig_summary=dict, evaluate_discord_audio_posture=lambda **kw: {}):
+                report = collect_hardware_audit()
+            self.assertEqual(report["summary_flags"]["suggested_profile"], profile)
+            self.assertEqual(report["summary_flags"]["hvci_locked"], bool(state))
+            self.assertIn(f"FACEIT driver={state or 'Unknown'}", format_human_summary(report))
+
     def test_dual_ccd_x3d_classification_and_smt(self) -> None:
         res = classify_cpu_topology(
             "AMD Ryzen 9 7950X3D 16-Core Processor",
@@ -2735,6 +2808,40 @@ class _AuditHardwareSelfTests(unittest.TestCase):
         )
         self.assertEqual(r_res["classification"], "symmetric_ryzen")
 
+    def test_missing_windows_data_stops_before_classification(self) -> None:
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from unittest.mock import patch
+
+        out = StringIO()
+        with patch.object(sys, "platform", "linux"), redirect_stdout(out), patch.object(subprocess, "run") as run:
+            self.assertNotEqual(main(["--json", "--skip-update-check"]), 0)
+            run.assert_not_called()
+        error = json.loads(out.getvalue())
+        self.assertIn("Windows Python", error["probe_error"])
+        self.assertNotIn("summary_flags", error)
+        for data in (None, {}, {"probe_error": "timeout"}, {"os": {"build": "1"}, "cpu": {}}):
+            with patch.dict(globals(), _run_powershell_probe=lambda: data):
+                with self.assertRaises(RuntimeError):
+                    collect_hardware_audit(check_updates=False)
+
+    def test_probe_exit_and_update_opt_out(self) -> None:
+        from unittest.mock import Mock, patch
+
+        failed = subprocess.CompletedProcess([], 1, stdout='{"cpu":{}}')
+        with (patch.object(sys, "platform", "win32"), patch.object(shutil, "which", return_value="powershell.exe"),
+              patch.object(subprocess, "run", return_value=failed)):
+            self.assertEqual(_run_powershell_probe(), {"probe_error": "powershell_exit_1"})
+
+        fixture = {"os": {"build": "1"}, "cpu": {"name": "fixture", "cores": 4, "logical_processors": 8}}
+        update = Mock()
+        with patch.dict(globals(), _run_powershell_probe=lambda: fixture, query_skill_update_status=update,
+                        query_d3dkmt_hags=dict, query_cpu_isa_xstate=dict, _query_nvidia_smi=dict,
+                        _discover_tools=dict, _read_wslconfig_summary=dict, evaluate_discord_audio_posture=lambda **kw: {}):
+            report = collect_hardware_audit(check_updates=False)
+        update.assert_not_called()
+        self.assertTrue(report["skill_update"]["skipped"])
+
     def test_intel_hybrid_vs_monolithic(self) -> None:
         hyb = classify_cpu_topology(
             "Intel(R) Core(TM) i9-14900K",
@@ -2772,6 +2879,24 @@ class _AuditHardwareSelfTests(unittest.TestCase):
         self.assertEqual(mono["classification"], "intel_monolithic")
         self.assertTrue(mono["smt_intact"])
 
+    def test_steam_occt_discovery(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="sf_occt_") as tmp:
+            drive = Path(tmp)
+            common = drive / "Steam" / "steamapps" / "common"
+            (common / "Other").mkdir(parents=True)
+            (common / "Other" / "OCCT.exe").touch()
+            direct = common / "OCCT" / "OCCT.exe"
+            direct.mkdir(parents=True)
+            self.assertIsNone(_find_steam_occt([drive]))
+            direct.rmdir()
+            # Leave earlier fixtures in place to verify deterministic precedence.
+            for base in (drive / "Program Files" / "Steam", drive / "Program Files (x86)" / "Steam",
+                         drive / "SteamLibrary", drive / "Steam"):
+                exe = base / "steamapps" / "common" / "OCCT" / "OCCT.exe"
+                exe.parent.mkdir(parents=True, exist_ok=True)
+                exe.touch()
+                self.assertEqual(_find_steam_occt([drive]), str(exe))
+
     def test_split_boot_refclk_lock(self) -> None:
         locked = evaluate_split_boot_lock(0, "SATA", 2, "NVMe")
         self.assertTrue(locked["split_boot_detected"])
@@ -2788,6 +2913,21 @@ class _AuditHardwareSelfTests(unittest.TestCase):
         self.assertTrue(caps["hw_sch_enabled"])
         self.assertFalse(caps["hw_sch_enabled_by_default"])
         self.assertTrue(caps["independent_vidpn_vsync"])
+
+    def test_smbios_does_not_identify_a_memory_profile(self) -> None:
+        ddr4 = {"smbios_memory_type": 26, "configured_speed_mts": 2133, "reported_speed_mts": 3200}
+        ddr5 = {"smbios_memory_type": 34, "configured_speed_mts": 5600, "reported_speed_mts": 5600}
+        for module, generation in ((ddr4, "DDR4"), (ddr5, "DDR5"), ({}, None)):
+            evidence = memory_profile_evidence({"modules": [module]})
+            self.assertEqual(evidence["memory_generation"], generation)
+            self.assertIsNone(evidence["expo_xmp_active"])
+        different = dict(ddr4, configured_speed_mts=3200)
+        evidence = memory_profile_evidence({"modules": [different, ddr4, different]})
+        self.assertEqual(evidence["configured_rates_mts"], [2133, 3200])
+        self.assertTrue(evidence["multiple_configured_rates"])
+        self.assertEqual(memory_profile_evidence({})["configured_rates_mts"], [])
+        self.assertIsNone(memory_profile_evidence({"modules": [ddr4, ddr5]})["memory_generation"])
+        self.assertEqual(memory_profile_evidence({"modules": [{"configured_speed_mts": None}]})["configured_rates_mts"], [])
 
     def test_memory_carveout_and_ssd_space(self) -> None:
         mem_stolen = evaluate_memory_carveout(64.0, 61.8, has_discrete_gpu=True, has_igpu_adapter=True)
@@ -3365,6 +3505,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Run offline deterministic unit tests and exit.",
     )
+    parser.add_argument("--skip-update-check", action="store_true", help="Skip the optional release lookup and its cache.")
     return parser
 
 
@@ -3375,7 +3516,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.self_test:
         return run_self_tests()
 
-    report = collect_hardware_audit()
+    try:
+        report = collect_hardware_audit(check_updates=not args.skip_update_check)
+    except RuntimeError as exc:
+        if args.json:
+            print(json.dumps({"ok": False, "probe_error": str(exc)}))
+        else:
+            print(f"Audit unavailable: {exc}", file=sys.stderr)
+        return 1
     if args.json:
         indent = 2 if args.pretty else 2
         sys.stdout.write(json.dumps(report, indent=indent, ensure_ascii=False) + "\n")

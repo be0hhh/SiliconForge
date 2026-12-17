@@ -17,8 +17,7 @@ NVIDIA, AMD Radeon, & Intel Arc GPUs:
   - parse-occt-crash: Parses %TEMP%\\OCCT\\State\\schedule_execution*.json across
     soft math errors and Kernel-Power 41 hard resets to pinpoint the exact
     failing physical core #N and compute deterministic CO / V-F step-backs.
-  - ycruncher-cmd: Computes safe memory allocation clamp(floor(FreeRAM*0.80), 16, 46)
-    GiB and builds headless VT3 FFTv4 N63 SVT SNT BKT CLI commands.
+  - ycruncher-cmd: Requires a 16 GiB minimum within 80% of free RAM (46 GiB cap) and builds headless VT3 FFTv4 N63 SVT SNT BKT CLI commands.
   - parse-ycruncher-log: Detects both mathematical failures and silent FFTv4
     iter-0 vs iter-1+ throughput drops (FCLK/IMC link-retry or DIMM thermal soak).
   - ycruncher-bench-cmd & parse-ycruncher-pi: Resolves y-cruncher's direct ISA
@@ -84,7 +83,27 @@ VALID_PI_DIGITS = ("100m", "250m", "500m", "1b", "2.5b")
 ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 
-def _candidate_search_roots() -> list[pathlib.Path]:
+def _find_steam_occt(drives: list[pathlib.Path]) -> str | None:
+    """Probe exact OCCT paths only; never add Steam libraries to general tool discovery."""
+    for drive in drives:
+        for base in (drive, drive / "Program Files (x86)", drive / "Program Files"):
+            for library in ("Steam", "SteamLibrary"):
+                exe = base / library / "steamapps" / "common" / "OCCT" / "OCCT.exe"
+                try:
+                    # Reject junctions and links before descending into a redirected (possibly remote) path.
+                    if sys.platform == "win32" and any(
+                        part.lstat().st_file_attributes & 0x400  # FILE_ATTRIBUTE_REPARSE_POINT
+                        for part in (*reversed(exe.parents), exe)
+                    ):
+                        continue
+                    if exe.is_file():
+                        return str(exe)
+                except OSError:
+                    continue
+    return None
+
+
+def _candidate_search_roots() -> tuple[list[pathlib.Path], list[pathlib.Path]]:
     roots: list[pathlib.Path] = []
     env_vars = ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA", "USERPROFILE")
     for ev in env_vars:
@@ -96,9 +115,15 @@ def _candidate_search_roots() -> list[pathlib.Path]:
                 cand = p / sub
                 if cand.exists():
                     roots.append(cand)
+    fixed_drives: list[pathlib.Path] = []
     for drive in ("C:", "D:", "E:", "F:", "G:", "H:", "I:", "J:"):
         dp = pathlib.Path(drive + "\\")
+        drive_type = ctypes.windll.kernel32.GetDriveTypeW(str(dp)) if sys.platform == "win32" else 0
+        if drive_type == 4:  # DRIVE_REMOTE
+            continue
         if dp.exists():
+            if drive_type == 3:  # DRIVE_FIXED
+                fixed_drives.append(dp)
             for folder in (
                 "Tools",
                 "Portable",
@@ -110,11 +135,11 @@ def _candidate_search_roots() -> list[pathlib.Path]:
                 cp = dp / folder
                 if cp.exists():
                     roots.append(cp)
-    return roots
+    return roots, fixed_drives
 
 
 def discover_external_tools() -> dict[str, Any]:
-    roots = _candidate_search_roots()
+    roots, fixed_drives = _candidate_search_roots()
     found: dict[str, dict[str, Any]] = {}
     for key, spec in TOOL_SPECS.items():
         exe_path: str | None = None
@@ -144,6 +169,9 @@ def discover_external_tools() -> dict[str, Any]:
                         break
                 if exe_path:
                     break
+
+        if key == "occt" and not exe_path:
+            exe_path = _find_steam_occt(fixed_drives)
 
         found[key] = {
             "installed": exe_path is not None,
@@ -506,13 +534,13 @@ class _MEMORYSTATUSEX(ctypes.Structure):
 def query_system_free_ram_gib() -> tuple[float, float]:
     """Returns (free_phys_gib, total_phys_gib) via Win32 GlobalMemoryStatusEx (read-only)."""
     if sys.platform != "win32":
-        return 32.0, 64.0
+        raise RuntimeError("Free RAM detection requires Windows Python; use --free-ram-gib for offline sizing.")
     stat = _MEMORYSTATUSEX()
     stat.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
     if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
         raise RuntimeError("GlobalMemoryStatusEx failed")
     gib = float(1024**3)
-    return round(stat.ullAvailPhys / gib, 2), round(stat.ullTotalPhys / gib, 2)
+    return stat.ullAvailPhys / gib, stat.ullTotalPhys / gib
 
 
 def query_os_avx512_xstate_enabled() -> bool:
@@ -530,14 +558,19 @@ def query_os_avx512_xstate_enabled() -> bool:
 
 
 def compute_ycruncher_alloc_gib(free_ram_gib: float) -> dict[str, Any]:
-    """Computes safe y-cruncher allocation: clamp(floor(FreeRAM * 0.80), 16, 46) GiB."""
-    raw_80 = math.floor(float(free_ram_gib) * 0.80)
-    clamped = max(16, min(46, int(raw_80)))
+    """Refuse the preset if its minimum exceeds the free-memory budget."""
+    if not math.isfinite(free_ram_gib) or free_ram_gib < 0:
+        raise ValueError("Free RAM must be a non-negative finite GiB value.")
+    # Don't round a reading just below 20 GiB up to the eligibility threshold.
+    numerator, denominator = free_ram_gib.as_integer_ratio()
+    budget = (numerator * 4) // (denominator * 5)
+    if budget < 16:
+        raise ValueError("This 16 GiB preset needs at least 20 GiB free RAM to stay within the 80% budget.")
     return {
-        "free_ram_gib": round(float(free_ram_gib), 2),
-        "raw_80pct_floor_gib": int(raw_80),
-        "allocated_gib": clamped,
-        "low_free_ram_warning": float(free_ram_gib) < 20.0,
+        "free_ram_gib": free_ram_gib,
+        "raw_80pct_floor_gib": budget,
+        "allocated_gib": min(46, budget),
+        "low_free_ram_warning": False,
     }
 
 
@@ -1015,23 +1048,35 @@ def parse_ycruncher_stress_log(log_text: str, max_fftv4_drop_pct: float = 3.0) -
 # ============================================================================
 # Read-Only Windows WHEA & Kernel-Power 41 Event Log Gate
 # ============================================================================
+WHEA_QUERY = r"""
+$ErrorActionPreference = 'Stop'
+function Read-Events([hashtable]$Filter, [int]$Limit = 0) {
+    $params = @{FilterHashtable=$Filter; ErrorAction='Stop'}
+    if ($Limit -gt 0) { $params.MaxEvents = $Limit }
+    try { Get-WinEvent @params }
+    catch {
+        # An empty successful query is not the same as denied access or a missing log.
+        if (($_.FullyQualifiedErrorId -split ',')[0] -ne 'NoMatchingEventsFound') { throw }
+    }
+}
+$boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime
+if ($null -eq $boot) { throw 'Boot time unavailable' }
+$whea = @(Read-Events @{LogName='System'; ProviderName='Microsoft-Windows-WHEA-Logger'; StartTime=$boot})
+$kp41 = @(Read-Events @{LogName='System'; ProviderName='Microsoft-Windows-Kernel-Power'; Id=41} 5)
+[ordered]@{
+    last_boot_utc = $boot.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    whea_count_since_boot = $whea.Count
+    whea_events = @($whea | Select-Object -First 10 | ForEach-Object {
+        @{id=$_.Id; time=$_.TimeCreated.ToString('o'); msg=$_.Message}
+    })
+    recent_kernel_power_41 = @($kp41 | ForEach-Object { @{time=$_.TimeCreated.ToString('o')} })
+} | ConvertTo-Json -Depth 4 -Compress
+"""
+
+
 def query_whea_since_boot() -> dict[str, Any]:
-    ps_script = (
-        "$ErrorActionPreference = 'SilentlyContinue'; "
-        "$os = Get-CimInstance Win32_OperatingSystem; "
-        "$boot = $os.LastBootUpTime; "
-        "$whea = @(Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Microsoft-Windows-WHEA-Logger'; StartTime=$boot}); "
-        "$kp41 = @(Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Microsoft-Windows-Kernel-Power'; Id=41} -MaxEvents 5); "
-        "$out = [ordered]@{ "
-        "  last_boot_utc = $boot.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'); "
-        "  whea_count_since_boot = $whea.Count; "
-        "  whea_events = @($whea | Select-Object -First 10 | ForEach-Object { @{id=$_.Id; time=$_.TimeCreated.ToString('o'); msg=$_.Message} }); "
-        "  recent_kernel_power_41 = @($kp41 | ForEach-Object { @{time=$_.TimeCreated.ToString('o')} }) "
-        "}; "
-        "$out | ConvertTo-Json -Depth 4 -Compress"
-    )
     proc = subprocess.run(
-        ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_script],
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command", WHEA_QUERY],
         capture_output=True,
         text=True,
         timeout=20,
@@ -1039,8 +1084,18 @@ def query_whea_since_boot() -> dict[str, Any]:
     )
     if proc.returncode != 0 or not proc.stdout.strip():
         raise RuntimeError(f"WHEA PowerShell query failed: {proc.stderr.strip()}")
-    parsed = json.loads(proc.stdout.strip())
-    parsed["pass_gate"] = int(parsed.get("whea_count_since_boot", -1)) == 0
+    try:
+        parsed = json.loads(proc.stdout.strip())
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("WHEA query returned malformed JSON") from exc
+    if not isinstance(parsed, dict) or not parsed.get("last_boot_utc"):
+        raise RuntimeError("WHEA query returned no boot time")
+    count = parsed.get("whea_count_since_boot")
+    if type(count) is not int or count < 0 or not isinstance(parsed.get("whea_events"), list):
+        raise RuntimeError("Missing or invalid WHEA measurements")
+    if len(parsed["whea_events"]) != min(count, 10):
+        raise RuntimeError("Inconsistent WHEA count and sample")
+    parsed["pass_gate"] = count == 0
     return parsed
 
 
@@ -1291,13 +1346,26 @@ def cmd_check_whea(_args: argparse.Namespace) -> int:
 def run_self_test() -> int:
     import tempfile
 
-    # 1. Verify RAM sizing math: clamp(floor(FreeRAM * 0.80), 16, 46)
+    # 1. Reject missing or insufficient memory before generating a runnable command.
     s_norm = compute_ycruncher_alloc_gib(50.2)
     assert s_norm["allocated_gib"] == 40 and not s_norm["low_free_ram_warning"]
     s_high = compute_ycruncher_alloc_gib(62.0)
     assert s_high["allocated_gib"] == 46
-    s_low = compute_ycruncher_alloc_gib(14.5)
-    assert s_low["allocated_gib"] == 16 and s_low["low_free_ram_warning"]
+    assert compute_ycruncher_alloc_gib(20.0)["allocated_gib"] == 16
+    assert compute_ycruncher_alloc_gib(57.5)["allocated_gib"] == 46
+    from contextlib import redirect_stderr, redirect_stdout
+    from io import StringIO
+    from unittest.mock import patch
+
+    for free in ("-1", "0", "14.5", "19.99999", "nan", "inf", None):
+        args = ["ycruncher-cmd"] + (["--free-ram-gib", free] if free is not None else [])
+        out, err = StringIO(), StringIO()
+        with patch.object(sys, "platform", "linux"), redirect_stdout(out), redirect_stderr(err):
+            rc = main(args)
+        assert rc != 0 and not out.getvalue()
+        error = json.loads(err.getvalue())
+        assert error["ok"] is False and "command" not in error
+        assert ("Windows Python" if free is None else "RAM") in error["error"]
 
     cmd = build_ycruncher_headless_cmd("y-cruncher.exe", s_norm["allocated_gib"], "ycruncher_stress.log")
     assert cmd["tests"] == ["VT3", "FFTv4", "N63", "SVT", "SNT", "BKT"]
@@ -1355,6 +1423,23 @@ def run_self_test() -> int:
     assert gvr0["TestType"] == "Vram" and gvr0["Duration"] == "00:15:00"
     assert gvr0["VramConfig"]["MemoryInPercent"] == 90
     assert "CombinedConfig" not in gvr0
+
+    with tempfile.TemporaryDirectory(prefix="sf_occt_") as tmp:
+        drive = pathlib.Path(tmp)
+        common = drive / "Steam" / "steamapps" / "common"
+        (common / "Other").mkdir(parents=True)
+        (common / "Other" / "OCCT.exe").touch()
+        direct = common / "OCCT" / "OCCT.exe"
+        direct.mkdir(parents=True)
+        assert _find_steam_occt([drive]) is None
+        direct.rmdir()
+        # Leave earlier fixtures in place to verify deterministic precedence.
+        for base in (drive / "Program Files" / "Steam", drive / "Program Files (x86)" / "Steam",
+                     drive / "SteamLibrary", drive / "Steam"):
+            exe = base / "steamapps" / "common" / "OCCT" / "OCCT.exe"
+            exe.parent.mkdir(parents=True, exist_ok=True)
+            exe.touch()
+            assert _find_steam_occt([drive]) == str(exe)
 
     # 3. Verify synthetic OCCT crash JSON parsing across soft errors, handoff errors, and Kernel-Power 41 hard reset
     synth_occt_crash = {
@@ -1489,6 +1574,25 @@ def run_self_test() -> int:
     assert cmp_stretch["classification"] == "severe_dldo_clock_stretching"
     assert cmp_stretch["comp_slowdown_pct"] > 13.0
 
+    from unittest.mock import patch
+
+    sample = {"last_boot_utc": "2026-01-01T00:00:00Z", "whea_count_since_boot": 0, "whea_events": []}
+    for payload, rc, expected in (
+        (sample, 0, True), ({**sample, "whea_count_since_boot": 1, "whea_events": [{}]}, 0, False),
+        (sample, 1, None), ({**sample, "whea_count_since_boot": False}, 0, None),
+        ({**sample, "whea_events": [{}]}, 0, None), ({**sample, "last_boot_utc": None}, 0, None),
+        ("{malformed", 0, None),
+    ):
+        raw_out = payload if isinstance(payload, str) else json.dumps(payload)
+        proc = subprocess.CompletedProcess([], rc, raw_out, "")
+        with patch.object(subprocess, "run", return_value=proc):
+            try:
+                result = query_whea_since_boot()
+            except RuntimeError:
+                assert expected is None
+            else:
+                assert expected is not None and result["pass_gate"] is expected
+
     # 7. Verify universal --json acceptance across all subcommands (including check-whea --json!)
     cli_parser = build_parser()
     for sample_argv in (
@@ -1510,13 +1614,15 @@ def run_self_test() -> int:
                 "self_test": "PASSED",
                 "system_mutations": 0,
                 "verified": [
-                    "ycruncher_ram_sizing_clamp_16_46_gib",
+                    "ycruncher_ram_budget_minimum_cap_and_missing_host_data",
                     "occt_17_3state_coreconfigs_state0_exclusion_cycle_and_all_active",
                     "occt_gpu_3d_adaptive_vram_combined_builder",
+                    "steam_occt_discovery",
                     "occt_crash_json_parser_sustained_handoff_kp41",
                     "ycruncher_log_parser_errors_and_fftv4_speed_regression",
                     "ycruncher_bench_cmd_binaries_worker_affinity_no_pf_none_no_nw",
                     "parse_ycruncher_pi_silent_dldo_clock_stretching_gate",
+                    "reject_unavailable_and_inconsistent_whea_data",
                     "universal_json_cli_flag_including_check_whea",
                 ],
             },
