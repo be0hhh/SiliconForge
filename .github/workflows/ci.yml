@@ -205,6 +205,16 @@ jobs:
           }
           Write-Host "[PASS] Switcher contract verified: $($swOut -join ' ')"
 
+          $powerIndicesTest = "tests/power-indices.ps1"
+          if (-not (Test-Path $powerIndicesTest)) {
+              throw "FAIL: Missing power-indices contract test at $powerIndicesTest"
+          }
+          $piOut = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $powerIndicesTest 2>&1
+          if ($LASTEXITCODE -ne 0) {
+              throw "FAIL: $powerIndicesTest exited with code ${LASTEXITCODE}:`n$($piOut -join "`n")"
+          }
+          Write-Host "[PASS] Power indices contract verified: $($piOut -join ' ')"
+
           $wprProfile = "skills/silicon-forge/assets/UsbMouseDpc.wprp"
           if (-not (Test-Path $wprProfile)) {
               throw "FAIL: Missing WPR profile at $wprProfile"
