@@ -1126,17 +1126,44 @@ L_WRITE_GOLD:
 """
 
 
+def select_ptx(major: int, minor: int, *, turing_bench: bool) -> bytes:
+    """Only a standalone benchmark may select the experimental SM 7.5 target."""
+    if turing_bench:
+        if (major, minor) != (7, 5):
+            raise RuntimeError("--turing requires compute capability 7.5")
+        return PTX_SRC.replace(b".target sm_80", b".target sm_75", 1)
+    if major < 8:
+        raise RuntimeError(f"SM {major}.{minor} cannot use sm_80. SM 7.5 supports bench --turing only.")
+    return PTX_SRC
+
+
+def vram_buffer_bytes(size_gib: float, available: int) -> int:
+    # The copy workload needs two full buffers plus its error counter.
+    if not math.isfinite(size_gib) or size_gib <= 0 or available < 0:
+        raise ValueError("VRAM buffer size must be a positive finite GiB value")
+    size = int(size_gib * (1 << 30)) // 16 * 16
+    if size < 16 or 2 * size + 16 > available:
+        raise ValueError("Two VRAM buffers and an error counter must fit; reduce --vram-gib")
+    return size
+
+
 class CudaTortureWorker:
-    def __init__(self, gpu_index: int = 0) -> None:
+    def __init__(self, gpu_index: int = 0, *, turing_bench: bool = False) -> None:
         self.bridge = NvidiaHardwareBridge(gpu_index=gpu_index)
         self.cu = ctypes.WinDLL("nvcuda.dll")
         self._chk(self.cu.cuInit(0), "cuInit")
         self.dev = ctypes.c_int()
         self._chk(self.cu.cuDeviceGet(ctypes.byref(self.dev), gpu_index), "cuDeviceGet")
+        major, minor = ctypes.c_int(), ctypes.c_int()
+        # CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR / MINOR, not the NVML ordinal.
+        for attribute, dest in ((75, major), (76, minor)):
+            self._chk(self.cu.cuDeviceGetAttribute(ctypes.byref(dest), attribute, self.dev), "cuDeviceGetAttribute")
+        self.capability = (major.value, minor.value)
+        ptx = select_ptx(*self.capability, turing_bench=turing_bench)
         self.ctx = ctypes.c_void_p()
         self._chk(self.cu.cuCtxCreate_v2(ctypes.byref(self.ctx), 0, self.dev.value), "cuCtxCreate")
         self.mod = ctypes.c_void_p()
-        self._chk(self.cu.cuModuleLoadData(ctypes.byref(self.mod), PTX_SRC), "cuModuleLoadData")
+        self._chk(self.cu.cuModuleLoadData(ctypes.byref(self.mod), ptx), "cuModuleLoadData")
         self.fn_init = self._get_fn(b"init_vram")
         self.fn_copy = self._get_fn(b"copy_verify_vram")
         self.fn_shader = self._get_fn(b"shader_stress")
@@ -1181,9 +1208,14 @@ class CudaTortureWorker:
             self.cu.cuCtxDestroy_v2(self.ctx)
             self.ctx = ctypes.c_void_p()
 
+    def buffer_size(self, size_gib: float) -> int:
+        free, total = ctypes.c_size_t(), ctypes.c_size_t()
+        self._chk(self.cu.cuMemGetInfo_v2(ctypes.byref(free), ctypes.byref(total)), "cuMemGetInfo")
+        return vram_buffer_bytes(size_gib, free.value)
+
     def bench_vram(self, size_gib: float = 2.5, passes: int = 24) -> dict[str, Any]:
         passes = max(2, (int(passes) // 2) * 2)
-        n_bytes = (int(size_gib * (1024**3)) // 16) * 16
+        n_bytes = self.buffer_size(size_gib)
         n_vec4 = n_bytes // 16
         d_a = self.alloc(n_bytes)
         d_b = self.alloc(n_bytes)
@@ -1383,18 +1415,22 @@ def run_supervised_worker(worker_args: list[str], timeout_sec: int) -> dict[str,
     return result
 
 
-def preflight_worker(args: argparse.Namespace, stock: dict[str, Any] | None) -> None:
+def preflight_worker(args: argparse.Namespace, stock: dict[str, Any] | None) -> dict[str, Any]:
     """Load the real PTX and resolve its entry points before any possible NVAPI write."""
     if args.gpu_index < 0 or (stock is not None and stock.get("gpu_index") != args.gpu_index):
         raise ValueError("Invalid GPU index or backup from a different GPU index")
-    result = run_supervised_worker(
-        ["--worker-mode", "probe", "--gpu-index", str(args.gpu_index)], args.timeout
-    )
+    probe = ["--worker-mode", "probe", "--gpu-index", str(args.gpu_index)]
+    if args.subcommand in ("sweep-vram", "bench"):
+        probe += ["--probe-vram", "--vram-gib", str(args.vram_gib)]
+    if args.subcommand in ("probe-cuda", "bench") and args.turing:
+        probe.append("--worker-turing")
+    result = run_supervised_worker(probe, args.timeout)
     if not result["ok"] or result.get("stage") != "probe":
         raise RuntimeError("CUDA preflight did not complete")
     # NVAPI and CUDA ordinals are not a physical device identity on multi-GPU hosts.
     if stock is not None and (result.get("gpu_count") != 1 or args.gpu_index != 0):
         raise RuntimeError("Cannot safely match NVAPI and CUDA devices for writes on multi-GPU hosts")
+    return result
 
 
 @contextmanager
@@ -2168,9 +2204,16 @@ def cmd_apply_vf(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_probe_cuda(args: argparse.Namespace) -> int:
+    print(json.dumps(preflight_worker(args, None), indent=2))
+    return 0
+
+
 def cmd_bench(args: argparse.Namespace) -> int:
-    backup_path = pathlib.Path(args.backup)
-    stock = require_valid_backup(backup_path) if backup_path.exists() else None
+    if args.turing and args.backup is not None:
+        raise ValueError("--turing is a stock-only benchmark; it cannot restore an NVAPI backup")
+    backup_path = pathlib.Path(args.backup if args.backup is not None else DEFAULT_BACKUP_PATH)
+    stock = require_valid_backup(backup_path) if not args.turing and backup_path.exists() else None
     preflight_worker(args, stock)
     bridge = NvidiaHardwareBridge(gpu_index=args.gpu_index) if stock else None
     if bridge and bridge.gpu_count != 1:
@@ -2189,6 +2232,8 @@ def cmd_bench(args: argparse.Namespace) -> int:
         "--transient-sec",
         str(args.transient_sec),
     ]
+    if args.turing:
+        w_args.append("--worker-turing")
     try:
         res = run_supervised_worker(w_args, args.timeout)
     except BaseException:
@@ -2397,10 +2442,15 @@ def sweep_core(
 
 
 def run_worker_entrypoint(args: argparse.Namespace) -> int:
-    suite = CudaTortureWorker(gpu_index=args.gpu_index)
+    if args.worker_turing and args.worker_mode not in ("probe", "full"):
+        raise ValueError("SM 7.5 is not supported for automated clock sweeps")
+    suite = CudaTortureWorker(gpu_index=args.gpu_index, turing_bench=args.worker_turing)
     try:
         if args.worker_mode == "probe":
-            out = {"ok": True, "stage": "probe", "gpu_count": suite.bridge.gpu_count}
+            out = {"ok": True, "stage": "probe", "gpu_count": suite.bridge.gpu_count,
+                   "compute_capability": list(suite.capability)}
+            if args.probe_vram:
+                out["vram_buffer_bytes"] = suite.buffer_size(args.vram_gib)
         elif args.worker_mode == "vram":
             vals: list[float] = []
             errs = 0
@@ -2467,7 +2517,7 @@ def _test_worker_failures(base_points: list[tuple[float, float]]) -> None:
     crash = subprocess.CompletedProcess([], 1, "", "cuModuleLoadData failed")
     malformed = subprocess.CompletedProcess([], 0, "RESULT_JSON:{", "")
     timeout = subprocess.TimeoutExpired("worker", 25)
-    for command in ("sweep-core", "sweep-vram", "bench"):
+    for command in ("probe-cuda", "sweep-core", "sweep-vram", "bench"):
         def simulate(responses: list[Any], expected: int, *flags: str, fail_set: bool = False) -> Mock:
             out, err = StringIO(), StringIO()
             with (patch.object(pathlib.Path, "exists", return_value=True),
@@ -2483,10 +2533,22 @@ def _test_worker_failures(base_points: list[tuple[float, float]]) -> None:
                 assert json.loads(err.getvalue() or out.getvalue())["ok"] is (rc == 0)
                 if responses:
                     assert "probe" in run.call_args_list[0].args[0]
+                    for invocation in run.call_args_list:
+                        worker = build_parser().parse_args(invocation.args[0][2:])
+                        assert worker.worker and worker.worker_turing == ("--turing" in flags)
                 else:
                     run.assert_not_called()
                 return bridge
 
+        if command == "probe-cuda":
+            for problem in (crash, malformed, timeout):
+                assert not simulate([problem], 1).method_calls
+            assert not simulate([], 1, "--gpu-index", "-1").method_calls
+            assert not simulate([probe], 0).method_calls
+            assert not simulate([reply(stage="probe", gpu_count=2)], 0).method_calls
+            assert not simulate([probe], 0, "--turing").method_calls
+            assert not simulate([crash], 1, "--turing").method_calls
+            continue
         for problem in (crash, malformed, timeout, reply(stage="probe", gpu_count=2)):
             assert not simulate([problem], 1).method_calls
         assert not simulate([], 1, "--gpu-index", "1").method_calls
@@ -2497,6 +2559,8 @@ def _test_worker_failures(base_points: list[tuple[float, float]]) -> None:
             assert bridge.set_boost_table.call_count == (1 if command == "bench" else 2)
         if command == "bench":
             assert not simulate([probe, reply()], 0).method_calls
+            assert not simulate([probe, crash], 1, "--turing").method_calls
+            assert not simulate([], 1, "--turing", "--backup", "ignored.json").method_calls
             continue
         core = command == "sweep-core"
         good = reply(sustained={"sustained_score": 100.0}) if core else reply(median_gbps=200)
@@ -2526,6 +2590,22 @@ def run_self_test() -> int:
         base_points.append((v_mv, b_mhz))
 
     _test_worker_failures(base_points)
+    assert select_ptx(8, 0, turing_bench=False) is PTX_SRC
+    assert select_ptx(9, 0, turing_bench=False) is PTX_SRC
+    assert b".target sm_75" in select_ptx(7, 5, turing_bench=True)
+    for major, minor, opt_in in ((7, 5, False), (7, 0, True), (8, 0, True)):
+        try:
+            select_ptx(major, minor, turing_bench=opt_in)
+        except RuntimeError:
+            continue
+        raise AssertionError("Unexpected PTX target accepted")
+    assert vram_buffer_bytes(1.0, (2 << 30) + 16) == 1 << 30
+    for size in (-1.0, 0.0, 1.0, float("nan"), float("inf")):
+        try:
+            vram_buffer_bytes(size, (2 << 30) + 15)
+        except ValueError:
+            continue
+        raise AssertionError("Invalid buffer size accepted")
 
     # 2. Verify Guardrail 1: widened P2 -> P0 VRAM guardband (400..1200 MHz for DX12 GPUUploadHeaps GDDR7)
     gb_500 = compute_p0_safe_vram_offset_mhz(3000, 500)
@@ -2768,6 +2848,8 @@ def run_self_test() -> int:
         ["fan-control", "--dry-run", "--json"],
         ["restore-fan-auto", "--dry-run", "--json"],
         ["apply-vf", "--offset-mhz", "225", "--workload-mode", "dx12-tensor", "--dry-run", "--json"],
+        ["probe-cuda", "--json"],
+        ["probe-cuda", "--turing", "--json"],
         ["bench", "--json"],
         ["sweep-vram", "--guardband-mhz", "1000", "--json"],
         ["sweep-core", "--workload-mode", "dx12-tensor", "--json"],
@@ -2788,6 +2870,7 @@ def run_self_test() -> int:
                     "clock_boost_table_9248b_masked_fail_closed_and_read_vf_slot_parity",
                     "diagnose_tdr_nvlddmkm_153_empty_message_xml_and_livekernelevent_141",
                     "inline_ptx_kernels_init_copy_shader",
+                    "sm75_target_selection_and_vram_budget_offline_only",
                     "preflight_without_writes_and_rollback_on_worker_failure",
                     "nvapi_fan_coolers_1580b_1704b_1452b_and_restore_auto",
                     "universal_json_cli_flag_parity",
@@ -2809,6 +2892,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--self-test", action="store_true", help="Run 100%% offline math/struct/PTX unit tests (0 HW writes).")
     p.add_argument("--json", action="store_true", default=True, help="Output structured JSON.")
+    p.add_argument("--probe-vram", action="store_true", help=argparse.SUPPRESS)
+    p.add_argument("--worker-turing", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--worker", action="store_true", help="Internal isolated nvcuda.dll PTX stress worker.")
     p.add_argument("--worker-mode", choices=["full", "vram", "core", "probe"], default="full", help=argparse.SUPPRESS)
     p.add_argument("--gpu-index", type=int, default=0, help="Physical NVIDIA GPU index (default: 0).")
@@ -2907,9 +2992,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_app.add_argument("--dry-run", action="store_true", help="Compute and print VF curve JSON without touching hardware.")
     p_app.add_argument("--json", action="store_true", default=True, help="Output structured JSON.")
 
+    p_probe = sub.add_parser("probe-cuda", help="Load PTX and resolve kernels without launching a workload.")
+    p_probe.add_argument("--gpu-index", type=int, default=0)
+    p_probe.add_argument("--timeout", type=int, default=35)
+    p_probe.add_argument("--json", action="store_true", default=True)
+    p_probe.add_argument("--turing", action="store_true", help="Try the experimental SM 7.5 target.")
+
     p_ben = sub.add_parser("bench", help="Run watchdog-supervised inline PTX VRAM + SM golden-hash + dI/dt slam test.")
     p_ben.add_argument("--gpu-index", type=int, default=0)
-    p_ben.add_argument("--backup", default=str(DEFAULT_BACKUP_PATH), help="Stock backup JSON for instant TDR rollback.")
+    p_ben.add_argument("--turing", action="store_true", help="Experimental SM 7.5 benchmark at stock; no NVAPI writes or rollback.")
+    p_ben.add_argument("--backup", help="Stock backup JSON for instant TDR rollback.")
     p_ben.add_argument("--vram-gib", type=float, default=2.5, help="Per-buffer VRAM test allocation in GiB.")
     p_ben.add_argument("--vram-passes", type=int, default=24, help="Number of 128-bit SplitMix copy/verify passes.")
     p_ben.add_argument("--sustained-sec", type=float, default=4.0, help="Sustained FP32+SFU+INT32 duration in seconds.")
@@ -2973,6 +3065,7 @@ def main(argv: list[str] | None = None) -> int:
         "fan-control": cmd_fan_control,
         "restore-fan-auto": cmd_restore_fan_auto,
         "apply-vf": cmd_apply_vf,
+        "probe-cuda": cmd_probe_cuda,
         "bench": cmd_bench,
         "sweep-vram": cmd_sweep_vram,
         "sweep-core": cmd_sweep_core,

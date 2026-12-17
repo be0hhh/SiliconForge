@@ -83,6 +83,8 @@ Every curve produced by `gpu_nvidia_oc.py` (`apply-vf`, `sweep-vram`, `sweep-cor
 
 `bench`, `sweep-vram` and `sweep-core` first load the PTX and resolve all kernels in a separate worker without writing or restoring NVAPI state. An unsupported target (e.g. Turing with `sm_80`), driver failure, or timeout aborts before tuning. Do not retry at higher power. Sweeps require a single physical NVIDIA GPU, a backup made on that GPU and a matching index; `--max-power-limit` is opt-in. A failed measurement process is not a measured frequency ceiling.
 
+**Turing (compute capability 7.5) — experimental, not an OC preset.** With consent, `python scripts/gpu_nvidia_oc.py probe-cuda --turing` asks the driver to JIT the same PTX 8.0 kernels for `sm_75` and resolve their symbols. It does not launch them or change settings. Only after a successful probe, at verified stock settings and with separate stress-test approval, `bench --turing` may exercise the kernels. This path never writes NVAPI state, including rollback, and does not accept a backup. Neither sweep accepts this target. Buffer size is per buffer; two buffers and an error counter must fit in currently available device memory. Offline tests cover routing and sizing, not hardware correctness.
+
 All live NVAPI sweeps run hardware mutations in the parent supervisor while executing inline `.version 8.0 .target sm_80` PTX kernels in a child `--worker` subprocess bounded by a **`25–45 s` watchdog timeout** (restoring `nvapi_stock_backup.json` automatically on timeout, TDR `CUDA rc=999`, or worker errors):
 
 1. **Read-Only Recon, Masked VF Readback & Mandatory Stock Backup**:
