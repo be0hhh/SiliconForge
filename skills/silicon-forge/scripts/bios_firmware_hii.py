@@ -1338,6 +1338,133 @@ def _build_synthetic_cap_image() -> bytes:
     return cap_prefix + bytes(guided_hdr) + lzma_comp
 
 
+# Experimental *inspection only*. These are observed container offsets, not
+# offsets that may be used for writes. Other MSI layouts need separate evidence.
+_OCB_HEADER = struct.Struct("<5s12sII")
+_OCB_RECORD = struct.Struct("<IH")
+_OCB_TAIL_BYTES = 256
+_OCB_FOOTER_BYTES = 106
+_OCB_MAX_SIZE = 1 << 20
+
+
+def parse_msi_ocb(blob: bytes) -> Tuple[str, Dict[int, bytes]]:
+    """Recognize the bounded MOS/OCI envelope; never assume a valid import."""
+    footer = len(blob) - _OCB_FOOTER_BYTES
+    end = footer - _OCB_TAIL_BYTES
+    if end < _OCB_HEADER.size or len(blob) > _OCB_MAX_SIZE:
+        raise ValueError("Unsupported OCB size")
+    magic, version, check, count = _OCB_HEADER.unpack_from(blob)
+    if magic != b"$MOS$" or not re.fullmatch(rb"E[A-Z0-9]{7}\.[A-Z0-9]{3}", version):
+        raise ValueError("Unsupported MSI MOS header")
+    if not blob.startswith(b"$OCI$\0" + version.replace(b".", b"\0") + b"\0", footer):
+        raise ValueError("OCB footer or firmware identity mismatch")
+    # Observed additive invariant, not a signature or a vendor-specified CRC.
+    if (sum(blob[:17]) + check + sum(blob[21:])) & 0xFFFFFFFF:
+        raise ValueError("Unsupported or damaged OCB: additive check failed")
+    if not 1 <= count <= min(4096, (end - _OCB_HEADER.size) // _OCB_RECORD.size):
+        raise ValueError("Invalid OCB record count")
+    records: Dict[int, bytes] = {}
+    pos = _OCB_HEADER.size
+    for _ in range(count):
+        if pos + _OCB_RECORD.size > end:
+            raise ValueError("Truncated OCB record header")
+        key, length = _OCB_RECORD.unpack_from(blob, pos)
+        pos += _OCB_RECORD.size
+        if key in records or pos + length > end:
+            raise ValueError("Duplicate or truncated OCB record")
+        records[key] = blob[pos:pos + length]
+        pos += length
+    if pos != end or not records.get(0):
+        raise ValueError("Unrecognized OCB layout")
+    return version.decode("ascii"), records
+
+
+def ocb_candidates(records: Dict[int, bytes], questions: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    # Restrict output to enumerated OC choices; skip strings, passwords, security
+    # state, raw records and other identifiers. Keep duplicate menu entries separate.
+    stores = {"Setup": 0, "AOD_SETUP": 120, "AmdSetup": 122}
+    prompts = {"A-XMP", "FCLK Frequency", "UCLK DIV1 MODE", "DRAM Frequency", "PBO Limits",
+               "Precision Boost Overdrive", "CPU Boost Clock Override", "Curve Optimizer", "SVM Mode", "IOMMU"}
+    candidates = []
+    for q in questions:
+        key = stores.get(q["varstore"])
+        if key is None or q["op"] != "OneOf" or q["prompt"].strip() not in prompts:
+            continue
+        data = records.get(key, b"")
+        off, width = q["offset"], q["width"]
+        if (not data or len(data) != q["varstore_size"] or width not in (1, 2, 4, 8)
+                or off < 0 or off + width > len(data)):
+            continue
+        value = int.from_bytes(data[off:off + width], "little")
+        labels = {opt["label"] for opt in q["options"] if opt["value"] == value and opt["label"]}
+        if len(labels) != 1:
+            continue
+        candidates.append({"record": key, "offset": off, "store": q["varstore"], "prompt": q["prompt"],
+                           "label": labels.pop(), "path": q.get("breadcrumb"), "conditional": q.get("suppressed")})
+    return candidates
+
+
+def inspect_msi_ocb(blob: bytes, firmware: Optional[bytes] = None) -> Dict[str, Any]:
+    version, records = parse_msi_ocb(blob)
+    result = {"firmware_id": version, "record_count": len(records), "read_only": True,
+              "warning": "Experimental layout. Candidates are not active settings or proof of importability."}
+    if firmware is not None:
+        markers = set(re.findall(rb"[$]MSESGN[$](E[A-Z0-9]{7}\.[A-Z0-9]{3})(?![A-Z0-9])", firmware))
+        if markers != {version.encode("ascii")}:
+            raise ValueError("Missing, ambiguous or mismatched MSI firmware identifier")
+        result["candidates"] = ocb_candidates(records, extract_hii_database(firmware)["questions"])
+    return result
+
+
+def cmd_inspect_msi(args: argparse.Namespace) -> int:
+    try:
+        with pathlib.Path(args.profile).open("rb") as f:
+            blob = f.read(_OCB_MAX_SIZE + 1)
+        firmware = None
+        if args.firmware:
+            with pathlib.Path(args.firmware).open("rb") as f:
+                firmware = f.read((64 << 20) + 1)
+            if len(firmware) > 64 << 20:
+                raise ValueError("Expected an extracted firmware image up to 64 MiB")
+        print(json.dumps(inspect_msi_ocb(blob, firmware), indent=2))
+        return 0
+    except (ValueError, OSError, struct.error) as exc:
+        print(json.dumps({"error": str(exc) if isinstance(exc, ValueError) else "Unable to read MSI inputs"}), file=sys.stderr)
+        return 1
+
+
+def _test_msi_ocb_reader() -> None:
+    def fixture(record_bytes: bytes, count: int = 1) -> bytes:
+        header = _OCB_HEADER.pack(b"$MOS$", b"E0000AAA.000", 0, count)
+        footer = b"$OCI$\0E0000AAA\x00000\0".ljust(106, b"\0")
+        sample = bytearray(header + record_bytes + bytes(256) + footer)
+        struct.pack_into("<I", sample, 17, (-sum(sample)) & 0xFFFFFFFF)
+        return bytes(sample)
+
+    r = _OCB_RECORD.pack(0, 2) + b"\x01\x00"
+    blob = fixture(r)
+    assert inspect_msi_ocb(blob)["record_count"] == 1
+    _, records = parse_msi_ocb(blob)
+    question = dict(varstore="Setup", op="OneOf", prompt="A-XMP", varstore_size=2, offset=0, width=1,
+                    options=[{"label": "Fixture", "value": 1}])
+    assert ocb_candidates(records, [question])[0]["label"] == "Fixture"
+    for change in ({"offset": 2}, {"varstore_size": 3}, {"op": "String"}, {"prompt": "Secure Boot"},
+                   {"options": []}, {"options": question["options"] + [{"label": "Conflict", "value": 1}]}):
+        assert not ocb_candidates(records, [{**question, **change}])
+    for bad in (blob[:-1], blob[:26] + b"X" + blob[27:], fixture(r + r, 2), fixture(r[:-1]),
+                fixture(r, 2), fixture(r + b"X"), fixture(r, 0), blob.replace(b"$OCI$", b"$BAD$")):
+        try:
+            parse_msi_ocb(bad)
+        except ValueError:
+            continue
+        raise AssertionError("Invalid MSI profile accepted")
+    try:
+        inspect_msi_ocb(blob, b"$MSESGN$E0000AAA.001")
+    except ValueError:
+        return
+    raise AssertionError("Mismatched firmware accepted")
+
+
 def run_self_test() -> int:
     # 0) Verify canonical 11-VarStore CamelCase <-> .CMO section & short alias mapping
     expected_aliases = {
@@ -1666,6 +1793,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="subcommand")
 
+    msi = sub.add_parser("inspect-msi", help="Inspect a recognized MSI OCB envelope, without writing a profile.")
+    msi.add_argument("profile", help="Local, unmodified OCB export")
+    msi.add_argument("--firmware", help="Optional matching trusted raw firmware image for candidate HII options")
+    msi.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="JSON output (default)")
+
     p_dxe = sub.add_parser(
         "extract-dxe",
         help="Extract PE32+ DXE drivers (Setup, ProfileData, vendor OC profile loaders) for REA MCP.",
@@ -1750,7 +1882,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(argv)
     if args.self_test:
+        _test_msi_ocb_reader()
         return run_self_test()
+    if args.subcommand == "inspect-msi":
+        return cmd_inspect_msi(args)
     if args.subcommand == "extract-dxe":
         return cmd_extract_dxe(args)
     if args.subcommand == "extract-hii":
