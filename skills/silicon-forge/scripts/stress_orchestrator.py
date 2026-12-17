@@ -1055,7 +1055,10 @@ def query_whea_since_boot() -> dict[str, Any]:
     )
     if proc.returncode != 0 or not proc.stdout.strip():
         raise RuntimeError(f"WHEA PowerShell query failed: {proc.stderr.strip()}")
-    parsed = json.loads(proc.stdout.strip())
+    try:
+        parsed = json.loads(proc.stdout.strip())
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("WHEA query returned malformed JSON") from exc
     if not isinstance(parsed, dict) or not parsed.get("last_boot_utc"):
         raise RuntimeError("WHEA query returned no boot time")
     count = parsed.get("whea_count_since_boot")
@@ -1532,8 +1535,10 @@ def run_self_test() -> int:
         (sample, 0, True), ({**sample, "whea_count_since_boot": 1, "whea_events": [{}]}, 0, False),
         (sample, 1, None), ({**sample, "whea_count_since_boot": False}, 0, None),
         ({**sample, "whea_events": [{}]}, 0, None), ({**sample, "last_boot_utc": None}, 0, None),
+        ("{malformed", 0, None),
     ):
-        proc = subprocess.CompletedProcess([], rc, json.dumps(payload), "")
+        raw_out = payload if isinstance(payload, str) else json.dumps(payload)
+        proc = subprocess.CompletedProcess([], rc, raw_out, "")
         with patch.object(subprocess, "run", return_value=proc):
             try:
                 result = query_whea_since_boot()
