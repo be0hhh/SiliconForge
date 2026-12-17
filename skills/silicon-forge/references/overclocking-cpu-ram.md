@@ -33,6 +33,15 @@ Before modifying any CPU, IMC, or DRAM parameter (via offline UEFI profile or ma
 
 ## 2. AMD Ryzen & X3D CPU Tuning (AM5 & AM4)
 
+### AM4 desktop Zen 3 / DDR4: separate path
+
+For a confirmed AM4 board with DDR4 (for example a non-X3D Ryzen 5000 desktop), use this path instead of the AM5-specific examples below. Topology classification alone does not determine the socket. Never transfer AM5 voltage, DDR5 timings, CCD-specific ceilings or per-core offsets to this platform.
+
+1. Record firmware version, stock CPU limits, boot/security settings, baseline frame times and task throughput. Establish recovery **before** changes: a known-good configuration, the board-specific no-POST procedure and access to any required disk recovery key outside the machine. Preserve SVM and the security configuration required by virtualized workloads and anti-cheat.
+2. Compare the module slots, part numbers, capacities and per-module configured transfer rates. SMBIOS `Speed` is not an SPD profile table; `expo_xmp_active: null` means **unknown**. A DDR4-2133 reading alone proves neither a faster supported bin nor that XMP is available. If data are incomplete or mixed, confirm the kit and population rules before proceeding.
+3. Keep the CPU stock while evaluating one supported memory profile. Start with fabric and controller on Auto. Check actual MCLK/UCLK/FCLK: a synchronous DDR4-3200 example is 1600/1600/1600 MHz, not 3200 MHz fabric. This is a unit conversion, not a prescribed frequency. Validate memory errors, cold boot, sleep/resume and application integrity before resuming production work. Do not copy DDR5 Nitro, MCR or refresh presets.
+4. If there is a measured CPU bottleneck, compare default Precision Boost against one PBO change at a time. Check available controls on that CPU and firmware. Treat CO as a separate optional experiment: include light single-threaded loads, idle transitions and individual cores, not just all-core heat. Record effective clocks, temperatures under the same workload, completed work and new hardware events. No WHEA events alone is not proof of stability. On errors, reduced throughput or a failed mandatory workload, revert to the last validated state.
+
 ### 2.1 Disabling Harmful Auto-Overclocks, Selective `CCD1` Fmax & Cooler-Matched PBO Limits
 
 | BIOS Parameter | Safe Engineering Setting | Why Vendor Defaults Fail on Ryzen / X3D |
@@ -164,7 +173,7 @@ Because AMD fuses a hard multiplier ceiling on 3D V-Cache dies (`~500–700 MHz`
    - Set **both `Disabled`** (deterministic full PHY retraining on boot, lowest latency, highest Dual-Rank stability) OR **both `Enabled`** (fast POST after stability is proven).
 4. **Infinity Fabric (`FCLK`) & VDCI Latency**:
    - **AM5 (Decoupled)**: `FCLK = 2133 MHz` at DDR5-6000 (`3:2` harmonic alignment, `+6.7%` read/cross-CCD bandwidth over stock `2000 MHz`). **Skip `2033` and `2067 MHz`** at DDR5-6000 (breaks the `3:2` synchronous ratio without enough clock delta to overcome the async FIFO latency penalty — slower than `2000 MHz`!), keep **`Fclk VDCI Mode Pref = Auto`** (`Predictive` adds latency and is only for extreme LN2 clocking), and avoid `2167–2200 MHz` unless `y-cruncher` `VT3` and `FFTv4` show zero iteration-to-iteration speed regression.
-   - **AM4 (Coupled `1:1:1`)**: Lock `FCLK = UCLK = MCLK` (`1800 MHz` for DDR4-3600, `1867–1900 MHz` for DDR4-3733/3800 only with `WHEA == 0`).
+   - **AM4 (Coupled `1:1:1`)**: Verify the effective ratios and validate the memory independently; see the AM4 desktop path above.
 
 ---
 

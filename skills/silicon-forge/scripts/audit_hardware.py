@@ -1441,6 +1441,16 @@ foreach ($dm in $dimms) {
     if ($dm.ConfiguredClockSpeed) { $cfgSpeeds += [int]$dm.ConfiguredClockSpeed }
 }
 $out.memory = [ordered]@{
+    modules                 = @(foreach ($dm in $dimms) {
+        [ordered]@{
+            slot                 = ("$($dm.DeviceLocator)").Trim()
+            part_number          = ("$($dm.PartNumber)").Trim()
+            capacity_bytes       = [int64]$dm.Capacity
+            smbios_memory_type   = [int]$dm.SMBIOSMemoryType
+            reported_speed_mts   = [int]$dm.Speed
+            configured_speed_mts = [int]$dm.ConfiguredClockSpeed
+        }
+    })
     installed_bytes         = $totalBytes
     dimm_count              = $dimms.Count
     jedec_speed_mhz         = if ($speeds.Count -gt 0) { ($speeds | Measure-Object -Maximum).Maximum } else { 0 }
@@ -2331,6 +2341,20 @@ def query_skill_update_status(
     }
 
 
+def memory_profile_evidence(memory: Dict[str, Any]) -> Dict[str, Any]:
+    """SMBIOS rates describe modules, not whether firmware applied an XMP/EXPO profile."""
+    modules = memory.get("modules") or []
+    rates = sorted({m["configured_speed_mts"] for m in modules if m.get("configured_speed_mts", 0) > 0})
+    types = {m.get("smbios_memory_type") for m in modules}
+    generation = {26: "DDR4", 34: "DDR5"}.get(next(iter(types))) if len(types) == 1 else None
+    return {
+        "memory_generation": generation,
+        "configured_rates_mts": rates,
+        "multiple_configured_rates": len(rates) > 1,
+        "expo_xmp_active": None,  # Unknown, not disabled. Confirm in firmware.
+    }
+
+
 def collect_hardware_audit() -> Dict[str, Any]:
     """Run full read-only hardware, topology & workload audit."""
     ps_data = _run_powershell_probe()
@@ -2433,13 +2457,7 @@ def collect_hardware_audit() -> Dict[str, Any]:
     installed_gb = float(mem_raw.get("installed_bytes", 0) or 0) / (1024 ** 3)
     visible_gb = float(os_raw.get("visible_ram_kb", 0) or 0) / (1024 ** 2)
     carveout = evaluate_memory_carveout(installed_gb, visible_gb, has_dgpu, has_igpu)
-    cfg_mhz = int(mem_raw.get("configured_speed_mhz", 0) or 0)
-    jedec_mhz = int(mem_raw.get("jedec_speed_mhz", 0) or 0)
-    memory_section = {
-        **mem_raw,
-        **carveout,
-        "expo_xmp_active": cfg_mhz > 4800 or (jedec_mhz > 0 and cfg_mhz > jedec_mhz),
-    }
+    memory_section = {**mem_raw, **carveout, **memory_profile_evidence(mem_raw)}
 
     storage_raw = ps_data.get("storage", {}) if isinstance(ps_data, dict) else {}
     enriched_vols: List[Dict[str, Any]] = []
@@ -2655,7 +2673,7 @@ def format_human_summary(report: Dict[str, Any]) -> str:
         f"Power Plan : {cpu.get('active_power_scheme_name')} ({cpu.get('active_power_scheme_guid')}) | OverlayBlocking={cpu.get('best_perf_overlay_blocking')}",
         f"Board/BIOS : {bb.get('board_manufacturer')} {bb.get('board_product')} | BIOS {bb.get('smbios_bios_ver')} ({bb.get('bios_release_date')}) | OrphanNBAzalia={bb.get('orphan_nb_azalia_present')}",
         f"Boot Lock  : pcie_refclk_locked={bb.get('pcie_refclk_locked')} ({bb.get('reason')})",
-        f"Memory     : {mem.get('installed_gb')} GB installed ({mem.get('visible_gb')} GB visible, {mem.get('dimm_count')} DIMMs @ {mem.get('configured_speed_mhz')} MT/s) | UMA Carveout Suspected={mem.get('igpu_uma_carveout_suspected')}",
+        f"Memory     : {mem.get('installed_gb')} GB installed ({mem.get('visible_gb')} GB visible, {mem.get('dimm_count')} DIMMs, {mem.get('memory_generation') or 'type unknown'}, configured MT/s: {mem.get('configured_rates_mts') or 'unknown'}, XMP/EXPO: verify in UEFI) | UMA Carveout Suspected={mem.get('igpu_uma_carveout_suspected')}",
         f"GPU / HAGS : {[a.get('name') for a in gpu.get('adapters', [])]} | D3DKMT HAGS={gpu.get('hags', {}).get('hw_sch_enabled')} (Reg={gpu.get('hags', {}).get('hw_sch_mode_registry')}) | ReBAR={gpu.get('nvidia_smi', {}).get('rebar_enabled')}",
         f"Storage    : TRIM={sto.get('trim_enabled')} (MaintDis={sto.get('maintenance_disabled')}) | 8dot3={sto.get('ntfs_disable_8dot3')} | SysMain={sto.get('sysmain_status')} | MemComp={sto.get('mmagent', {}).get('memory_compression')} | RAPID={sto.get('samsung_rapid', {}).get('active')}",
     ]
@@ -2791,6 +2809,19 @@ class _AuditHardwareSelfTests(unittest.TestCase):
         self.assertTrue(caps["hw_sch_enabled"])
         self.assertFalse(caps["hw_sch_enabled_by_default"])
         self.assertTrue(caps["independent_vidpn_vsync"])
+
+    def test_smbios_does_not_identify_a_memory_profile(self) -> None:
+        ddr4 = {"smbios_memory_type": 26, "configured_speed_mts": 2133, "reported_speed_mts": 3200}
+        ddr5 = {"smbios_memory_type": 34, "configured_speed_mts": 5600, "reported_speed_mts": 5600}
+        for module, generation in ((ddr4, "DDR4"), (ddr5, "DDR5"), ({}, None)):
+            evidence = memory_profile_evidence({"modules": [module]})
+            self.assertEqual(evidence["memory_generation"], generation)
+            self.assertIsNone(evidence["expo_xmp_active"])
+        different = dict(ddr4, configured_speed_mts=3200)
+        evidence = memory_profile_evidence({"modules": [different, ddr4, different]})
+        self.assertEqual(evidence["configured_rates_mts"], [2133, 3200])
+        self.assertTrue(evidence["multiple_configured_rates"])
+        self.assertEqual(memory_profile_evidence({})["configured_rates_mts"], [])
 
     def test_memory_carveout_and_ssd_space(self) -> None:
         mem_stolen = evaluate_memory_carveout(64.0, 61.8, has_discrete_gpu=True, has_igpu_adapter=True)
