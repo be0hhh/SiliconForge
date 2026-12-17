@@ -42,6 +42,11 @@
 
 .PARAMETER Json
     Emit structured JSON output in -Mode DryRun or -Mode GenerateModeSwitcher.
+
+.NOTES
+    Power indices come from PowrProf, not localized powercfg output. Apply honors plan
+    skips and requires all requested indices to be readable before changing a setting.
+    Rollback validates and restores each backed-up side independently.
 #>
 [CmdletBinding()]
 param(
@@ -315,18 +320,97 @@ function Get-InstalledPowerSchemes {
     return $schemes
 }
 
+function Get-PowerProfileApi {
+    if (-not ('SiliconForge.PowerProfile' -as [type])) {
+        Add-Type -ErrorAction Stop -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+namespace SiliconForge {
+    public static class PowerProfile {
+        [DllImport("powrprof.dll", ExactSpelling = true)]
+        private static extern uint PowerGetActiveScheme(IntPtr root, out IntPtr scheme);
+        [DllImport("kernel32.dll", ExactSpelling = true)]
+        private static extern IntPtr LocalFree(IntPtr memory);
+
+        public static Guid ActiveScheme() {
+            IntPtr scheme;
+            if (PowerGetActiveScheme(IntPtr.Zero, out scheme) != 0 || scheme == IntPtr.Zero)
+                return Guid.Empty;
+            try {
+                return (Guid)Marshal.PtrToStructure(scheme, typeof(Guid));
+            } finally {
+                LocalFree(scheme);
+            }
+        }
+
+        [DllImport("powrprof.dll", ExactSpelling = true)]
+        public static extern uint PowerReadACValueIndex(IntPtr root, ref Guid scheme,
+            ref Guid subgroup, ref Guid setting, out uint index);
+        [DllImport("powrprof.dll", ExactSpelling = true)]
+        public static extern uint PowerReadDCValueIndex(IntPtr root, ref Guid scheme,
+            ref Guid subgroup, ref Guid setting, out uint index);
+    }
+}
+'@
+    }
+    return [SiliconForge.PowerProfile]
+}
+
 function Get-PowerSettingIndices {
     param([string]$SubGroupGuid, [string]$SettingGuid, [string]$SchemeGuid = 'SCHEME_CURRENT')
-    $raw = (& powercfg.exe /qh $SchemeGuid $SubGroupGuid $SettingGuid 2>$null) -join "`n"
-    $ac = $null
-    $dc = $null
-    if ($raw -match 'Current AC Power Setting Index:\s*0x([0-9a-fA-F]+)') {
-        $ac = [Convert]::ToInt32($Matches[1], 16)
+    # A truncated /qh listing can end in range metadata. Never infer indices from text.
+    $result = [pscustomobject]@{ SchemeGuid = $null; AC = $null; DC = $null }
+    try {
+        $sub = [guid]$SubGroupGuid
+        $setting = [guid]$SettingGuid
+        $api = Get-PowerProfileApi
+        # Pin both reads (and any subsequent write) to the same concrete scheme.
+        $scheme = if ($SchemeGuid -eq 'SCHEME_CURRENT') { $api::ActiveScheme() } else { [guid]$SchemeGuid }
+        if ($scheme -eq [guid]::Empty -or $sub -eq [guid]::Empty -or $setting -eq [guid]::Empty) { return $result }
+        $result.SchemeGuid = $scheme.ToString()
+    } catch {
+        Write-Verbose "Cannot resolve power setting $SchemeGuid/${SettingGuid}: $($_.Exception.Message)"
+        return $result
     }
-    if ($raw -match 'Current DC Power Setting Index:\s*0x([0-9a-fA-F]+)') {
-        $dc = [Convert]::ToInt32($Matches[1], 16)
+    try {
+        [uint32]$ac = 0
+        if ($api::PowerReadACValueIndex([IntPtr]::Zero, [ref]$scheme, [ref]$sub, [ref]$setting, [ref]$ac) -eq 0) {
+            $result.AC = $ac
+        }
+    } catch {
+        Write-Verbose "Cannot read AC index $SchemeGuid/${SettingGuid}: $($_.Exception.Message)"
     }
-    return [pscustomobject]@{ AC = $ac; DC = $dc }
+    try {
+        [uint32]$dc = 0
+        if ($api::PowerReadDCValueIndex([IntPtr]::Zero, [ref]$scheme, [ref]$sub, [ref]$setting, [ref]$dc) -eq 0) {
+            $result.DC = $dc
+        }
+    } catch {
+        Write-Verbose "Cannot read DC index $SchemeGuid/${SettingGuid}: $($_.Exception.Message)"
+    }
+    return $result
+}
+
+function Set-PowerValueIndex {
+    param([guid]$Scheme, [guid]$SubGroup, [guid]$Setting, [ValidateSet('AC','DC')][string]$Side, [uint32]$Value)
+    $option = if ($Side -eq 'AC') { '/setacvalueindex' } else { '/setdcvalueindex' }
+    & powercfg.exe $option $Scheme $SubGroup $Setting $Value 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "powercfg $option exited with $LASTEXITCODE" }
+}
+
+function Get-DesktopPowerSettings {
+    # A null target leaves the battery index alone.
+    @{ Sub = $script:SubPciExpress; Set = $script:GuidAspm; Name = 'ASPM'; DC = $null }
+    @{ Sub = $script:SubUsb;        Set = $script:GuidUsbSuspend; Name = 'USB_Suspend'; DC = 0 }
+    @{ Sub = $script:SubUsb;        Set = $script:GuidUsb3Lpm; Name = 'USB3_LPM'; DC = 0 }
+    @{ Sub = $script:SubUsb;        Set = $script:GuidHubTimeout; Name = 'USB_HubTimeout'; DC = 0 }
+    @{ Sub = $script:SubDisk;       Set = $script:GuidDiskIdle; Name = 'Disk_Idle'; DC = $null }
+    @{ Sub = $script:SubSleep;      Set = $script:GuidStandbyIdle; Name = 'Standby_Idle'; DC = $null }
+    @{ Sub = $script:SubSleep;      Set = $script:GuidHybridSleep; Name = 'Hybrid_Sleep'; DC = $null }
+    @{ Sub = $script:SubSleep;      Set = $script:GuidHibernateIdle; Name = 'Hibernate_Idle'; DC = $null }
+    @{ Sub = $script:SubWireless;   Set = $script:GuidWirelessSave; Name = 'Wireless_Save'; DC = $null }
+    @{ Sub = $script:SubProcessor;  Set = $script:GuidIdleDisable; Name = 'IDLEDISABLE_Guard'; DC = 0 }
 }
 
 function Get-NetshDynamicPortRange {
@@ -919,6 +1003,22 @@ function Build-OptimizationPlan {
         })
     }
 
+    # The CPU and desktop passes may visit the same setting. A skip lasts for this plan.
+    $skippedPower = @{}
+    $ReadPlannedPower = {
+        param([string]$Scheme, [string]$Sub, [string]$Setting, [bool]$IncludeDC)
+        $idx = Get-PowerSettingIndices -SubGroupGuid $Sub -SettingGuid $Setting -SchemeGuid $Scheme
+        if ($idx.SchemeGuid) { $Scheme = $idx.SchemeGuid }
+        $pk = "$Scheme|$Sub|$Setting"
+        if ($skippedPower.ContainsKey($pk)) { return $null }
+        if ($null -eq $idx.AC -or ($IncludeDC -and $null -eq $idx.DC)) {
+            $skippedPower[$pk] = $true
+            $skipped.Add([pscustomobject]@{ Item = "Power:$Scheme\$Setting"; Reason = 'Required power index unavailable.' })
+            return $null
+        }
+        return $idx
+    }
+
     $schemes = @(Get-InstalledPowerSchemes)
     $nonSaverSchemes = @($schemes | Where-Object { -not $_.IsPowerSaver })
     $existingUlt = $schemes | Where-Object { $_.IsUltimate } | Select-Object -First 1
@@ -950,20 +1050,25 @@ function Build-OptimizationPlan {
         $overlayBlocked = ($Ctx.ActiveOverlayGuid -eq $script:BestPerfOverlay)
         & $AddPlan 'CPU & Power' 'clear_best_perf_overlay' 'HKLM\...\PowerSchemes\ActiveOverlayAcPowerScheme' $(if ($Ctx.ActiveOverlayGuid) { $Ctx.ActiveOverlayGuid } else { '(Default / None)' }) '(Cleared / Default Balanced Overlay)' $overlayBlocked 'Best Performance overlay (ded574b5-...) overrides CPMINCORES1 and blocks X3D CCD1 / E-core parking.'
 
-        $cp0   = Get-PowerSettingIndices -SubGroupGuid $script:SubProcessor -SettingGuid $script:GuidCpMinCores0
-        $cp1   = Get-PowerSettingIndices -SubGroupGuid $script:SubProcessor -SettingGuid $script:GuidCpMinCores1
-        $short = Get-PowerSettingIndices -SubGroupGuid $script:SubProcessor -SettingGuid $script:GuidShortSched
-        $idle  = Get-PowerSettingIndices -SubGroupGuid $script:SubProcessor -SettingGuid $script:GuidIdleDisable
-
         $targetCp0 = if ($SelectedProfile -eq 'QuietWorkstation') { 5 } else { 100 }
-        & $AddPlan 'CPU & Power' 'cpmincores0' 'SUB_PROCESSOR\CPMINCORES (AC)' "$($cp0.AC)%" "$targetCp0%" ($cp0.AC -ne $targetCp0) 'Keeps preferred Class 0 cores unparked for instant frame/tick scheduling on AC.'
-
-        if ($Ctx.CpuClass -eq 'dual_ccd_x3d') {
-            & $AddPlan 'CPU & Power' 'cpmincores1_x3d' 'SUB_PROCESSOR\CPMINCORES1 (AC/DC)' "AC=$($cp1.AC)% / DC=$($cp1.DC)%" 'AC=0% / DC=0%' ($cp1.AC -ne 0 -or $cp1.DC -ne 0) 'Allows non-V-Cache frequency CCD1 (Class 1) to park 100% during foreground games.'
+        $cp0 = & $ReadPlannedPower $targetScheme $script:SubProcessor $script:GuidCpMinCores0 $false
+        if ($cp0) {
+            & $AddPlan 'CPU & Power' 'cpmincores0' 'SUB_PROCESSOR\CPMINCORES (AC)' "$($cp0.AC)%" "$targetCp0%" ($cp0.AC -ne $targetCp0) 'Keeps preferred Class 0 cores unparked for instant frame/tick scheduling on AC.'
         }
-
-        & $AddPlan 'CPU & Power' 'shortschedpolicy' 'SUB_PROCESSOR\SHORTSCHEDPOLICY (AC)' "$($short.AC)" '2 (Prefer Performant)' ($short.AC -ne 2) 'Routes short background bursts onto high-clock cores, keeping cache/P-cores uncluttered.'
-        & $AddPlan 'CPU & Power' 'idledisable_guard' 'SUB_PROCESSOR\IDLEDISABLE (AC)' "$($idle.AC)" '0 (Idle Enabled)' ($idle.AC -ne 0) 'Ensures C-states remain active across schemes (IDLEDISABLE=1 destroys single-core boost and thermals).'
+        if ($Ctx.CpuClass -eq 'dual_ccd_x3d') {
+            $cp1 = & $ReadPlannedPower $targetScheme $script:SubProcessor $script:GuidCpMinCores1 $true
+            if ($cp1) {
+                & $AddPlan 'CPU & Power' 'cpmincores1_x3d' 'SUB_PROCESSOR\CPMINCORES1 (AC/DC)' "AC=$($cp1.AC)% / DC=$($cp1.DC)%" 'AC=0% / DC=0%' ($cp1.AC -ne 0 -or $cp1.DC -ne 0) 'Allows non-V-Cache frequency CCD1 (Class 1) to park 100% during foreground games.'
+            }
+        }
+        $short = & $ReadPlannedPower $targetScheme $script:SubProcessor $script:GuidShortSched $false
+        if ($short) {
+            & $AddPlan 'CPU & Power' 'shortschedpolicy' 'SUB_PROCESSOR\SHORTSCHEDPOLICY (AC)' "$($short.AC)" '2 (Prefer Performant)' ($short.AC -ne 2) 'Routes short background bursts onto high-clock cores, keeping cache/P-cores uncluttered.'
+        }
+        $idle = & $ReadPlannedPower $targetScheme $script:SubProcessor $script:GuidIdleDisable $true
+        if ($idle) {
+            & $AddPlan 'CPU & Power' 'idledisable_guard' 'SUB_PROCESSOR\IDLEDISABLE (AC/DC)' "AC=$($idle.AC) / DC=$($idle.DC)" '0 (Idle Enabled)' ($idle.AC -ne 0 -or $idle.DC -ne 0) 'Ensures C-states remain active across schemes (IDLEDISABLE=1 destroys single-core boost and thermals).'
+        }
     }
 
     if ($Ctx.CpuClass -eq 'dual_ccd_x3d' -or $SelectedProfile -in @('CompetitiveGaming', 'HybridDevGaming', 'LowLatencyTrading')) {
@@ -1206,26 +1311,21 @@ function Build-OptimizationPlan {
     }
 
     if ($Ctx.IsDesktop -and $SelectedProfile -ne 'QuietWorkstation') {
-        $lockdownSettings = @(
-            @{ Sub = $script:SubPciExpress; Set = $script:GuidAspm; Name = 'ASPM' },
-            @{ Sub = $script:SubUsb;        Set = $script:GuidUsbSuspend; Name = 'USB_Suspend' },
-            @{ Sub = $script:SubUsb;        Set = $script:GuidUsb3Lpm; Name = 'USB3_LPM' },
-            @{ Sub = $script:SubUsb;        Set = $script:GuidHubTimeout; Name = 'USB_HubTimeout' },
-            @{ Sub = $script:SubDisk;       Set = $script:GuidDiskIdle; Name = 'Disk_Idle' },
-            @{ Sub = $script:SubSleep;      Set = $script:GuidStandbyIdle; Name = 'Standby_Idle' },
-            @{ Sub = $script:SubSleep;      Set = $script:GuidHybridSleep; Name = 'Hybrid_Sleep' },
-            @{ Sub = $script:SubSleep;      Set = $script:GuidHibernateIdle; Name = 'Hibernate_Idle' },
-            @{ Sub = $script:SubWireless;   Set = $script:GuidWirelessSave; Name = 'Wireless_Save' },
-            @{ Sub = $script:SubProcessor;  Set = $script:GuidIdleDisable; Name = 'IDLEDISABLE_Guard' }
-        )
+        $lockdownSettings = @(Get-DesktopPowerSettings)
+        $checkedSettings = 0
         $driftedSchemeSettings = 0
         foreach ($sch in $nonSaverSchemes) {
             foreach ($ls in $lockdownSettings) {
-                $idx = Get-PowerSettingIndices -SubGroupGuid $ls.Sub -SettingGuid $ls.Set -SchemeGuid $sch.Guid
-                if ($null -ne $idx.AC -and $idx.AC -ne 0) { $driftedSchemeSettings++ }
+                $includeDC = $null -ne $ls.DC
+                $idx = & $ReadPlannedPower $sch.Guid $ls.Sub $ls.Set $includeDC
+                if (-not $idx) { continue }
+                $checkedSettings++
+                if ($idx.AC -ne 0 -or ($includeDC -and $idx.DC -ne $ls.DC)) { $driftedSchemeSettings++ }
             }
         }
-        & $AddPlan 'Multi-Scheme AC Power' 'multi_scheme_ac_lockdown' "Desktop AC Hardware Lockdown Across All $($nonSaverSchemes.Count) Non-Power-Saver Plans (SUB_VIDEO Untouched)" "Non-zero AC sleep/ASPM/USB/IDLEDISABLE indices: $driftedSchemeSettings" 'ASPM=0, USB/LPM=0, Disk/Standby/Hybrid/Hibernate=0, Wireless=0, IDLEDISABLE=0 across all non-Power-Saver schemes' ($driftedSchemeSettings -gt 0) 'Ensures zero PCIe/USB/Disk/System sleep or broken PBO boost (IDLEDISABLE=0) even after Switch-PcMode.ps1 switches between Balanced and Ultimate/High Performance, while leaving monitor turn-off untouched.'
+        if ($checkedSettings -gt 0) {
+            & $AddPlan 'Multi-Scheme AC Power' 'multi_scheme_ac_lockdown' 'Desktop Power Lockdown (Non-Power-Saver Plans, SUB_VIDEO Untouched)' "Non-zero settings: $driftedSchemeSettings of $checkedSettings checked" 'AC: ASPM, USB, Disk, Standby, Hybrid, Hibernate, Wireless and IDLEDISABLE = 0; DC: USB and IDLEDISABLE = 0' ($driftedSchemeSettings -gt 0) 'Keeps the selected power settings consistent across schemes without changing monitor turn-off.'
+        }
 
         $usbAudit = Get-UsbHidPowerAuditCounts
         $usbNeeds = ($usbAudit.NodesWithIdleD3On -gt 0) -or ($usbAudit.WmiPowerSaveOnCount -gt 0)
@@ -1266,6 +1366,8 @@ function Build-OptimizationPlan {
         Context           = $Ctx
         ProposedTweaks    = $proposed
         SkippedItems      = $skipped
+        SkippedPower      = $skippedPower
+        TargetPowerScheme = $targetScheme
         ProtectedGuards   = $protected
         LegacyMsiTargets  = $msiTargets
         UnusedGpuHda      = $unusedGpuHda
@@ -1313,6 +1415,14 @@ function Test-IsAdmin {
     return $pr.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
+# <PowerIndexHelpers>
+function Enable-ProcessorIdle {
+    param([string]$Scheme)
+    $idx = Get-PowerSettingIndices $SubProcessor $GuidIdleDisable $Scheme
+    if ($null -eq $idx.AC) { throw 'Cannot read AC IDLEDISABLE; refusing to switch to an unverified scheme.' }
+    if ($idx.AC -ne 0) { Set-PowerValueIndex $idx.SchemeGuid $SubProcessor $GuidIdleDisable AC 0 }
+}
+
 function Resolve-UltimateOrHighSchemeGuid {
     param([switch]$CreateIfMissing)
     $lines = @(& powercfg.exe /list 2>$null)
@@ -1328,9 +1438,7 @@ function Resolve-UltimateOrHighSchemeGuid {
     if ($CreateIfMissing) {
         $dupOut = (& powercfg.exe -duplicatescheme $UltimateSeedGuid 2>$null) -join ' '
         if ($dupOut -match '([0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12})') {
-            $newGuid = $Matches[1].ToLowerInvariant()
-            & powercfg.exe /setacvalueindex $newGuid $SubProcessor $GuidIdleDisable 0 2>$null | Out-Null
-            return $newGuid
+            return $Matches[1].ToLowerInvariant()
         }
     }
     return $HighPerfGuid
@@ -1384,12 +1492,12 @@ if ($target -eq 'Work') {
         }
     }
     $workGuid = Resolve-UltimateOrHighSchemeGuid -CreateIfMissing
-    & powercfg.exe /setacvalueindex $workGuid $SubProcessor $GuidIdleDisable 0 2>$null | Out-Null
+    Enable-ProcessorIdle $workGuid
     & powercfg.exe /setactive $workGuid | Out-Null
 } elseif ($target -eq 'Trading') {
     Write-Host '[SiliconForge] Entering TRADING Mode (Unparked Low-Latency Desktop + IDLEDISABLE=0 PBO Intact)...' -ForegroundColor Cyan
     $tradeGuid = Resolve-UltimateOrHighSchemeGuid -CreateIfMissing
-    & powercfg.exe /setacvalueindex $tradeGuid $SubProcessor $GuidIdleDisable 0 2>$null | Out-Null
+    Enable-ProcessorIdle $tradeGuid
     & powercfg.exe /setactive $tradeGuid | Out-Null
 } else {
     Write-Host '[SiliconForge] Entering GAMING Mode (Balanced, leaving WSL2/Docker/Hyper-V workloads running)...' -ForegroundColor Green
@@ -1417,6 +1525,14 @@ if ($target -eq 'Work') {
 
 Get-ModeStatus | Format-List
 '@
+
+    # Embed the same helpers in the standalone script without loading PowrProf during generation.
+    $powerHelpers = @(
+        "function Get-PowerProfileApi {${function:Get-PowerProfileApi}}"
+        "function Get-PowerSettingIndices {${function:Get-PowerSettingIndices}}"
+        "function Set-PowerValueIndex {${function:Set-PowerValueIndex}}"
+    ) -join "`n"
+    $switcherSource = $switcherSource.Replace('# <PowerIndexHelpers>', $powerHelpers)
 
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     [System.IO.File]::WriteAllText($outPath, $switcherSource, $utf8NoBom)
@@ -1629,26 +1745,37 @@ function Invoke-ApplyOptimization {
             return $false
         }
         $cur = Get-PowerSettingIndices -SubGroupGuid $SubGroup -SettingGuid $Setting -SchemeGuid $SchemeGuid
-        $needsAc = ($null -ne $cur.AC -and $cur.AC -ne $AcVal)
-        $needsDc = ($null -ne $DcVal -and $null -ne $cur.DC -and $cur.DC -ne [int]$DcVal)
-        if (-not $needsAc -and -not $needsDc) { return $true }
+        if ($null -eq $cur.AC -or ($null -ne $DcVal -and $null -eq $cur.DC)) {
+            & $RecordSkippedOrProtected "Power:$SchemeGuid\$Setting" 'Required power index unavailable; no changes made.'
+            return $false
+        }
 
+        $pk = "$($cur.SchemeGuid)|$SubGroup|$Setting"
+        if ($Plan.SkippedPower.ContainsKey($pk) -or
+            ($SchemeGuid -eq 'SCHEME_CURRENT' -and $Plan.SkippedPower.ContainsKey("SCHEME_CURRENT|$SubGroup|$Setting"))) {
+            & $RecordSkippedOrProtected "Power:$($cur.SchemeGuid)\$Setting" 'Skipped during power planning; no changes made.'
+            return $false
+        }
         try {
-            & powercfg.exe /setacvalueindex $SchemeGuid $SubGroup $Setting $AcVal 2>$null | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw "powercfg /setacvalueindex exited with $LASTEXITCODE" }
-            if ($null -ne $DcVal) {
-                & powercfg.exe /setdcvalueindex $SchemeGuid $SubGroup $Setting ([int]$DcVal) 2>$null | Out-Null
-            }
-            $pk = "$($SchemeGuid.ToLowerInvariant())|$($SubGroup.ToLowerInvariant())|$($Setting.ToLowerInvariant())"
-            if (-not $backedUpPower.ContainsKey($pk)) {
-                $backedUpPower[$pk] = $true
-                $manifest.PowerSettings += [ordered]@{
-                    SchemeGuid   = $SchemeGuid
-                    SubGroupGuid = $SubGroup
-                    SettingGuid  = $Setting
-                    PriorAC      = $cur.AC
-                    PriorDC      = $cur.DC
+            foreach ($side in 'AC','DC') {
+                $target = if ($side -eq 'AC') { $AcVal } else { $DcVal }
+                if ($null -eq $target -or $cur.$side -eq $target) { continue }
+                Set-PowerValueIndex $cur.SchemeGuid $SubGroup $Setting $side $target
+
+                # Record only successful changes, even if the second write fails.
+                # IDLEDISABLE can be visited again by the desktop rules.
+                if (-not $backedUpPower.ContainsKey($pk)) {
+                    $backedUpPower[$pk] = [ordered]@{
+                        SchemeGuid   = $cur.SchemeGuid
+                        SubGroupGuid = $SubGroup
+                        SettingGuid  = $Setting
+                        PriorAC      = $null
+                        PriorDC      = $null
+                    }
+                    $manifest.PowerSettings += $backedUpPower[$pk]
                 }
+                $prior = "Prior$side"
+                if ($null -eq $backedUpPower[$pk][$prior]) { $backedUpPower[$pk][$prior] = $cur.$side }
             }
             return $true
         } catch {
@@ -1659,25 +1786,8 @@ function Invoke-ApplyOptimization {
 
     try {
         # --- A. Power Scheme, Overlay, Processor Hetero / Core Parking & Game Bar KGL ---
-        $targetScheme = $script:BalancedGuid
-        if ($Plan.Profile -in @('ContentAI', 'LowLatencyTrading') -and $ctx.CpuClass -in @('symmetric_ryzen', 'intel_monolithic')) {
-            if ($Plan.Profile -eq 'LowLatencyTrading') {
-                $instSchemes = @(Get-InstalledPowerSchemes)
-                $ultObj = $instSchemes | Where-Object { $_.IsUltimate } | Select-Object -First 1
-                if ($ultObj) {
-                    $targetScheme = $ultObj.Guid
-                } else {
-                    $dupOut = (& powercfg.exe -duplicatescheme $script:UltimatePerfGuid 2>$null) -join ' '
-                    if ($dupOut -match '([0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12})') {
-                        $targetScheme = $Matches[1].ToLowerInvariant()
-                    } else {
-                        $targetScheme = $script:HighPerfGuid
-                    }
-                }
-            } else {
-                $targetScheme = $script:HighPerfGuid
-            }
-        }
+        # Apply the scheme in the plan; do not silently create an unpreviewed Ultimate plan.
+        $targetScheme = $Plan.TargetPowerScheme
         if ($ctx.ActiveSchemeGuid -and $ctx.ActiveSchemeGuid -ne $targetScheme) {
             & powercfg.exe /setactive $targetScheme 2>$null | Out-Null
         }
@@ -2048,19 +2158,12 @@ function Invoke-ApplyOptimization {
 
         # --- D. Multi-Scheme Desktop AC Power Lockdowns & 4-Layer USB/HID Sleep Lockdown ---
         if ($ctx.IsDesktop -and $Plan.Profile -ne 'QuietWorkstation') {
-            $allNonSaver = @(Get-InstalledPowerSchemes | Where-Object { -not $_.IsPowerSaver })
+            $allNonSaver = $Plan.NonSaverSchemes
+            $lockdownSettings = @(Get-DesktopPowerSettings)
             foreach ($sch in $allNonSaver) {
-                $sg = $sch.Guid
-                [void](& $SetPowerTrackedScheme $sg $script:SubPciExpress $script:GuidAspm 0 $null)
-                [void](& $SetPowerTrackedScheme $sg $script:SubUsb $script:GuidUsbSuspend 0 0)
-                [void](& $SetPowerTrackedScheme $sg $script:SubUsb $script:GuidUsb3Lpm 0 0)
-                [void](& $SetPowerTrackedScheme $sg $script:SubUsb $script:GuidHubTimeout 0 0)
-                [void](& $SetPowerTrackedScheme $sg $script:SubDisk $script:GuidDiskIdle 0 $null)
-                [void](& $SetPowerTrackedScheme $sg $script:SubSleep $script:GuidStandbyIdle 0 $null)
-                [void](& $SetPowerTrackedScheme $sg $script:SubSleep $script:GuidHybridSleep 0 $null)
-                [void](& $SetPowerTrackedScheme $sg $script:SubSleep $script:GuidHibernateIdle 0 $null)
-                [void](& $SetPowerTrackedScheme $sg $script:SubWireless $script:GuidWirelessSave 0 $null)
-                [void](& $SetPowerTrackedScheme $sg $script:SubProcessor $script:GuidIdleDisable 0 0)
+                foreach ($ls in $lockdownSettings) {
+                    [void](& $SetPowerTrackedScheme $sch.Guid $ls.Sub $ls.Set 0 $ls.DC)
+                }
             }
 
             [void](& $SetRegTracked 'HKLM:\SYSTEM\CurrentControlSet\Services\USB' 'DisableSelectiveSuspend' 1 'DWord')
@@ -2136,6 +2239,44 @@ function Invoke-ApplyOptimization {
 # ==============================================================================
 # 7. MODE: ROLLBACK (RESTORE EXACT PRIOR STATES FROM JSON MANIFEST)
 # ==============================================================================
+function Restore-PowerSettingIndices {
+    param($Entry)
+    if ($null -eq $Entry -or -not $Entry.PSObject.Properties['SubGroupGuid'] -or -not $Entry.PSObject.Properties['SettingGuid']) {
+        Write-Warning 'Skipping incomplete power setting entry.'
+        return
+    }
+    # Missing or null means this side was not backed up. Do not coerce it to zero.
+    $targets = [ordered]@{}
+    foreach ($side in 'AC','DC') {
+        $prior = $Entry.PSObject.Properties["Prior$side"]
+        if (-not $prior -or $null -eq $prior.Value) { continue }
+        $value = $prior.Value
+        if (($value -isnot [int] -and $value -isnot [long] -and $value -isnot [uint32]) -or
+            $value -lt 0 -or $value -gt [uint32]::MaxValue) {
+            Write-Warning "Skipping $side for $($Entry.SettingGuid): invalid prior index."
+            continue
+        }
+        $targets[$side] = $value
+    }
+    if (-not $targets.Count) { return }
+
+    # Legacy manifests without a scheme used SCHEME_CURRENT. Resolve it once.
+    $scheme = if ($Entry.PSObject.Properties['SchemeGuid']) { $Entry.SchemeGuid } else { 'SCHEME_CURRENT' }
+    $cur = Get-PowerSettingIndices -SubGroupGuid $Entry.SubGroupGuid -SettingGuid $Entry.SettingGuid -SchemeGuid $scheme
+    foreach ($side in $targets.Keys) {
+        if ($null -eq $cur.$side) {
+            Write-Warning "Skipping $side for $($Entry.SettingGuid): current index unavailable."
+            continue
+        }
+        if ($cur.$side -eq $targets[$side]) { continue }
+        try {
+            Set-PowerValueIndex $cur.SchemeGuid $Entry.SubGroupGuid $Entry.SettingGuid $side $targets[$side]
+        } catch {
+            Write-Warning "Could not restore $side index for $($Entry.SettingGuid): $($_.Exception.Message)"
+        }
+    }
+}
+
 function Invoke-RollbackOptimization {
     param([string]$InputBackupPath)
 
@@ -2207,13 +2348,7 @@ function Invoke-RollbackOptimization {
 
     # 4. Restore Multi-Scheme Power Subgroup Indices & Active Power Scheme
     foreach ($ps in @($state.PowerSettings)) {
-        $schTarget = if ($ps.PSObject.Properties['SchemeGuid'] -and $ps.SchemeGuid) { "$($ps.SchemeGuid)" } else { 'SCHEME_CURRENT' }
-        if ($null -ne $ps.PriorAC) {
-            & powercfg.exe /setacvalueindex $schTarget $ps.SubGroupGuid $ps.SettingGuid ([int]$ps.PriorAC) 2>$null | Out-Null
-        }
-        if ($null -ne $ps.PriorDC) {
-            & powercfg.exe /setdcvalueindex $schTarget $ps.SubGroupGuid $ps.SettingGuid ([int]$ps.PriorDC) 2>$null | Out-Null
-        }
+        Restore-PowerSettingIndices $ps
     }
     if ($state.PriorActiveScheme) {
         & powercfg.exe /setactive "$($state.PriorActiveScheme)" 2>$null | Out-Null
@@ -2333,7 +2468,7 @@ function Invoke-RollbackOptimization {
         }
     }
 
-    Write-Host 'Rollback complete. Prior OS and NIC states have been restored.' -ForegroundColor Green
+    Write-Host 'Rollback complete. Review any warnings for skipped settings.' -ForegroundColor Green
 }
 
 # ==============================================================================
