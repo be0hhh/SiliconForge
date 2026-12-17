@@ -84,7 +84,27 @@ VALID_PI_DIGITS = ("100m", "250m", "500m", "1b", "2.5b")
 ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 
-def _candidate_search_roots() -> list[pathlib.Path]:
+def _find_steam_occt(drives: list[pathlib.Path]) -> str | None:
+    """Probe exact OCCT paths only; never add Steam libraries to general tool discovery."""
+    for drive in drives:
+        for base in (drive, drive / "Program Files (x86)", drive / "Program Files"):
+            for library in ("Steam", "SteamLibrary"):
+                exe = base / library / "steamapps" / "common" / "OCCT" / "OCCT.exe"
+                try:
+                    # Reject junctions and links before descending into a redirected (possibly remote) path.
+                    if sys.platform == "win32" and any(
+                        part.lstat().st_file_attributes & 0x400  # FILE_ATTRIBUTE_REPARSE_POINT
+                        for part in (*reversed(exe.parents), exe)
+                    ):
+                        continue
+                    if exe.is_file():
+                        return str(exe)
+                except OSError:
+                    continue
+    return None
+
+
+def _candidate_search_roots() -> tuple[list[pathlib.Path], list[pathlib.Path]]:
     roots: list[pathlib.Path] = []
     env_vars = ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA", "USERPROFILE")
     for ev in env_vars:
@@ -96,9 +116,15 @@ def _candidate_search_roots() -> list[pathlib.Path]:
                 cand = p / sub
                 if cand.exists():
                     roots.append(cand)
+    fixed_drives: list[pathlib.Path] = []
     for drive in ("C:", "D:", "E:", "F:", "G:", "H:", "I:", "J:"):
         dp = pathlib.Path(drive + "\\")
+        drive_type = ctypes.windll.kernel32.GetDriveTypeW(str(dp)) if sys.platform == "win32" else 0
+        if drive_type == 4:  # DRIVE_REMOTE
+            continue
         if dp.exists():
+            if drive_type == 3:  # DRIVE_FIXED
+                fixed_drives.append(dp)
             for folder in (
                 "Tools",
                 "Portable",
@@ -110,11 +136,11 @@ def _candidate_search_roots() -> list[pathlib.Path]:
                 cp = dp / folder
                 if cp.exists():
                     roots.append(cp)
-    return roots
+    return roots, fixed_drives
 
 
 def discover_external_tools() -> dict[str, Any]:
-    roots = _candidate_search_roots()
+    roots, fixed_drives = _candidate_search_roots()
     found: dict[str, dict[str, Any]] = {}
     for key, spec in TOOL_SPECS.items():
         exe_path: str | None = None
@@ -144,6 +170,9 @@ def discover_external_tools() -> dict[str, Any]:
                         break
                 if exe_path:
                     break
+
+        if key == "occt" and not exe_path:
+            exe_path = _find_steam_occt(fixed_drives)
 
         found[key] = {
             "installed": exe_path is not None,
@@ -1291,6 +1320,23 @@ def cmd_check_whea(_args: argparse.Namespace) -> int:
 def run_self_test() -> int:
     import tempfile
 
+    with tempfile.TemporaryDirectory(prefix="sf_occt_") as tmp:
+        drive = pathlib.Path(tmp)
+        common = drive / "Steam" / "steamapps" / "common"
+        (common / "Other").mkdir(parents=True)
+        (common / "Other" / "OCCT.exe").touch()
+        direct = common / "OCCT" / "OCCT.exe"
+        direct.mkdir(parents=True)
+        assert _find_steam_occt([drive]) is None
+        direct.rmdir()
+        # Leave earlier fixtures in place to verify deterministic precedence.
+        for base in (drive / "Program Files" / "Steam", drive / "Program Files (x86)" / "Steam",
+                     drive / "SteamLibrary", drive / "Steam"):
+            exe = base / "steamapps" / "common" / "OCCT" / "OCCT.exe"
+            exe.parent.mkdir(parents=True, exist_ok=True)
+            exe.touch()
+            assert _find_steam_occt([drive]) == str(exe)
+
     # 1. Verify RAM sizing math: clamp(floor(FreeRAM * 0.80), 16, 46)
     s_norm = compute_ycruncher_alloc_gib(50.2)
     assert s_norm["allocated_gib"] == 40 and not s_norm["low_free_ram_warning"]
@@ -1510,6 +1556,7 @@ def run_self_test() -> int:
                 "self_test": "PASSED",
                 "system_mutations": 0,
                 "verified": [
+                    "steam_occt_discovery",
                     "ycruncher_ram_sizing_clamp_16_46_gib",
                     "occt_17_3state_coreconfigs_state0_exclusion_cycle_and_all_active",
                     "occt_gpu_3d_adaptive_vram_combined_builder",
