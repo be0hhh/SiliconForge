@@ -1015,23 +1015,35 @@ def parse_ycruncher_stress_log(log_text: str, max_fftv4_drop_pct: float = 3.0) -
 # ============================================================================
 # Read-Only Windows WHEA & Kernel-Power 41 Event Log Gate
 # ============================================================================
+WHEA_QUERY = r"""
+$ErrorActionPreference = 'Stop'
+function Read-Events([hashtable]$Filter, [int]$Limit = 0) {
+    $params = @{FilterHashtable=$Filter; ErrorAction='Stop'}
+    if ($Limit -gt 0) { $params.MaxEvents = $Limit }
+    try { Get-WinEvent @params }
+    catch {
+        # An empty successful query is not the same as denied access or a missing log.
+        if (($_.FullyQualifiedErrorId -split ',')[0] -ne 'NoMatchingEventsFound') { throw }
+    }
+}
+$boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime
+if ($null -eq $boot) { throw 'Boot time unavailable' }
+$whea = @(Read-Events @{LogName='System'; ProviderName='Microsoft-Windows-WHEA-Logger'; StartTime=$boot})
+$kp41 = @(Read-Events @{LogName='System'; ProviderName='Microsoft-Windows-Kernel-Power'; Id=41} 5)
+[ordered]@{
+    last_boot_utc = $boot.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    whea_count_since_boot = $whea.Count
+    whea_events = @($whea | Select-Object -First 10 | ForEach-Object {
+        @{id=$_.Id; time=$_.TimeCreated.ToString('o'); msg=$_.Message}
+    })
+    recent_kernel_power_41 = @($kp41 | ForEach-Object { @{time=$_.TimeCreated.ToString('o')} })
+} | ConvertTo-Json -Depth 4 -Compress
+"""
+
+
 def query_whea_since_boot() -> dict[str, Any]:
-    ps_script = (
-        "$ErrorActionPreference = 'SilentlyContinue'; "
-        "$os = Get-CimInstance Win32_OperatingSystem; "
-        "$boot = $os.LastBootUpTime; "
-        "$whea = @(Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Microsoft-Windows-WHEA-Logger'; StartTime=$boot}); "
-        "$kp41 = @(Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Microsoft-Windows-Kernel-Power'; Id=41} -MaxEvents 5); "
-        "$out = [ordered]@{ "
-        "  last_boot_utc = $boot.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'); "
-        "  whea_count_since_boot = $whea.Count; "
-        "  whea_events = @($whea | Select-Object -First 10 | ForEach-Object { @{id=$_.Id; time=$_.TimeCreated.ToString('o'); msg=$_.Message} }); "
-        "  recent_kernel_power_41 = @($kp41 | ForEach-Object { @{time=$_.TimeCreated.ToString('o')} }) "
-        "}; "
-        "$out | ConvertTo-Json -Depth 4 -Compress"
-    )
     proc = subprocess.run(
-        ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_script],
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command", WHEA_QUERY],
         capture_output=True,
         text=True,
         timeout=20,
@@ -1040,7 +1052,14 @@ def query_whea_since_boot() -> dict[str, Any]:
     if proc.returncode != 0 or not proc.stdout.strip():
         raise RuntimeError(f"WHEA PowerShell query failed: {proc.stderr.strip()}")
     parsed = json.loads(proc.stdout.strip())
-    parsed["pass_gate"] = int(parsed.get("whea_count_since_boot", -1)) == 0
+    if not isinstance(parsed, dict) or not parsed.get("last_boot_utc"):
+        raise RuntimeError("WHEA query returned no boot time")
+    count = parsed.get("whea_count_since_boot")
+    if type(count) is not int or count < 0 or not isinstance(parsed.get("whea_events"), list):
+        raise RuntimeError("Missing or invalid WHEA measurements")
+    if len(parsed["whea_events"]) != min(count, 10):
+        raise RuntimeError("Inconsistent WHEA count and sample")
+    parsed["pass_gate"] = count == 0
     return parsed
 
 
@@ -1489,6 +1508,23 @@ def run_self_test() -> int:
     assert cmp_stretch["classification"] == "severe_dldo_clock_stretching"
     assert cmp_stretch["comp_slowdown_pct"] > 13.0
 
+    from unittest.mock import patch
+
+    sample = {"last_boot_utc": "2026-01-01T00:00:00Z", "whea_count_since_boot": 0, "whea_events": []}
+    for payload, rc, expected in (
+        (sample, 0, True), ({**sample, "whea_count_since_boot": 1, "whea_events": [{}]}, 0, False),
+        (sample, 1, None), ({**sample, "whea_count_since_boot": False}, 0, None),
+        ({**sample, "whea_events": [{}]}, 0, None), ({**sample, "last_boot_utc": None}, 0, None),
+    ):
+        proc = subprocess.CompletedProcess([], rc, json.dumps(payload), "")
+        with patch.object(subprocess, "run", return_value=proc):
+            try:
+                result = query_whea_since_boot()
+            except RuntimeError:
+                assert expected is None
+            else:
+                assert expected is not None and result["pass_gate"] is expected
+
     # 7. Verify universal --json acceptance across all subcommands (including check-whea --json!)
     cli_parser = build_parser()
     for sample_argv in (
@@ -1517,6 +1553,7 @@ def run_self_test() -> int:
                     "ycruncher_log_parser_errors_and_fftv4_speed_regression",
                     "ycruncher_bench_cmd_binaries_worker_affinity_no_pf_none_no_nw",
                     "parse_ycruncher_pi_silent_dldo_clock_stretching_gate",
+                    "reject_unavailable_and_inconsistent_whea_data",
                     "universal_json_cli_flag_including_check_whea",
                 ],
             },
