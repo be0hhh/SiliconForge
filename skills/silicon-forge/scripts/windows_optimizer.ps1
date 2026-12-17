@@ -1365,6 +1365,7 @@ function Build-OptimizationPlan {
         ProposedTweaks    = $proposed
         SkippedItems      = $skipped
         SkippedPower      = $skippedPower
+        TargetPowerScheme = $targetScheme
         ProtectedGuards   = $protected
         LegacyMsiTargets  = $msiTargets
         UnusedGpuHda      = $unusedGpuHda
@@ -1796,25 +1797,8 @@ function Invoke-ApplyOptimization {
 
     try {
         # --- A. Power Scheme, Overlay, Processor Hetero / Core Parking & Game Bar KGL ---
-        $targetScheme = $script:BalancedGuid
-        if ($Plan.Profile -in @('ContentAI', 'LowLatencyTrading') -and $ctx.CpuClass -in @('symmetric_ryzen', 'intel_monolithic')) {
-            if ($Plan.Profile -eq 'LowLatencyTrading') {
-                $instSchemes = @(Get-InstalledPowerSchemes)
-                $ultObj = $instSchemes | Where-Object { $_.IsUltimate } | Select-Object -First 1
-                if ($ultObj) {
-                    $targetScheme = $ultObj.Guid
-                } else {
-                    $dupOut = (& powercfg.exe -duplicatescheme $script:UltimatePerfGuid 2>$null) -join ' '
-                    if ($dupOut -match '([0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12})') {
-                        $targetScheme = $Matches[1].ToLowerInvariant()
-                    } else {
-                        $targetScheme = $script:HighPerfGuid
-                    }
-                }
-            } else {
-                $targetScheme = $script:HighPerfGuid
-            }
-        }
+        # Apply the scheme in the plan; do not silently create an unpreviewed Ultimate plan.
+        $targetScheme = $Plan.TargetPowerScheme
         if ($ctx.ActiveSchemeGuid -and $ctx.ActiveSchemeGuid -ne $targetScheme) {
             & powercfg.exe /setactive $targetScheme 2>$null | Out-Null
         }
@@ -2185,7 +2169,7 @@ function Invoke-ApplyOptimization {
 
         # --- D. Multi-Scheme Desktop AC Power Lockdowns & 4-Layer USB/HID Sleep Lockdown ---
         if ($ctx.IsDesktop -and $Plan.Profile -ne 'QuietWorkstation') {
-            $allNonSaver = @(Get-InstalledPowerSchemes | Where-Object { -not $_.IsPowerSaver })
+            $allNonSaver = $Plan.NonSaverSchemes
             $lockdownSettings = @(Get-DesktopPowerSettings)
             foreach ($sch in $allNonSaver) {
                 foreach ($ls in $lockdownSettings) {

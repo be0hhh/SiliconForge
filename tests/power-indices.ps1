@@ -13,6 +13,9 @@ function Parse-Text([string]$Text) {
     return $tree
 }
 $ast = Parse-Text $Source
+$applyBody = $ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-ApplyOptimization'}, $true).Body.Extent.Text
+Check ($applyBody.Contains('$targetScheme = $Plan.TargetPowerScheme') -and $applyBody -notmatch '-duplicatescheme') 'Apply must not create a scheme that was not in the plan'
+Check ($applyBody.Contains('$Plan.NonSaverSchemes')) 'Use only the desktop schemes in the plan'
 # Import only these definitions, not the native loader, entry point or optimizer modes.
 foreach ($name in 'Get-PowerSettingIndices','Set-PowerValueIndex','Restore-PowerSettingIndices','Get-DesktopPowerSettings',
                   '$RecordSkippedOrProtected','$ReadPlannedPower','$SetPowerTrackedScheme') {
