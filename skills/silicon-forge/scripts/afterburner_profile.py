@@ -11,6 +11,7 @@ Zero-external-dependency Python 3 CLI implementing:
     DEV_0000 placeholders and ranking discrete GPUs with [Defaults].VFCurve ahead
     of 126-byte AMD Raphael VEN_1002 iGPU stubs), plus VEN_0000 [Startup] sync on
     --promote-startup.
+  - Inspect 127- and 128-point curves; generate only known 127-point layouts.
   - Binary codecs for 3224-byte VFCurve (<3I header 0x00020000, 127, 0 + 127*<3f
     triples + zero padding = 6448 uppercase hex chars) with Guardrail 4
     (--workload-mode raster|dx12-tensor, 795->975 mV proportional mid-knee ramp,
@@ -146,19 +147,36 @@ def decode_vf_curve_hex(hex_str: str) -> dict[str, Any]:
     if len(raw) != VF_CURVE_BYTES:
         raise ValueError(f"VFCurve must decode to {VF_CURVE_BYTES} bytes, got {len(raw)}")
     ver, count, pad = struct.unpack_from("<3I", raw, 0)
-    if ver != VF_CURVE_VERSION or count != VF_CURVE_POINTS:
+    if ver != VF_CURVE_VERSION or count not in (VF_CURVE_POINTS, 128):
         raise ValueError(f"Invalid VFCurve header: ver=0x{ver:08X}, count={count}")
     points: list[tuple[float, float, float]] = []
-    for i in range(VF_CURVE_POINTS):
+    for i in range(count):
         v_mv, base_mhz, delta_mhz = struct.unpack_from("<3f", raw, 12 + i * 12)
         points.append((float(v_mv), float(base_mhz), float(delta_mhz)))
+    tail_is_zero = not any(raw[12 + count * 12 :])
     return {
         "version": ver,
         "count": count,
         "pad": pad,
         "points": points,
-        "tail_is_zero": all(b == 0 for b in raw[12 + VF_CURVE_POINTS * 12 :]),
+        "tail_is_zero": tail_is_zero,
+        "inspect_only": count != VF_CURVE_POINTS or pad != 0 or not tail_is_zero,
     }
+
+
+def _writable_curve(hex_str: str) -> dict[str, Any]:
+    decoded = decode_vf_curve_hex(hex_str)
+    if decoded["inspect_only"]:
+        raise ValueError("Read-only VFCurve: writing requires 127 points and zero reserved bytes")
+    return decoded
+
+
+def _check_curve_targets(sections: SectionList, targets: tuple[str, ...]) -> None:
+    for name, items in sections:
+        if name in targets:
+            for key, value in items:
+                if key == "VFCurve" and value:
+                    _writable_curve(value)
 
 
 def encode_vf_curve_hex(points: list[tuple[float, float, float]]) -> str:
@@ -192,7 +210,7 @@ def build_shaped_vf_curve_from_defaults(
         dx12-tensor) and strict 127-point F(V_i) >= F(V_{i-1}) monotonicity.
     Returns (vf_hex, is_non_uniform_curve, metadata).
     """
-    decoded = decode_vf_curve_hex(defaults_hex)
+    decoded = _writable_curve(defaults_hex)
     pts = decoded["points"]
     mode = normalize_workload_mode(workload_mode)
 
@@ -983,7 +1001,7 @@ def cmd_inspect(args: argparse.Namespace) -> int:
     txt = cfg_path.read_text(encoding="latin1")
     sections = parse_raw_ini(txt)
 
-    checkpoint_indices = (0, 51, 55, 64, 76, 81, 84, 90, 95, 126)
+    checkpoint_indices = (0, 51, 55, 64, 76, 81, 84, 90, 95, 126, 127)
     report_secs: dict[str, Any] = {}
     for sec_name, items in sections:
         sec_info: dict[str, Any] = {}
@@ -997,10 +1015,12 @@ def cmd_inspect(args: argparse.Namespace) -> int:
                         "base_mhz": round(pts[idx][1], 1),
                         "delta_mhz": round(pts[idx][2], 1),
                     }
-                    for idx in checkpoint_indices
+                    for idx in checkpoint_indices if idx < len(pts)
                 }
                 sec_info["VFCurve_summary"] = {
                     "count": dec["count"],
+                    "inspect_only": dec["inspect_only"],
+                    "tail_is_zero": dec["tail_is_zero"],
                     **summary_pts,
                 }
             else:
@@ -1144,6 +1164,9 @@ def cmd_write_profile(args: argparse.Namespace) -> int:
     txt = src_cfg_path.read_text(encoding="latin1")
     sections = parse_raw_ini(txt)
 
+    # Defaults can be absent or a different layout from the destination slot.
+    targets = (slot_name, "Startup") if args.promote_startup else (slot_name,)
+    _check_curve_targets(sections, targets)
     mem_khz = int(round(args.mem_offset_mhz * 1000.0))
     core_khz = int(round(args.offset_mhz * 1000.0))
     w_mode = normalize_workload_mode(args.workload_mode)
@@ -1204,6 +1227,7 @@ def cmd_write_profile(args: argparse.Namespace) -> int:
     if args.promote_startup:
         for v0_src in discover_ven_0000_placeholder_cfgs(profiles_dir):
             v0_secs = parse_raw_ini(v0_src.read_text(encoding="latin1"))
+            _check_curve_targets(v0_secs, ("Startup",))
             set_sec_dict(v0_secs, "Startup", dict(slot_dict), create=True)
             v0_dst = (target_dir / v0_src.name) if is_staged else v0_src
             ven_0000_updates.append((v0_src, v0_dst, serialize_raw_ini(v0_secs)))
@@ -1258,6 +1282,16 @@ def cmd_write_profile(args: argparse.Namespace) -> int:
     gpu_bak: pathlib.Path | None = None
     global_bak: pathlib.Path | None = None
     synced_ven_0000_paths: list[str] = []
+
+    if is_staged:
+        # Staged writes have no backup. Do not silently replace another profile or
+        # allow --stage-dir to alias the live directory and bypass the backup path.
+        targets_on_disk = [dst_cfg_path, slot_btn_dst, *(dest for _, dest, _ in ven_0000_updates)]
+        if serialized_global is not None:
+            targets_on_disk.append(global_dst)
+        for dest in targets_on_disk:
+            if dest.exists() or dest.is_symlink():
+                raise FileExistsError(f"Stage target already exists: {dest}. Use a fresh --stage-dir.")
 
     if not args.dry_run:
         probe_targets = [dst_cfg_path, slot_btn_dst]
@@ -1717,6 +1751,50 @@ def run_self_test() -> int:
         )
         from io import StringIO
         from contextlib import redirect_stdout
+
+        # A full 128th point is not padding. Preserve opaque trailer bytes by refusing writes.
+        extended = bytearray.fromhex(def_hex)
+        struct.pack_into("<I", extended, 4, 128)
+        struct.pack_into("<3f", extended, 12 + 127 * 12, 1250.0, 3200.0, 1.0)
+        assert decode_vf_curve_hex(extended.hex())["tail_is_zero"]
+        clean_128 = extended.hex()
+        extended[-1] = 1
+        write_latin1_crlf_atomic(dgpu_cfg, raw_cfg.replace(def_hex, extended.hex()))
+        buf_out = StringIO()
+        with redirect_stdout(buf_out):
+            assert cmd_inspect(parser.parse_args(["inspect", "--profiles-dir", str(pdir)])) == 0
+        summary = json.loads(buf_out.getvalue())["sections"]["Defaults"]["VFCurve_summary"]
+        assert summary["count"] == 128 and summary["pt_127"]["delta_mhz"] == 1.0
+        assert summary["inspect_only"] and not summary["tail_is_zero"]
+        opaque = bytearray.fromhex(def_hex)
+        opaque[-1] = 1
+        start, defaults = raw_cfg.split("[Defaults]")
+        for fixture in (
+            start + "[Defaults]" + defaults.replace(def_hex, clean_128),
+            raw_cfg.replace(def_hex, clean_128, 1),
+            raw_cfg.replace("VFCurve=\r", f"VFCurve={extended.hex()}\r", 1),
+            raw_cfg.replace(def_hex, opaque.hex(), 1),
+        ):
+            write_latin1_crlf_atomic(dgpu_cfg, fixture)
+            try:
+                cmd_write_profile(w_args)
+            except ValueError as exc:
+                assert "Read-only VFCurve" in str(exc)
+            else:
+                raise AssertionError("Must not stage an unsupported curve")
+            assert not sdir.exists() and dgpu_cfg.read_bytes() == fixture.encode("latin1")
+        dgpu_cfg.write_bytes(orig_dgpu_bytes)
+        sdir.mkdir()
+        for occupied in (sdir / dgpu_cfg.name, sdir / ven0_cfg.name):
+            occupied.write_bytes(extended)
+            try:
+                cmd_write_profile(w_args)
+            except FileExistsError as exc:
+                assert "Stage target" in str(exc)
+            else:
+                raise AssertionError("Staging overwrote a profile")
+            assert list(sdir.iterdir()) == [occupied] and occupied.read_bytes() == extended
+            occupied.unlink()
 
         buf_out = StringIO()
         with redirect_stdout(buf_out):

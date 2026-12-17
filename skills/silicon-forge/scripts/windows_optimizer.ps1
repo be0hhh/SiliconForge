@@ -785,7 +785,8 @@ function Get-LiveSystemContext {
     $hasWslDev = $wslCfg -or ($wslSvc -and $wslSvc.Status -eq 'Running') -or ($null -ne $dockerSvc)
 
     $vgkDrv    = Get-CimInstance Win32_SystemDriver -Filter "Name='vgk'" -ErrorAction SilentlyContinue
-    $hvciLock  = ($null -ne $vgkDrv)
+    $faceitDrv = Get-CimInstance Win32_SystemDriver -Filter "Name LIKE '%FACEIT%'" -ErrorAction SilentlyContinue | Select-Object -First 1
+    $hvciLock  = ($null -ne $vgkDrv) -or ($null -ne $faceitDrv)
 
     $dg = Get-CimInstance -Namespace root\Microsoft\Windows\DeviceGuard -ClassName Win32_DeviceGuard -ErrorAction SilentlyContinue
     $hvciRun = $false
@@ -833,7 +834,8 @@ function Get-LiveSystemContext {
         IsDesktop         = $isDesktop
         BootIsHdd         = $bootIsHdd
         HasWslOrDocker    = $hasWslDev
-        VanguardPresent   = $hvciLock
+        VanguardPresent   = ($null -ne $vgkDrv)
+        FaceitPresent     = ($null -ne $faceitDrv)
         HvciLocked        = $hvciLock
         HvciRunning       = $hvciRun
         SamsungRapid      = $rapidActive
@@ -848,7 +850,7 @@ function Get-LiveSystemContext {
 function Select-AutoProfile {
     param([pscustomobject]$Ctx)
     if ($Ctx.HasWslOrDocker) { return 'HybridDevGaming' }
-    if ($Ctx.VanguardPresent -or $Ctx.WirelessCount -gt 0) { return 'CompetitiveGaming' }
+    if ($Ctx.VanguardPresent -or $Ctx.FaceitPresent -or $Ctx.WirelessCount -gt 0) { return 'CompetitiveGaming' }
     return 'QuietWorkstation'
 }
 
@@ -1336,13 +1338,13 @@ function Build-OptimizationPlan {
     if ($Ctx.HasWslOrDocker) {
         $skipped.Add([pscustomobject]@{
             Item   = 'Static Hyper-V / WSL2 Shutdown'
-            Reason = 'Active WSL2/Docker development stack detected. WslService, vmcompute, vmms, and hns remain untouched; use -Mode GenerateModeSwitcher (Switch-PcMode.ps1) for zero-reboot Work/Trading <-> Gaming toggling.'
+            Reason = 'Active WSL2/Docker development stack detected. WslService, vmcompute, vmms, and hns remain untouched. No switcher is required for concurrent work and gaming.'
         })
     }
     if ($Ctx.HvciLocked) {
         $skipped.Add([pscustomobject]@{
             Item   = 'VBS / HVCI (Memory Integrity) Modification'
-            Reason = 'Riot Vanguard (vgk.sys) detected -> hvci_locked=true. Disabling VBS/HVCI causes VAN: RESTRICTION blocks on Windows 11.'
+            Reason = 'Vanguard or FACEIT driver detected. Preserve VBS/HVCI settings; driver presence does not establish anti-cheat readiness.'
         })
     }
 
@@ -1446,12 +1448,13 @@ function Get-ModeStatus {
     $vmmem  = @(Get-Process -Name 'vmmem*' -ErrorAction SilentlyContinue)
     $wslSvc = Get-Service -Name 'WslService' -ErrorAction SilentlyContinue
     $pwr    = (& powercfg.exe /getactivescheme 2>$null) -join ' '
-    $mode   = if ($vmmem.Count -gt 0) {
-        'Work'
-    } elseif ($pwr -notmatch $BalancedGuid) {
-        'Trading'
-    } else {
+    # A running VM is independent of the selected power plan.
+    $mode = if ($pwr -match $BalancedGuid) {
         'Gaming'
+    } elseif ($vmmem.Count -gt 0) {
+        'Work'
+    } else {
+        'Trading'
     }
     return [pscustomobject]@{
         InferredMode         = $mode
@@ -1484,7 +1487,7 @@ if ($target -eq 'Work') {
     foreach ($svcName in @('vmcompute', 'WslService')) {
         $s = Get-Service -Name $svcName -ErrorAction SilentlyContinue
         if ($s) {
-            Set-Service -Name $svcName -StartupType Manual -ErrorAction SilentlyContinue
+            if ($s.StartType -eq 'Disabled') { Write-Warning "Leaving disabled service $svcName unchanged"; continue }
             if ($s.Status -ne 'Running') { Start-Service -Name $svcName -ErrorAction SilentlyContinue }
         }
     }
@@ -1497,21 +1500,7 @@ if ($target -eq 'Work') {
     Enable-ProcessorIdle $tradeGuid
     & powercfg.exe /setactive $tradeGuid | Out-Null
 } else {
-    Write-Host '[SiliconForge] Entering GAMING Mode (WSL2 Reclaimed + Balanced Core Parking + HVCI Intact)...' -ForegroundColor Green
-    if (Get-Command wsl.exe -ErrorAction SilentlyContinue) {
-        & wsl.exe --shutdown 2>$null | Out-Null
-    }
-    for ($i = 0; $i -lt 20; $i++) {
-        if (@(Get-Process -Name 'vmmem*' -ErrorAction SilentlyContinue).Count -eq 0) { break }
-        Start-Sleep -Milliseconds 300
-    }
-    foreach ($svcName in @('com.docker.service', 'WslService', 'vmcompute', 'vmms')) {
-        $s = Get-Service -Name $svcName -ErrorAction SilentlyContinue
-        if ($s) {
-            if ($s.Status -eq 'Running') { Stop-Service -Name $svcName -Force -ErrorAction SilentlyContinue }
-            Set-Service -Name $svcName -StartupType Manual -ErrorAction SilentlyContinue
-        }
-    }
+    Write-Host '[SiliconForge] Entering GAMING Mode (Balanced, leaving WSL2/Docker/Hyper-V workloads running)...' -ForegroundColor Green
     & powercfg.exe /setactive $BalancedGuid | Out-Null
     $ovPath = 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes'
     if (Test-Path -LiteralPath $ovPath) {
@@ -2499,6 +2488,7 @@ if ($Mode -eq 'GenerateModeSwitcher') {
         [pscustomobject]@{
             mode          = 'GenerateModeSwitcher'
             switcher_path = $switcherPath
+            faceit_driver = $liveCtx.FaceitPresent
             hvci_locked   = $liveCtx.HvciLocked
             cpu_class     = $liveCtx.CpuClass
         } | ConvertTo-Json -Depth 5
@@ -2527,7 +2517,7 @@ if ($Mode -eq 'DryRun') {
     Write-Host '================================================================================' -ForegroundColor Cyan
     Write-Host ("  CPU Architecture : {0} [{1}] ({2}C/{3}T, SMT Intact={4})" -f $liveCtx.CpuName, $liveCtx.CpuClass, $liveCtx.Cores, $liveCtx.Logical, $liveCtx.SmtIntact)
     Write-Host ("  Memory & Chassis : {0} GB RAM | Desktop AC={1} | Boot HDD={2} | Bluetooth={3}" -f $liveCtx.RamGB, $liveCtx.IsDesktop, $liveCtx.BootIsHdd, $liveCtx.BluetoothPresent)
-    Write-Host ("  Active Workloads : WSL2/Docker={0} | Riot Vanguard={1} (hvci_locked={2}) | Wireless/8K HID={3}" -f $liveCtx.HasWslOrDocker, $liveCtx.VanguardPresent, $liveCtx.HvciLocked, $liveCtx.WirelessCount)
+    Write-Host ("  Active Workloads : WSL2/Docker={0} | Riot Vanguard={1} | FACEIT driver={4} | hvci_locked={2} | Wireless/8K HID={3}" -f $liveCtx.HasWslOrDocker, $liveCtx.VanguardPresent, $liveCtx.HvciLocked, $liveCtx.WirelessCount, $liveCtx.FaceitPresent)
     Write-Host ("  Selected Profile : {0} | NicItrMode={1} | DisableUnusedGpuHda={2} | Elevated={3}" -f $planObj.Profile, $planObj.NicItrMode, $planObj.DisableUnusedHda, $liveCtx.IsAdmin)
     Write-Host '--------------------------------------------------------------------------------' -ForegroundColor DarkGray
 
