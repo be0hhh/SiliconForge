@@ -496,6 +496,20 @@ def evaluate_split_boot_lock(
     }
 
 
+def memory_profile_evidence(memory: Dict[str, Any]) -> Dict[str, Any]:
+    """SMBIOS rates describe modules, not whether firmware applied an XMP/EXPO profile."""
+    modules = memory.get("modules") or []
+    rates = sorted({m["configured_speed_mts"] for m in modules if m.get("configured_speed_mts", 0) > 0})
+    types = {m.get("smbios_memory_type") for m in modules}
+    generation = {26: "DDR4", 34: "DDR5"}.get(next(iter(types))) if len(types) == 1 else None
+    return {
+        "memory_generation": generation,
+        "configured_rates_mts": rates,
+        "multiple_configured_rates": len(rates) > 1,
+        "expo_xmp_active": None,  # Unknown, not disabled. Confirm in firmware.
+    }
+
+
 def evaluate_memory_carveout(
     installed_gb: float,
     visible_gb: float,
@@ -2338,20 +2352,6 @@ def query_skill_update_status(
         "cached": False,
         "offline": True,
         "update_cmd": SKILL_UPDATE_CMD,
-    }
-
-
-def memory_profile_evidence(memory: Dict[str, Any]) -> Dict[str, Any]:
-    """SMBIOS rates describe modules, not whether firmware applied an XMP/EXPO profile."""
-    modules = memory.get("modules") or []
-    rates = sorted({m["configured_speed_mts"] for m in modules if m.get("configured_speed_mts", 0) > 0})
-    types = {m.get("smbios_memory_type") for m in modules}
-    generation = {26: "DDR4", 34: "DDR5"}.get(next(iter(types))) if len(types) == 1 else None
-    return {
-        "memory_generation": generation,
-        "configured_rates_mts": rates,
-        "multiple_configured_rates": len(rates) > 1,
-        "expo_xmp_active": None,  # Unknown, not disabled. Confirm in firmware.
     }
 
 
