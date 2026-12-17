@@ -374,6 +374,12 @@ Present each recommended setting with:
 
 ---
 
+### Experimental MSI inventory (read-only, not an import validator)
+
+`python scripts/bios_firmware_hii.py inspect-msi PROFILE.OCB` recognizes a narrow `$MOS$`/`$OCI$` layout. An optional `--firmware IMAGE` accepts the matching trusted, extracted image (not a ZIP). The observed additive check is not authentication. Never use an inspection result to authorize flashing or profile writes.
+
+The reader expects a 12-byte version, 32-bit additive field, a count of little-endian `(u32 key, u16 length, bytes)` records, 256 opaque bytes and a 106-byte footer. Candidate mappings for records 0, 120 and 122 require exact HII store sizes, bounded offsets and an unambiguous enumerated option. Conditional and duplicate menu entries can be inactive. A candidate is neither a live measurement nor proof of precedence. Confirm values on screen. Unrecognized layouts, missing options and security state require manual inspection. Keep private exports local.
+
 ## 6. Tier 3 — OS-Only Reconnaissance & Guided USB Export Playbook
 
 When the user has not yet provided any BIOS `.CMO`/`.OCB` profile or `.CAP`/`.ROM` firmware file:

@@ -179,6 +179,42 @@ jobs:
               Write-Host "[PASS] PowerShell AST clean: $($file.Name)"
           }
 
+          $testPsFiles = @(Get-ChildItem -Path "tests/*.ps1" -ErrorAction SilentlyContinue | Sort-Object Name)
+          foreach ($tFile in $testPsFiles) {
+              $tokens = $null
+              $parseErrors = $null
+              $null = [System.Management.Automation.Language.Parser]::ParseFile(
+                  $tFile.FullName,
+                  [ref]$tokens,
+                  [ref]$parseErrors
+              )
+              if ($parseErrors.Count -gt 0) {
+                  $details = ($parseErrors | ForEach-Object { $_.ToString() }) -join "`n"
+                  throw "FAIL: PowerShell AST syntax errors in tests/$($tFile.Name):`n$details"
+              }
+              Write-Host "[PASS] PowerShell AST clean: tests/$($tFile.Name)"
+          }
+
+          $switcherContract = "tests/switcher-contract.ps1"
+          if (-not (Test-Path $switcherContract)) {
+              throw "FAIL: Missing switcher contract test at $switcherContract"
+          }
+          $swOut = & pwsh -NoProfile -File $switcherContract 2>&1
+          if ($LASTEXITCODE -ne 0) {
+              throw "FAIL: $switcherContract exited with code ${LASTEXITCODE}:`n$($swOut -join "`n")"
+          }
+          Write-Host "[PASS] Switcher contract verified: $($swOut -join ' ')"
+
+          $powerIndicesTest = "tests/power-indices.ps1"
+          if (-not (Test-Path $powerIndicesTest)) {
+              throw "FAIL: Missing power-indices contract test at $powerIndicesTest"
+          }
+          $piOut = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $powerIndicesTest 2>&1
+          if ($LASTEXITCODE -ne 0) {
+              throw "FAIL: $powerIndicesTest exited with code ${LASTEXITCODE}:`n$($piOut -join "`n")"
+          }
+          Write-Host "[PASS] Power indices contract verified: $($piOut -join ' ')"
+
           $wprProfile = "skills/silicon-forge/assets/UsbMouseDpc.wprp"
           if (-not (Test-Path $wprProfile)) {
               throw "FAIL: Missing WPR profile at $wprProfile"
