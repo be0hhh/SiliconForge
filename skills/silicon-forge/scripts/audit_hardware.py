@@ -2295,6 +2295,14 @@ def _discover_tools() -> Dict[str, Dict[str, Any]]:
     return discovered
 
 
+def has_kernel_anti_cheat(info: Dict[str, Any]) -> bool:
+    """Driver inventory is a reason to preserve security, not proof a game can launch."""
+    return bool(info.get("riot_vanguard_present")) or any(
+        info.get(key) not in (None, "", "NotDetected", "NotInstalled")
+        for key in ("easy_anti_cheat", "battleye", "faceit")
+    )
+
+
 def query_skill_update_status(
     timeout_sec: float = 2.0,
     *,
@@ -2329,14 +2337,6 @@ def query_skill_update_status(
         "offline": True,
         "update_cmd": SKILL_UPDATE_CMD,
     }
-
-
-def has_kernel_anti_cheat(info: Dict[str, Any]) -> bool:
-    """Driver inventory is a reason to preserve security, not proof a game can launch."""
-    return bool(info.get("riot_vanguard_present")) or any(
-        info.get(key) not in (None, "", "NotDetected", "NotInstalled")
-        for key in ("easy_anti_cheat", "battleye", "faceit")
-    )
 
 
 def collect_hardware_audit() -> Dict[str, Any]:
