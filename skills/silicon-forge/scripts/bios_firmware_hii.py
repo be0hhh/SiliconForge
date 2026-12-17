@@ -1458,11 +1458,14 @@ def _test_msi_ocb_reader() -> None:
         except ValueError:
             continue
         raise AssertionError("Invalid MSI profile accepted")
-    try:
-        inspect_msi_ocb(blob, b"$MSESGN$E0000AAA.001")
-    except ValueError:
-        return
-    raise AssertionError("Mismatched firmware accepted")
+    matched = inspect_msi_ocb(blob, b"$MSESGN$E0000AAA.000\0" + _build_synthetic_cap_image())
+    assert matched["read_only"] is True and matched["candidates"] == []
+    for bad_fw in (b"$MSESGN$E0000AAA.001", b"$MSESGN$E0000AAA.000X", b"$MSESGN$E0000AAA.000\0$MSESGN$E0000AAA.001"):
+        try:
+            inspect_msi_ocb(blob, bad_fw)
+        except ValueError:
+            continue
+        raise AssertionError("Mismatched or ambiguous firmware accepted")
 
 
 def run_self_test() -> int:
@@ -1522,6 +1525,8 @@ def run_self_test() -> int:
         assert by_ui["Setup"]["asus_0x68_descriptors_count"] == 1
 
         p_chk = build_arg_parser()
+        ns_msi = p_chk.parse_args(["inspect-msi", str(cap_path), "--json"])
+        assert ns_msi.json is True
         ns_dxe = p_chk.parse_args(["extract-dxe", str(cap_path), "-o", str(dxe_dir), "--json"])
         assert ns_dxe.json is True
         ns_hii = p_chk.parse_args(["extract-hii", str(cap_path), "-o", str(hii_json_path), "--json"])
