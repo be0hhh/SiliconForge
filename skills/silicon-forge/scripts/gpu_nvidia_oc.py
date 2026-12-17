@@ -1400,8 +1400,10 @@ def run_supervised_worker(worker_args: list[str], timeout_sec: int) -> dict[str,
 
 def preflight_worker(args: argparse.Namespace, stock: dict[str, Any] | None) -> dict[str, Any]:
     """Load the real PTX and resolve its entry points before any possible NVAPI write."""
-    if args.gpu_index < 0 or (stock is not None and stock.get("gpu_index") != args.gpu_index):
+    if args.gpu_index < 0:
         raise ValueError("Invalid GPU index or backup from a different GPU index")
+    if stock is not None:
+        _check_backup_gpu_index(stock, args.gpu_index)
     probe = ["--worker-mode", "probe", "--gpu-index", str(args.gpu_index)]
     if args.subcommand in ("sweep-vram", "bench"):
         probe += ["--probe-vram", "--vram-gib", str(args.vram_gib)]
@@ -1944,6 +1946,8 @@ def cmd_diagnose_tdr(args: argparse.Namespace) -> int:
 
 
 def cmd_backup(args: argparse.Namespace) -> int:
+    if args.gpu_index < 0:
+        raise ValueError("GPU index must be non-negative")
     out_path = pathlib.Path(args.out)
     if out_path.exists() and not args.force:
         print(
@@ -1981,24 +1985,51 @@ def cmd_backup(args: argparse.Namespace) -> int:
     return 0
 
 
+def _check_backup_gpu_index(stock: dict[str, Any], gpu_index: int) -> None:
+    # Matching enumeration indices do not establish physical device identity.
+    saved = stock.get("gpu_index")
+    if type(saved) is not int or saved < 0 or saved != gpu_index:
+        raise ValueError(f"Backup gpu_index must match the requested non-negative index ({gpu_index})")
+
+
 def cmd_restore(args: argparse.Namespace) -> int:
     backup_path = pathlib.Path(args.backup)
     stock = require_valid_backup(backup_path)
+    _check_backup_gpu_index(stock, args.gpu_index)
+
+    def check_int(field: str, value: Any, low: int, high: int) -> None:
+        if type(value) is not int or not low <= value <= high:
+            raise ValueError(f"Backup {field} must be an integer in [{low}, {high}]")
+
+    for i, khz in enumerate(stock["core_khz"]):
+        check_int(f"core_khz[{i}]", khz, NVAPI_CORE_MIN_KHZ, NVAPI_CORE_MAX_KHZ)
+    for key in ("mem_p0_khz", "mem_p2_khz"):
+        check_int(key, stock.get(key), NVAPI_MEM_MIN_KHZ, NVAPI_MEM_MAX_KHZ)
+    check_int("voltage_boost_pct", stock["voltage_boost_pct"], 0, 100)
     bridge = NvidiaHardwareBridge(gpu_index=args.gpu_index)
+    bounds = bridge.get_power_policy_bounds()
+    check_int("power_limit_milli_pct", stock["power_limit_milli_pct"], bounds["min_milli_pct"], bounds["max_milli_pct"])
     restore_stock_from_dict(bridge, stock)
     fan_restored: dict[str, Any] | None = None
     if getattr(args, "restore_fan_auto", False):
         fan_restored = bridge.restore_fan_coolers_auto()
     time.sleep(0.3)
-    _, _, readback = bridge.get_boost_table()
+    _, _, table = bridge.get_boost_table()
+    readback = {key: table[key] for key in ("core_khz", "mem_p0_khz", "mem_p2_khz")}
+    readback["voltage_boost_pct"] = bridge.get_voltage_boost_pct()
+    readback["power_limit_milli_pct"] = bridge.get_power_limit_milli_pct()
+    mismatches = [key for key, value in readback.items() if value != stock[key]]
+    if mismatches:
+        raise RuntimeError(f"Restore readback mismatch: {', '.join(mismatches)}")
     print(
         json.dumps(
             {
                 "ok": True,
                 "restored_from": str(backup_path.resolve()),
                 "readback_mem_p0_khz": readback["mem_p0_khz"],
-                "readback_voltage_boost_pct": bridge.get_voltage_boost_pct(),
-                "readback_power_limit_milli_pct": bridge.get_power_limit_milli_pct(),
+                "readback_mem_p2_khz": readback["mem_p2_khz"],
+                "readback_voltage_boost_pct": readback["voltage_boost_pct"],
+                "readback_power_limit_milli_pct": readback["power_limit_milli_pct"],
                 "fan_coolers_restored_auto": fan_restored,
             },
             indent=2,
@@ -2175,6 +2206,7 @@ def cmd_apply_vf(args: argparse.Namespace) -> int:
         return 0
 
     assert stock is not None
+    _check_backup_gpu_index(stock, args.gpu_index)
     bridge = NvidiaHardwareBridge(gpu_index=args.gpu_index)
     bridge.set_voltage_boost_pct(0)
     if args.power_limit_pct is not None:
@@ -2535,6 +2567,11 @@ def _test_worker_failures(base_points: list[tuple[float, float]]) -> None:
         for problem in (crash, malformed, timeout, reply(stage="probe", gpu_count=2)):
             assert not simulate([problem], 1).method_calls
         assert not simulate([], 1, "--gpu-index", "1").method_calls
+        with patch.dict(globals(), require_valid_backup=Mock(return_value={**stock, "gpu_index": False})):
+            out_b, err_b = StringIO(), StringIO()
+            with patch.object(pathlib.Path, "exists", return_value=True), patch.object(subprocess, "run") as run_b, redirect_stdout(out_b), redirect_stderr(err_b):
+                assert main([command]) == 1
+                run_b.assert_not_called()
         for problem in (crash, malformed, timeout):
             bridge = simulate([probe, problem], 1)
             # No fine search or final clock writes after the rollback.
@@ -2864,6 +2901,7 @@ def run_self_test() -> int:
         parsed = cli_parser.parse_args(sample_argv)
         assert parsed.json is True
 
+    _test_restore_and_apply()
     print(
         json.dumps(
             {
@@ -2881,12 +2919,82 @@ def run_self_test() -> int:
                     "preflight_without_writes_and_rollback_on_worker_failure",
                     "nvapi_fan_coolers_1580b_1704b_1452b_and_restore_auto",
                     "universal_json_cli_flag_parity",
+                    "backup_gpu_index_restore_validation_and_exact_readback",
                 ],
             },
             indent=2,
         )
     )
     return 0
+
+
+def _test_restore_and_apply() -> None:
+    from contextlib import redirect_stderr, redirect_stdout
+    from io import StringIO
+    from unittest.mock import Mock, patch
+
+    stock = {"gpu_index": 0, "core_khz": list(range(CLOCK_BOOST_CORE_POINTS)),
+             "mem_p0_khz": 1000, "mem_p2_khz": -2000, "voltage_boost_pct": 5, "power_limit_milli_pct": 100000}
+    restore = ["restore", "--restore-fan-auto"]
+    apply = ["apply-vf", "--offset-mhz", "0"]
+
+    def simulate(argv: list[str], backup: dict[str, Any], expected: int,
+                 actual: dict[str, Any] | None = None) -> dict[str, Any]:
+        bridge = Mock()
+        bridge.get_power_policy_bounds.return_value = {"min_milli_pct": 50000, "max_milli_pct": 110000}
+        bridge.restore_fan_coolers_auto.return_value = {}
+        if actual is not None:
+            bridge.get_boost_table.return_value = (None, None, actual)
+            bridge.get_voltage_boost_pct.return_value = actual["voltage_boost_pct"]
+            bridge.get_power_limit_milli_pct.return_value = actual["power_limit_milli_pct"]
+        output = StringIO()
+        with (patch.object(pathlib.Path, "exists", return_value=True),
+              patch.object(pathlib.Path, "read_text", return_value=json.dumps(backup)),
+              patch.dict(globals(), NvidiaHardwareBridge=Mock(return_value=bridge)),
+              patch.object(time, "sleep"), redirect_stdout(output), redirect_stderr(output)):
+            rc = main(argv)
+        report = json.loads(output.getvalue())
+        assert rc == expected, (argv, report)
+        if "--dry-run" in argv:
+            assert report["dry_run"] and not bridge.method_calls
+        else:
+            assert report["ok"] is (rc == 0)
+        if actual is None:
+            bridge.set_power_limit_milli_pct.assert_not_called()
+            bridge.set_voltage_boost_pct.assert_not_called()
+            bridge.set_boost_table.assert_not_called()
+            bridge.restore_fan_coolers_auto.assert_not_called()
+        else:
+            bridge.set_power_limit_milli_pct.assert_called_once_with(100000)
+            bridge.set_voltage_boost_pct.assert_called_once_with(5)
+            bridge.set_boost_table.assert_called_once_with(stock["core_khz"], 1000, -2000)
+            bridge.restore_fan_coolers_auto.assert_called_once_with()
+        return report
+
+    parser = build_parser()
+    for argv in (["backup"], restore, apply):
+        assert parser.parse_args(["--gpu-index", "2", *argv]).gpu_index == 2
+        assert parser.parse_args([*argv, "--gpu-index", "2"]).gpu_index == 2
+        assert parser.parse_args(argv).gpu_index == 0
+    for command in (restore, apply):
+        simulate(["--gpu-index", "1", *command], stock, 1)
+        simulate([*command, "--gpu-index", "-1"], dict(stock, gpu_index=-1), 1)
+        simulate(command, dict(stock, gpu_index=False), 1)
+        simulate(command, {k: v for k, v in stock.items() if k != "gpu_index"}, 1)
+    simulate([*apply, "--gpu-index", "1", "--dry-run"], stock, 0)
+
+    short = stock["core_khz"][:-1]
+    simulate(restore, {k: v for k, v in stock.items() if k != "mem_p2_khz"}, 1)
+    for invalid in ({"core_khz": short}, {"core_khz": short + ["0"]}, {"core_khz": short + [NVAPI_CORE_MAX_KHZ + 1]},
+                    {"mem_p0_khz": False}, {"mem_p2_khz": NVAPI_MEM_MIN_KHZ - 1}, {"voltage_boost_pct": 101},
+                    {"power_limit_milli_pct": 100000.0}, {"power_limit_milli_pct": 110001}):
+        simulate(restore, {**stock, **invalid}, 1)
+
+    simulate(restore, stock, 0, stock)
+    for key in ("core_khz", "mem_p0_khz", "mem_p2_khz", "voltage_boost_pct", "power_limit_milli_pct"):
+        changed = short + [-1] if key == "core_khz" else stock[key] + 1
+        report = simulate(restore, stock, 1, {**stock, key: changed})
+        assert key in report["error"]
 
 
 # ============================================================================
@@ -2941,14 +3049,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_tdr.add_argument("--json", action="store_true", default=True, help="Output structured JSON.")
 
     p_bak = sub.add_parser("backup", help="Capture mandatory stock NVAPI ClockBoostTable/voltage/power JSON backup.")
-    p_bak.add_argument("--gpu-index", type=int, default=0)
+    p_bak.add_argument("--gpu-index", type=int, default=argparse.SUPPRESS)
     p_bak.add_argument("--out", default=str(DEFAULT_BACKUP_PATH), help="Output JSON backup path.")
     p_bak.add_argument("--defaults-cfg", help="Optional path to MSI Afterburner VEN_10DE*.cfg for 127 base VF points.")
     p_bak.add_argument("--force", action="store_true", help="Overwrite an existing backup JSON.")
     p_bak.add_argument("--json", action="store_true", default=True, help="Output structured JSON.")
 
     p_res = sub.add_parser("restore", help="Immediately restore stock NVAPI clocks, voltage boost, and power limit.")
-    p_res.add_argument("--gpu-index", type=int, default=0)
+    p_res.add_argument("--gpu-index", type=int, default=argparse.SUPPRESS)
     p_res.add_argument("--backup", default=str(DEFAULT_BACKUP_PATH), help="Path to stock NVAPI JSON backup.")
     p_res.add_argument(
         "--restore-fan-auto",
@@ -2977,7 +3085,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_rfa.add_argument("--json", action="store_true", default=True, help="Output structured JSON.")
 
     p_app = sub.add_parser("apply-vf", help="Build and apply a physics-guarded 127-point VF curve + VRAM offset.")
-    p_app.add_argument("--gpu-index", type=int, default=0)
+    p_app.add_argument("--gpu-index", type=int, default=argparse.SUPPRESS)
     p_app.add_argument("--backup", default=str(DEFAULT_BACKUP_PATH), help="Mandatory stock backup JSON.")
     p_app.add_argument("--defaults-cfg", help="Path to MSI Afterburner VEN_10DE*.cfg [Defaults].VFCurve.")
     p_app.add_argument("--offset-mhz", type=float, required=True, help="Peak core clock offset in MHz (>= ramp_end_mv).")
