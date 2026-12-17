@@ -1139,6 +1139,8 @@ def select_ptx(major: int, minor: int, *, turing_bench: bool) -> bytes:
 
 def vram_buffer_bytes(size_gib: float, available: int) -> int:
     # The copy workload needs two full buffers plus its error counter.
+    if not math.isfinite(size_gib) or size_gib <= 0 or available < 0:
+        raise ValueError("VRAM buffer size must be a positive finite GiB value")
     size = int(size_gib * (1 << 30)) // 16 * 16
     if size < 16 or 2 * size + 16 > available:
         raise ValueError("Two VRAM buffers and an error counter must fit; reduce --vram-gib")
@@ -2515,7 +2517,7 @@ def _test_worker_failures(base_points: list[tuple[float, float]]) -> None:
     crash = subprocess.CompletedProcess([], 1, "", "cuModuleLoadData failed")
     malformed = subprocess.CompletedProcess([], 0, "RESULT_JSON:{", "")
     timeout = subprocess.TimeoutExpired("worker", 25)
-    for command in ("sweep-core", "sweep-vram", "bench"):
+    for command in ("probe-cuda", "sweep-core", "sweep-vram", "bench"):
         def simulate(responses: list[Any], expected: int, *flags: str, fail_set: bool = False) -> Mock:
             out, err = StringIO(), StringIO()
             with (patch.object(pathlib.Path, "exists", return_value=True),
@@ -2538,6 +2540,15 @@ def _test_worker_failures(base_points: list[tuple[float, float]]) -> None:
                     run.assert_not_called()
                 return bridge
 
+        if command == "probe-cuda":
+            for problem in (crash, malformed, timeout):
+                assert not simulate([problem], 1).method_calls
+            assert not simulate([], 1, "--gpu-index", "-1").method_calls
+            assert not simulate([probe], 0).method_calls
+            assert not simulate([reply(stage="probe", gpu_count=2)], 0).method_calls
+            assert not simulate([probe], 0, "--turing").method_calls
+            assert not simulate([crash], 1, "--turing").method_calls
+            continue
         for problem in (crash, malformed, timeout, reply(stage="probe", gpu_count=2)):
             assert not simulate([problem], 1).method_calls
         assert not simulate([], 1, "--gpu-index", "1").method_calls
@@ -2589,7 +2600,7 @@ def run_self_test() -> int:
             continue
         raise AssertionError("Unexpected PTX target accepted")
     assert vram_buffer_bytes(1.0, (2 << 30) + 16) == 1 << 30
-    for size in (-1.0, 0.0, 1.0):
+    for size in (-1.0, 0.0, 1.0, float("nan"), float("inf")):
         try:
             vram_buffer_bytes(size, (2 << 30) + 15)
         except ValueError:
@@ -2837,6 +2848,8 @@ def run_self_test() -> int:
         ["fan-control", "--dry-run", "--json"],
         ["restore-fan-auto", "--dry-run", "--json"],
         ["apply-vf", "--offset-mhz", "225", "--workload-mode", "dx12-tensor", "--dry-run", "--json"],
+        ["probe-cuda", "--json"],
+        ["probe-cuda", "--turing", "--json"],
         ["bench", "--json"],
         ["sweep-vram", "--guardband-mhz", "1000", "--json"],
         ["sweep-core", "--workload-mode", "dx12-tensor", "--json"],
