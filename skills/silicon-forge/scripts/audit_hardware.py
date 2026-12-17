@@ -2205,6 +2205,26 @@ def _read_wslconfig_summary() -> Dict[str, Any]:
         return {"exists": True, "error": str(exc)}
 
 
+def _find_steam_occt(drives: List[Path]) -> Optional[str]:
+    """Probe exact OCCT paths only; never add Steam libraries to general tool discovery."""
+    for drive in drives:
+        for base in (drive, drive / "Program Files (x86)", drive / "Program Files"):
+            for library in ("Steam", "SteamLibrary"):
+                exe = base / library / "steamapps" / "common" / "OCCT" / "OCCT.exe"
+                try:
+                    # Reject junctions and links before descending into a redirected (possibly remote) path.
+                    if sys.platform == "win32" and any(
+                        part.lstat().st_file_attributes & 0x400  # FILE_ATTRIBUTE_REPARSE_POINT
+                        for part in (*reversed(exe.parents), exe)
+                    ):
+                        continue
+                    if exe.is_file():
+                        return str(exe)
+                except OSError:
+                    continue
+    return None
+
+
 def _discover_tools() -> Dict[str, Dict[str, Any]]:
     """Read-only discovery of external tuning & stress tools aligned with stress_orchestrator.py."""
     tool_exes: Dict[str, List[str]] = {
@@ -2237,13 +2257,19 @@ def _discover_tools() -> Dict[str, Dict[str, Any]]:
                 if cand.exists():
                     roots.append(cand)
 
+    fixed_drives: List[Path] = []
     for code in range(ord("C"), ord("Z") + 1):
         dp = Path(f"{chr(code)}:\\")
+        drive_type = ctypes.windll.kernel32.GetDriveTypeW(str(dp)) if sys.platform == "win32" else 0
+        if drive_type == 4:  # DRIVE_REMOTE
+            continue
         try:
             if not dp.exists():
                 continue
         except OSError:
             continue
+        if drive_type == 3:  # DRIVE_FIXED
+            fixed_drives.append(dp)
         for folder in (
             "Tools",
             "Portable",
@@ -2300,6 +2326,9 @@ def _discover_tools() -> Dict[str, Dict[str, Any]]:
                         break
                 if found_path:
                     break
+
+        if tool_key == "occt" and not found_path:
+            found_path = _find_steam_occt(fixed_drives)
 
         discovered[tool_key] = {
             "installed": found_path is not None,
@@ -2852,6 +2881,24 @@ class _AuditHardwareSelfTests(unittest.TestCase):
         )
         self.assertEqual(mono["classification"], "intel_monolithic")
         self.assertTrue(mono["smt_intact"])
+
+    def test_steam_occt_discovery(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="sf_occt_") as tmp:
+            drive = Path(tmp)
+            common = drive / "Steam" / "steamapps" / "common"
+            (common / "Other").mkdir(parents=True)
+            (common / "Other" / "OCCT.exe").touch()
+            direct = common / "OCCT" / "OCCT.exe"
+            direct.mkdir(parents=True)
+            self.assertIsNone(_find_steam_occt([drive]))
+            direct.rmdir()
+            # Leave earlier fixtures in place to verify deterministic precedence.
+            for base in (drive / "Program Files" / "Steam", drive / "Program Files (x86)" / "Steam",
+                         drive / "SteamLibrary", drive / "Steam"):
+                exe = base / "steamapps" / "common" / "OCCT" / "OCCT.exe"
+                exe.parent.mkdir(parents=True, exist_ok=True)
+                exe.touch()
+                self.assertEqual(_find_steam_occt([drive]), str(exe))
 
     def test_split_boot_refclk_lock(self) -> None:
         locked = evaluate_split_boot_lock(0, "SATA", 2, "NVMe")
